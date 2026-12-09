@@ -1,0 +1,32 @@
+{
+  "domain_keywords": [
+    "纺织", "纤维", "织物", "纱线", "面料", "智能纺织", "可穿戴",
+    "柔性电子", "传感器", "导电纤维", "功能整理", "复合材料", "生物相容"
+  ],
+  "citation_style": "GB/T 7714",
+  "clustering": {
+    "min_clusters": 2,
+    "max_clusters": 8,
+    "random_state": 42,
+    "ngram_range": [2, 4]
+  },
+  "retrieval": {
+    "default_year_window": 5,
+    "relevance_threshold": 0.15,
+    "max_results": 50
+  },
+  "gap_analysis": {
+    "consensus_thresholds": { "high": 5, "medium": 3 },
+    "priority_weights": {
+      "evidence_count": 0.30,
+      "consensus": 0.25,
+      "potential_value": 0.25,
+      "novelty": 0.20
+    },
+    "max_candidates": 5
+  },
+  "export": {
+    "default_formats": ["markdown", "docx"],
+    "overwrite_existing": false
+  }
+}

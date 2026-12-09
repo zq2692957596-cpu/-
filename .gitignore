@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 敏感信息与运行时数据
+.env
+*.db
+*.sqlite
+*.sqlite3
+data/*
+!data/.gitkeep
+*.log
+
+# 论文原件与导出物
+*.pdf
+!v1.0/tests/fixtures/*.pdf
+exports/
+
+# 编辑器
+.vscode/
+.idea/
+.DS_Store
