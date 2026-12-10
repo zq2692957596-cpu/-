@@ -23,6 +23,39 @@
 
 Python 3.10+ · Streamlit · SQLite · OpenAlex API · scikit-learn · PyMuPDF/pdfplumber · OpenAI 兼容大模型 API（默认通义千问 Qwen Plus）。
 
+## K04 Textile Research AI 科研工作台（前端 + 后端整合）
+
+在保留 `v1.0/` Streamlit 调试原型的基础上，新增真实前后端应用：
+
+| 路径 | 说明 |
+|---|---|
+| `frontend/` | React + TypeScript + Vite 前端，11 个独立路由、三套莫兰迪主题、学术编辑式布局 |
+| `backend/` | FastAPI 后端，统一数据模型与 SQLite 持久化，提供文献导入、聚类、图谱、趋势、空白候选、综述素材、人工核验接口 |
+| `docs/DESIGN_SYSTEM.md` | 设计 Token、排版、图表与图谱规范 |
+| `docs/DEVELOPMENT_PLAN.md` | 分阶段开发计划与当前状态 |
+| `docs/API_DOCUMENTATION.md` | 后端接口契约 |
+| `docs/TEST_RECORD.md` | 已执行测试记录 |
+| `scripts/start_all.bat` / `scripts/start_all.sh` | 一键启动前后端 |
+
+**一键启动**（需 Node.js 与 Python 3.10+）：
+
+```bash
+# Windows
+scripts\start_all.bat
+# 浏览器打开 http://localhost:5173
+```
+
+手动启动：
+
+```bash
+py -m uvicorn backend.app:app --host 0.0.0.0 --port 5174
+cd frontend && npm install && npm run dev
+```
+
+**已实现**：CSV/PDF 真实解析、统一数据模型、TF-IDF+KMeans 摘要聚类（可复现）、关键词共现二维图谱、年度趋势、候选研究线索提取与人工核验、综述素材 Markdown 生成与下载、演示/真实模式区分、三主题切换、空状态与错误反馈。
+
+**未实现**：OpenAlex/Crossref/Semantic Scholar 真实检索与 DOI 核验、BERTopic 接入、LLM 综述生成、Obsidian 同步；相关页面明确标注，不使用虚构结果冒充。
+
 ## 许可证与数据
 
 示例代码采用 MIT 许可证；不得在仓库中提交 `.env`、API 密钥、真实论文 PDF 或 SQLite 数据库文件。

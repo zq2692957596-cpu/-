@@ -139,7 +139,7 @@ def verify_gap(gap_id: str, request: VerifyRequest) -> Dict[str, Any]:
     updated = store.set_gap_status(gap_id, request.status, request.note)
     if not updated:
         raise HTTPException(status_code=404, detail="候选不存在")
-    return updated
+    return updated.model_dump()
 
 
 @app.get("/api/graph")
