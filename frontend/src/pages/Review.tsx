@@ -1,30 +1,77 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api } from '../services/api'
 import { useData } from '../hooks/useData'
+import type { AiCitation, AiStatus } from '../types'
 
 export default function Review() {
   const { topics, mode } = useData()
   const [markdown, setMarkdown] = useState('')
   const [busy, setBusy] = useState(false)
   const [outline, setOutline] = useState(0)
+  const [aiStatus, setAiStatus] = useState<AiStatus | null>(null)
+  const [citations, setCitations] = useState<AiCitation[]>([])
+  const [source, setSource] = useState('')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let alive = true
+    api.aiStatus().then(status => { if (alive) setAiStatus(status) }).catch(() => { if (alive) setAiStatus(null) })
+    return () => { alive = false }
+  }, [])
+
+  const generatePackage = async () => {
+    setBusy(true); setError('')
+    try {
+      const result = await api.review()
+      setMarkdown(result.markdown)
+      setCitations([])
+      setSource('本地规则素材包')
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : '生成失败')
+    } finally { setBusy(false) }
+  }
+
+  const generateReview = async () => {
+    setBusy(true); setError('')
+    try {
+      const result = await api.aiReview('可穿戴智能纺织品的水洗耐久性')
+      setMarkdown(result.markdown)
+      setCitations(result.citations)
+      setSource(`${result.model}，${result.prompt_tokens + result.completion_tokens} tokens`)
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : '模型调用失败')
+    } finally { setBusy(false) }
+  }
+
+  const aiReady = aiStatus?.configured === true
   const download = () => {
     const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
     const link = document.createElement('a')
     link.href = URL.createObjectURL(blob); link.download = 'K04_综述素材包.md'; link.click()
   }
+
   return <div className="workbench">
     <div>
       <div className="eyebrow">Writing / Review Package</div>
       <div className="row"><h1>文献综述生成</h1>{mode === '演示模式' && <span className="badge demo">演示数据</span>}</div>
-      <div className="row" style={{ marginBottom: 14 }}>
-        <button className="primary" disabled={busy} onClick={async () => {
-          setBusy(true); try { const result = await api.review(); setMarkdown(result.markdown) } finally { setBusy(false) }
-        }}>{busy ? '生成中…' : '生成综述素材包'}</button>
+      <div className="row" style={{ marginBottom: 10 }}>
+        <button className="primary" disabled={busy || !aiReady} onClick={generateReview}
+          title={aiReady ? '由大模型依据已导入文献生成初稿' : '未配置 LLM_API_KEY'}>
+          {busy ? '生成中…' : '生成综述初稿'}
+        </button>
+        <button disabled={busy} onClick={generatePackage}>生成素材包</button>
         <button disabled={!markdown} onClick={() => void navigator.clipboard.writeText(markdown)}>复制</button>
         <button disabled={!markdown} onClick={download}>下载 Markdown</button>
       </div>
-      <p className="muted small">素材包由真实导入数据生成，包含主题词、代表文献、摘要合集与待人工核验提示；未接入付费大模型。</p>
-      <textarea style={{ minHeight: 520, fontFamily: 'monospace' }} value={markdown} onChange={e => setMarkdown(e.target.value)} placeholder="尚未生成。请先导入文献并运行主题聚类。" />
+      <p className="muted small">
+        {aiReady
+          ? `大模型已接入：${aiStatus?.model}（${aiStatus?.endpoint}）。初稿中的每条论断都带 [n] 编号，需人工核验后才能使用。`
+          : '未配置大模型 API。素材包由本地规则从已导入数据生成；需要初稿时请在 .env 填写 LLM_API_KEY 并重启后端。'}
+      </p>
+      {error && <div className="panel notice">{error}</div>}
+      {source && <p className="chart-note">生成来源：{source}，内容未经核实。</p>}
+      <textarea style={{ minHeight: 520, fontFamily: 'monospace' }} value={markdown} onChange={e => setMarkdown(e.target.value)}
+        placeholder="尚未生成。请先导入文献并运行主题聚类，再生成综述。" />
     </div>
     <aside>
       <div className="panel">
@@ -35,8 +82,24 @@ export default function Review() {
         <button style={{ display: 'block', width: '100%', marginTop: 6 }} onClick={() => setOutline(topics.length + 1)}>{topics.length + 2}. 参考文献</button>
       </div>
       <div className="panel" style={{ marginTop: 16 }}>
-        <h3>引用与证据来源</h3>
-        <p className="small muted">右侧引用与正文中的主题、证据保持同一数据源。当前定位到大纲第 {outline + 1} 节。</p>
+        <h3>引用映射</h3>
+        {citations.length ? <>
+          <p className="small muted">正文中的 [n] 对应下列文献，核验时按编号回查原文。</p>
+          {citations.map(citation => <div className="doc-line" key={citation.index}>
+            <span className="doc-year">[{citation.index}]</span>
+            <span className="doc-title">{citation.title}
+              <span className="source-line" style={{ display: 'block' }}>
+                {citation.year ?? '年份待补'}{citation.doi ? `，DOI ${citation.doi}` : '，缺少 DOI'}
+              </span>
+            </span>
+          </div>)}
+        </>
+          : <p className="small muted">由大模型生成初稿后，这里列出每条编号对应的文献。</p>}
+      </div>
+      <div className="panel" style={{ marginTop: 16 }}>
+        <h3>生成方式</h3>
+        <p className="small muted">素材包是本地规则整理的原文材料，不含生成文本；综述初稿由大模型按给定文献写作，可能出现遗漏或错误，引用与结论都必须人工比对原文。</p>
+        <p className="small muted">当前定位到大纲第 {outline + 1} 节。</p>
       </div>
     </aside>
   </div>

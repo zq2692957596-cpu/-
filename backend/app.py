@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from . import algorithms, store
+from . import ai, algorithms, store
 from .demo_data import DEMO_DOCUMENTS
 from .schemas import Document
 
@@ -36,6 +36,14 @@ class VerifyRequest(BaseModel):
     note: str = ""
 
 
+class ReviewRequest(BaseModel):
+    question: str = "可穿戴智能纺织品的水洗耐久性"
+
+
+class InterpretRequest(BaseModel):
+    doc_id: str
+
+
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
     return {"status": "ok", "service": "K04 Textile Research AI", "mode": store.get_meta("mode", "真实分析")}
@@ -44,6 +52,41 @@ def health() -> Dict[str, Any]:
 @app.get("/api/mode")
 def mode() -> Dict[str, str]:
     return {"mode": store.get_meta("mode", "真实分析")}
+
+
+@app.get("/api/ai/status")
+def ai_status() -> Dict[str, Any]:
+    """是否已配置大模型接口。只暴露模型名与主机，不返回密钥。"""
+    return ai.status()
+
+
+@app.post("/api/ai/review")
+def ai_review(request: ReviewRequest) -> Dict[str, Any]:
+    docs_list = [doc.model_dump() for doc in store.list_documents()]
+    if not docs_list:
+        raise HTTPException(status_code=400, detail="请先导入文献或加载演示数据")
+    topics_list = [topic.model_dump() for topic in store.list_topics()]
+    gaps_list = [gap.model_dump() for gap in store.list_gaps()]
+    question = request.question.strip() or "可穿戴智能纺织品的水洗耐久性"
+    try:
+        return ai.build_review(question, docs_list, topics_list, gaps_list)
+    except ai.AIConfigError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ai.AICallError as exc:
+        raise HTTPException(status_code=502, detail=f"模型调用失败：{exc}") from exc
+
+
+@app.post("/api/ai/interpret")
+def ai_interpret(request: InterpretRequest) -> Dict[str, Any]:
+    document = next((doc for doc in store.list_documents() if doc.id == request.doc_id), None)
+    if document is None:
+        raise HTTPException(status_code=404, detail="文献不存在")
+    try:
+        return ai.interpret(document.model_dump())
+    except ai.AIConfigError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ai.AICallError as exc:
+        raise HTTPException(status_code=502, detail=f"模型调用失败：{exc}") from exc
 
 
 @app.post("/api/documents/import")

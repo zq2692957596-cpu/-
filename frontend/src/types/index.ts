@@ -49,3 +49,36 @@ export interface GraphNode {
 export interface GraphLink { source: string; target: string; weight: number }
 
 export interface TrendSeries { topic_id: string; label: string; values: { year: number; count: number }[] }
+
+export interface AiStatus {
+  configured: boolean
+  model: string
+  endpoint: string
+  note: string
+}
+
+export interface AiCitation {
+  index: number
+  doc_id: string
+  title: string
+  year: number | null
+  doi: string
+}
+
+export interface AiReviewResult {
+  markdown: string
+  model: string
+  prompt_tokens: number
+  completion_tokens: number
+  citations: AiCitation[]
+  generated_at: string
+}
+
+export interface AiInterpretResult {
+  doc_id: string
+  fields: Record<string, string>
+  model: string
+  prompt_tokens: number
+  completion_tokens: number
+  generated_at: string
+}
