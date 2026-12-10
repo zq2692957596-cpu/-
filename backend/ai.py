@@ -1,9 +1,11 @@
-"""大模型接入：OpenAI 官方 API（兼容其他 OpenAI 兼容服务）。
+"""大模型接入：DeepSeek 与 OpenAI（均为 OpenAI 兼容协议）。
 
 密钥只从后端环境变量或 .env 读取，不经过前端、不写日志；任何失败都抛出分类明确的
 异常，由接口层转换成可读错误，绝不返回伪造结果。
 
-配置优先级：OPENAI_* 优先，LLM_* 作为旧配置兜底（兼容此前接入的兼容服务）。
+Provider 选择顺序：AI_PROVIDER 显式指定 > 存在 DEEPSEEK_API_KEY 则 DeepSeek >
+存在 OPENAI_API_KEY 则 OpenAI > 默认 DeepSeek。
+每个 Provider 的地址、模型、密钥变量都可用环境变量覆盖，旧 LLM_* 仅作兜底。
 """
 from __future__ import annotations
 
@@ -18,12 +20,42 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
-DEFAULT_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_TIMEOUT = 60
 DEFAULT_MAX_TOKENS = 2000
 DEFAULT_TEMPERATURE = 0.2
+DEFAULT_PROVIDER = "deepseek"
 
-# OpenAI 在 429 中区分“限流”与“额度/余额不足”，后者重试没有意义
+# 各 Provider 的默认值与变量名；请求均走 {base_url}/chat/completions
+PROVIDERS: Dict[str, Dict[str, str]] = {
+    "deepseek": {
+        "label": "DeepSeek",
+        "base_url": "https://api.deepseek.com",
+        "model": "deepseek-flash",
+        "model_high": "",
+        "key_env": "DEEPSEEK_API_KEY",
+        "base_env": "DEEPSEEK_BASE_URL",
+        "model_env": "DEEPSEEK_MODEL",
+        "model_high_env": "DEEPSEEK_MODEL_HIGH",
+        "timeout_env": "DEEPSEEK_TIMEOUT",
+        "max_tokens_env": "DEEPSEEK_MAX_TOKENS",
+        "temperature_env": "DEEPSEEK_TEMPERATURE",
+    },
+    "openai": {
+        "label": "OpenAI",
+        "base_url": "https://api.openai.com/v1",
+        "model": "",
+        "model_high": "",
+        "key_env": "OPENAI_API_KEY",
+        "base_env": "OPENAI_BASE_URL",
+        "model_env": "OPENAI_MODEL",
+        "model_high_env": "OPENAI_MODEL_HIGH",
+        "timeout_env": "OPENAI_TIMEOUT",
+        "max_tokens_env": "OPENAI_MAX_TOKENS",
+        "temperature_env": "OPENAI_TEMPERATURE",
+    },
+}
+
+# 429 中区分“限流”与“额度/余额不足”，后者重试没有意义
 QUOTA_CODES = {"insufficient_quota", "billing_hard_limit_reached", "quota_exceeded", "billing_not_active"}
 
 REVIEW_SYSTEM = (
@@ -74,14 +106,19 @@ class AIConfig:
     timeout: int
     max_tokens: int
     temperature: float
+    provider_key: str = DEFAULT_PROVIDER
+    provider_label: str = "DeepSeek"
+    model_high: str = ""
+    key_env: str = "DEEPSEEK_API_KEY"
+    model_env: str = "DEEPSEEK_MODEL"
 
     @property
     def missing(self) -> List[str]:
         missing = []
         if not self.api_key.strip():
-            missing.append("OPENAI_API_KEY")
+            missing.append(self.key_env)
         if not self.model.strip():
-            missing.append("OPENAI_MODEL")
+            missing.append(self.model_env)
         return missing
 
     @property
@@ -95,7 +132,7 @@ class AIConfig:
 
     @property
     def provider(self) -> str:
-        return "openai" if self.endpoint_host.endswith("api.openai.com") else self.endpoint_host
+        return self.provider_key
 
 
 @dataclass
@@ -125,14 +162,22 @@ def _read_dotenv(path: Path) -> Dict[str, str]:
     return values
 
 
+def _env_files() -> List[Path]:
+    """默认读仓库根目录与当前目录的 .env；设置 AI_ENV_FILE 可指定或禁用（便于测试隔离）。"""
+    override = os.environ.get("AI_ENV_FILE")
+    if override is not None:
+        return [Path(override)] if override.strip() else []
+    return [Path.cwd() / ".env", Path(__file__).resolve().parent.parent / ".env"]
+
+
 def _env(name: str, fallback: str = "") -> str:
-    """环境变量优先，其次读取仓库根目录或当前目录的 .env。"""
+    """环境变量优先，其次读取 .env。"""
     global _ENV_CACHE
     if name in os.environ and os.environ[name] != "":
         return os.environ[name]
     if _ENV_CACHE is None:
         merged: Dict[str, str] = {}
-        for candidate in (Path.cwd() / ".env", Path(__file__).resolve().parent.parent / ".env"):
+        for candidate in _env_files():
             if candidate.is_file():
                 merged.update(_read_dotenv(candidate))
         _ENV_CACHE = merged
@@ -167,6 +212,18 @@ def _as_float(names: Tuple[str, ...], fallback: float) -> float:
         raise AIConfigError(f"{names[0]} 必须是数字，当前值无法解析") from exc
 
 
+def _provider_key() -> str:
+    """AI_PROVIDER 显式指定 > 有 DEEPSEEK_API_KEY > 有 OPENAI_API_KEY > 默认 DeepSeek。"""
+    chosen = _env("AI_PROVIDER", "").strip().lower()
+    if chosen in PROVIDERS:
+        return chosen
+    if _env("DEEPSEEK_API_KEY", "").strip():
+        return "deepseek"
+    if _env("OPENAI_API_KEY", "").strip():
+        return "openai"
+    return DEFAULT_PROVIDER
+
+
 def reload_config() -> None:
     """清除 .env 缓存，配置修改后无需重启进程即可生效。"""
     global _ENV_CACHE
@@ -174,30 +231,42 @@ def reload_config() -> None:
 
 
 def load_config() -> AIConfig:
+    key = _provider_key()
+    spec = PROVIDERS[key]
+    high_env = spec.get("model_high_env", "")
     return AIConfig(
-        base_url=_first_env(("OPENAI_BASE_URL", "LLM_BASE_URL"), DEFAULT_BASE_URL).rstrip("/"),
-        model=_first_env(("OPENAI_MODEL", "LLM_MODEL"), ""),
-        api_key=_first_env(("OPENAI_API_KEY", "LLM_API_KEY"), ""),
-        timeout=_as_int(("OPENAI_TIMEOUT", "LLM_TIMEOUT"), DEFAULT_TIMEOUT),
-        max_tokens=_as_int(("OPENAI_MAX_TOKENS", "LLM_MAX_TOKENS"), DEFAULT_MAX_TOKENS),
-        temperature=_as_float(("OPENAI_TEMPERATURE", "LLM_TEMPERATURE"), DEFAULT_TEMPERATURE),
+        base_url=_first_env((spec["base_env"], "LLM_BASE_URL"), spec["base_url"]).rstrip("/"),
+        model=_first_env((spec["model_env"], "LLM_MODEL"), spec["model"]),
+        api_key=_first_env((spec["key_env"], "LLM_API_KEY"), ""),
+        timeout=_as_int((spec["timeout_env"], "LLM_TIMEOUT"), DEFAULT_TIMEOUT),
+        max_tokens=_as_int((spec["max_tokens_env"], "LLM_MAX_TOKENS"), DEFAULT_MAX_TOKENS),
+        temperature=_as_float((spec["temperature_env"], "LLM_TEMPERATURE"), DEFAULT_TEMPERATURE),
+        provider_key=key,
+        provider_label=spec["label"],
+        model_high=_first_env((high_env,), "") if high_env else "",
+        key_env=spec["key_env"],
+        model_env=spec["model_env"],
     )
 
 
 def status() -> Dict[str, Any]:
     config = load_config()
     if not config.api_key.strip():
-        note = "未配置 OPENAI_API_KEY，AI 生成不可用"
+        note = f"未配置 {config.key_env}，AI 生成不可用"
     elif not config.model.strip():
-        note = "已配置密钥但未设置 OPENAI_MODEL；调用 /api/ai/models 查看可用模型后写入 .env"
+        note = f"已配置密钥但未设置 {config.model_env}；调用 /api/ai/models 查看可用模型后写入 .env"
     else:
         note = "密钥仅保存在后端 .env，不会返回给前端"
     return {
         "configured": config.configured,
-        "provider": config.provider,
+        "provider": config.provider_label,
+        "provider_key": config.provider_key,
         "model": config.model,
+        "model_high": config.model_high,
         "endpoint": config.endpoint_host,
         "missing": config.missing,
+        "key_env": config.key_env,
+        "model_env": config.model_env,
         "note": note,
     }
 
@@ -235,9 +304,10 @@ def _auth_headers(config: AIConfig) -> Dict[str, str]:
     }
 
 
-def _post(config: AIConfig, messages: List[Dict[str, str]], json_mode: bool) -> ChatResult:
+def _post(config: AIConfig, messages: List[Dict[str, str]], json_mode: bool,
+          model: Optional[str] = None) -> ChatResult:
     body: Dict[str, Any] = {
-        "model": config.model,
+        "model": (model or config.model),
         "messages": messages,
         "temperature": config.temperature,
         "max_tokens": config.max_tokens,
@@ -270,6 +340,10 @@ def _post(config: AIConfig, messages: List[Dict[str, str]], json_mode: bool) -> 
 
         if status_code in (401, 403):
             raise AIAuthError(f"密钥无效或无访问权限（HTTP {status_code}）：{detail}")
+
+        # DeepSeek 用 402 表示余额不足；OpenAI 走 429 + insufficient_quota
+        if status_code == 402:
+            raise AIQuotaError(f"账户余额或额度不足（HTTP 402）：{detail}")
 
         if status_code == 429:
             lowered = message.lower()
@@ -308,19 +382,21 @@ def _parse_chat(config: AIConfig, response: requests.Response) -> ChatResult:
     )
 
 
-def chat(prompt: str, system: str, *, json_mode: bool = False) -> ChatResult:
+def chat(prompt: str, system: str, *, json_mode: bool = False,
+         model: Optional[str] = None) -> ChatResult:
     config = load_config()
     if not config.configured:
         missing = "、".join(config.missing)
         raise AIConfigError(f"未完成大模型配置：缺少 {missing}。请在 .env 中补齐后重启后端")
-    return _post(config, [{"role": "system", "content": system}, {"role": "user", "content": prompt}], json_mode)
+    return _post(config, [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+                 json_mode, model)
 
 
 def list_models() -> List[Dict[str, str]]:
     """列出当前密钥可访问的模型，避免在代码里假设模型名。"""
     config = load_config()
     if not config.api_key.strip():
-        raise AIConfigError("未配置 OPENAI_API_KEY，无法列出模型")
+        raise AIConfigError(f"未配置 {config.key_env}，无法列出模型")
     try:
         response = requests.get(
             f"{config.base_url}/models", headers=_auth_headers(config), timeout=config.timeout
@@ -336,6 +412,9 @@ def list_models() -> List[Dict[str, str]]:
     if response.status_code == 429:
         code, message = _error_detail(response)
         raise AIRateLimitError(f"请求被限流，请稍后重试（HTTP 429）：{message[:160] or code}")
+    if response.status_code == 402:
+        code, message = _error_detail(response)
+        raise AIQuotaError(f"账户余额或额度不足（HTTP 402）：{message[:160] or code}")
     if response.status_code >= 400:
         code, message = _error_detail(response)
         raise AICallError(f"接口返回 {response.status_code}：{message[:160] or code}")
@@ -435,7 +514,9 @@ def build_review(question: str, docs: List[Dict[str, Any]], topics: List[Dict[st
     if not references:
         raise AIConfigError("没有可用的文献材料，请先导入文献")
     prompt = build_review_prompt(question, topics, gaps, references)
-    result = chat(prompt, REVIEW_SYSTEM, json_mode=False)
+    # 综述是长任务：配置了高阶模型（如 deepseek-v4-pro）就用它，否则用默认模型
+    config = load_config()
+    result = chat(prompt, REVIEW_SYSTEM, json_mode=False, model=config.model_high or None)
     return {
         "markdown": result.content.strip(),
         "model": result.model,

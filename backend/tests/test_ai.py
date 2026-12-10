@@ -13,7 +13,10 @@ from backend import ai
 
 
 def _clean_env() -> Dict[str, str]:
+    # AI_ENV_FILE="" 让 ai.py 不读取本机真实 .env；否则“未配置”用例会被真实密钥干扰
     return {
+        "AI_ENV_FILE": "", "AI_PROVIDER": "",
+        "DEEPSEEK_API_KEY": "", "DEEPSEEK_MODEL": "", "DEEPSEEK_BASE_URL": "",
         "OPENAI_API_KEY": "", "OPENAI_MODEL": "", "OPENAI_BASE_URL": "",
         "LLM_API_KEY": "", "LLM_MODEL": "", "LLM_BASE_URL": "",
     }
@@ -53,7 +56,7 @@ class ConfigTest(unittest.TestCase):
         self.assertNotIn("sk-should-not-leak", payload)
 
     def test_missing_key_is_reported(self) -> None:
-        with patch.dict(os.environ, _clean_env(), clear=False):
+        with patch.dict(os.environ, {**_clean_env(), "AI_PROVIDER": "openai"}, clear=False):
             ai.reload_config()
             state = ai.status()
         self.assertFalse(state["configured"])

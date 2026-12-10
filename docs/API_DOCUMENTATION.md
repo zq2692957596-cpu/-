@@ -17,7 +17,7 @@ Base URL：`http://localhost:5174`。所有响应为 JSON，错误响应统一 `
 | PATCH | `/api/gaps/{id}/verify` | 更新核验状态 | `{status, note}` → `Gap` |
 | GET | `/api/graph` | 关键词共现图谱 | `{nodes, links}` |
 | GET | `/api/trends` | 年度趋势 | `TrendSeries[]` |
-| GET | `/api/ai/status` | 大模型接入状态 | `{configured, provider, model, endpoint, missing[], note}` |
+| GET | `/api/ai/status` | 大模型接入状态 | `{configured, provider, provider_key, model, model_high, endpoint, missing[], key_env, model_env, note}` |
 | GET | `/api/ai/models` | 列出密钥可访问的模型 | `{models: [{id, owned_by}]}`；缺密钥 503 |
 | POST | `/api/ai/review` | 大模型生成综述初稿 | `{question}` → `{markdown, model, prompt_tokens, completion_tokens, citations[], generated_at}` |
 | POST | `/api/ai/interpret` | 单篇摘要结构化解读 | `{doc_id}` → `{doc_id, fields{question,methods,findings,limitations,quotable}, model, prompt_tokens, completion_tokens, generated_at}` |
@@ -35,20 +35,31 @@ TrendSeries = { topic_id, label, values: [{ year, count }] }
 
 ## 大模型接入
 
-后端通过 OpenAI 官方 API 调用模型（`POST /chat/completions`、`GET /models`），实现在 `backend/ai.py`；换成其他 OpenAI 兼容服务只需改 `OPENAI_BASE_URL`。
+后端按 OpenAI 兼容协议调用模型（`POST /chat/completions`、`GET /models`），实现在 `backend/ai.py`。
+
+支持两个服务商，默认 DeepSeek：
+
+| Provider | 默认地址 | 默认模型 | 密钥变量 |
+|---|---|---|---|
+| `deepseek`（默认） | `https://api.deepseek.com` | `deepseek-flash` | `DEEPSEEK_API_KEY` |
+| `openai` | `https://api.openai.com/v1` | 空（必须填写） | `OPENAI_API_KEY` |
+
+选择顺序：`AI_PROVIDER` 显式指定 > 存在 `DEEPSEEK_API_KEY` > 存在 `OPENAI_API_KEY` > 默认 DeepSeek。
 
 配置写在仓库根目录 `.env`（见 `.env.example`，该文件已被 `.gitignore` 忽略），环境变量优先于文件：
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `OPENAI_BASE_URL` | `https://api.openai.com/v1` | 官方地址；兼容服务在此替换 |
-| `OPENAI_API_KEY` | 空 | 密钥，只在后端使用；为空时 AI 接口返回 503 |
-| `OPENAI_MODEL` | 空 | **不设默认值**，必须填账号实际可用的模型 id；用 `GET /api/ai/models` 查询 |
-| `OPENAI_TIMEOUT` | `60` | 单次请求超时（秒） |
-| `OPENAI_MAX_TOKENS` | `2000` | 单次输出上限 |
-| `OPENAI_TEMPERATURE` | `0.2` | 采样温度 |
+| `AI_PROVIDER` | `deepseek` | 可选 `deepseek` / `openai` |
+| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | 兼容服务在此替换 |
+| `DEEPSEEK_API_KEY` | 空 | 密钥，只在后端使用；为空时 AI 接口返回 503 |
+| `DEEPSEEK_MODEL` | `deepseek-flash` | 常规任务使用的模型 |
+| `DEEPSEEK_MODEL_HIGH` | 空 | 综述初稿优先使用的模型（如 `deepseek-v4-pro`）；留空则沿用 `DEEPSEEK_MODEL` |
+| `DEEPSEEK_TIMEOUT` | `60` | 单次请求超时（秒） |
+| `DEEPSEEK_MAX_TOKENS` | `2000` | 单次输出上限 |
+| `DEEPSEEK_TEMPERATURE` | `0.2` | 采样温度 |
 
-旧变量 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` / `LLM_TIMEOUT` / `LLM_MAX_TOKENS` / `LLM_TEMPERATURE` 仍被读取（`OPENAI_*` 优先），此前接入的兼容服务不需要改代码。
+改用 OpenAI 时把 `AI_PROVIDER` 设为 `openai`，并填写同名变量 `OPENAI_BASE_URL` / `OPENAI_API_KEY` / `OPENAI_MODEL` / `OPENAI_MODEL_HIGH` / `OPENAI_TIMEOUT` / `OPENAI_MAX_TOKENS` / `OPENAI_TEMPERATURE`。旧变量 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` / `LLM_TIMEOUT` / `LLM_MAX_TOKENS` / `LLM_TEMPERATURE` 仍被读取（Provider 变量优先），此前接入的兼容服务不需要改代码。
 
 调用规则：
 
@@ -60,6 +71,7 @@ TrendSeries = { topic_id, label, values: [{ year, count }] }
 限流与重试：
 
 - `429` 且 `error.code` 为 `insufficient_quota` / `billing_hard_limit_reached` 等余额类错误：不重试，直接返回 402。
+- DeepSeek 余额不足直接返回 `402`：不重试，归为 402。
 - `429` 限流：按 `Retry-After`（上限 8 秒）退避重试，最多 3 次，仍失败返回 429。
 - `5xx` 与网络错误：指数退避重试 3 次；超时单独归为 504。
 - `401/403`：不重试，归为鉴权失败（502），提示检查密钥与模型权限。
@@ -71,7 +83,7 @@ TrendSeries = { topic_id, label, values: [{ year, count }] }
 | 402 | 账户余额或额度不足 |
 | 429 | 触发限流，需稍后重试 |
 | 502 | 鉴权失败、5xx、响应格式不符或其他调用失败 |
-| 503 | 缺少 `OPENAI_API_KEY` / `OPENAI_MODEL`（或该文献没有摘要文本） |
+| 503 | 缺少当前 Provider 的密钥或模型（默认 `DEEPSEEK_API_KEY` / `DEEPSEEK_MODEL`），或该文献没有摘要文本 |
 | 504 | 请求超时 |
 | 400 | 尚无文献可写 |
 

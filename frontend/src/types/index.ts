@@ -53,9 +53,13 @@ export interface TrendSeries { topic_id: string; label: string; values: { year: 
 export interface AiStatus {
   configured: boolean
   provider: string
+  provider_key: string
   model: string
+  model_high: string
   endpoint: string
   missing: string[]
+  key_env: string
+  model_env: string
   note: string
 }
 

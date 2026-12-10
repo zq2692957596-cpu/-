@@ -29,7 +29,9 @@ export default function Settings() {
     } finally { setLoadingModels(false) }
   }
 
-  const hasKey = ai?.missing.includes('OPENAI_API_KEY') === false
+  const keyEnv = ai?.key_env || 'DEEPSEEK_API_KEY'
+  const modelEnv = ai?.model_env || 'DEEPSEEK_MODEL'
+  const hasKey = ai !== null && !ai.missing.includes(keyEnv)
 
   return <div>
     <div className="eyebrow">Project / Settings</div>
@@ -51,17 +53,18 @@ export default function Settings() {
           ? <p className="small muted">无法读取接口状态：后端未响应。</p>
           : <>
             <p className="small">{ai.configured ? `状态：已配置，模型 ${ai.model}` : `状态：未完成配置（缺少 ${ai.missing.join('、')}）`}</p>
+            {ai.model_high && <p className="small muted">综述初稿优先使用：{ai.model_high}</p>}
             <p className="small muted">服务商：{ai.provider}；接口主机：{ai.endpoint}。</p>
             <p className="small muted">{ai.note}</p>
             <div className="row">
               <button disabled={!hasKey || loadingModels} onClick={loadModels}>
                 {loadingModels ? '读取中…' : '列出可用模型'}
               </button>
-              {!hasKey && <span className="small muted">需要先在 .env 填 OPENAI_API_KEY</span>}
+              {!hasKey && <span className="small muted">需要先在 .env 填 {keyEnv}</span>}
             </div>
             {modelsError && <p className="small" style={{ color: 'var(--madder)' }}>{modelsError}</p>}
             {models.length > 0 && <>
-              <p className="small muted">把你选定的 id 写入 .env 的 OPENAI_MODEL，然后重启后端：</p>
+              <p className="small muted">把你选定的 id 写入 .env 的 {modelEnv}，然后重启后端：</p>
               <div style={{ maxHeight: 180, overflow: 'auto' }}>
                 {models.slice(0, 40).map(model => <p key={model.id} className="small" style={{ marginBottom: 2 }}>
                   <code>{model.id}</code>{model.owned_by ? `（${model.owned_by}）` : ''}
