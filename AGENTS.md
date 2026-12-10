@@ -55,6 +55,14 @@ Push-Location "$p\v1.0"; py -m unittest discover -s tests -v; Pop-Location
 - Git：`D:\Software\git\Git\cmd\git.exe`；GitHub CLI：`C:\Program Files\GitHub CLI\gh.exe`；Python：`py` 启动器。
 - Node.js：本机未全局安装。项目内便携版在 `tools/node/node-v26.15.0-win-x64/`（已被 `.gitignore` 忽略），运行前端命令前把该目录临时加入 PATH：`$env:Path="$nodeDir;$env:Path"`，再用 `npm.cmd`。全局安装 Node LTS 后可忽略此条。
 - 前端开发：`cd frontend` → `npm install`（已装可跳过）→ `npm run dev`（`0.0.0.0:5173`）；构建 `npm run build`（`tsc -b && vite build`）。前端默认访问 `http://localhost:5174`。
+
+## 文献库模块（v1.1 起）
+
+- 数据：`documents` 表通过 `store._migrate()` 增量加列（pdf/状态/编号/时间），**不改原有列与 id**；`seq` 仅新文献分配，展示为 `P001`。
+- PDF：落在 `backend/data/pdfs/<sha1>.pdf`（已 gitignore），库中只存相对路径；删除文献会同步删文件、剔除主题引用、给关联 gap 追加备注。
+- 服务：`backend/papers.py`（上传/解析/去重/删除/AI 分析）、`backend/literature.py`（OpenAlex→Crossref，OA PDF 下载前校验公网地址）。
+- 接口：`/api/papers/*`，旧 `/api/documents/import` 保留（PDF 已改走文献库服务）。
+- 前端：`/papers`（三栏文献库）、`/papers/search`（在线检索导入）。
 - 远程仓库：`https://github.com/zq2692957596-cpu/-.git`（私有，分支 `main`）。
 - 访问 GitHub 需经环境变量 `HTTP_PROXY` / `HTTPS_PROXY` 指定的代理（端口会变化，每次读取当前值）。
 - 大模型配置放仓库根目录 `.env`（模板 `.env.example`），由 `backend/ai.py` 读取；默认 Provider 为 DeepSeek（变量前缀 `DEEPSEEK_*`，默认模型 `deepseek-flash`，综述可用 `DEEPSEEK_MODEL_HIGH` 指定 `deepseek-v4-pro`），`AI_PROVIDER=openai` 时改用 `OPENAI_*`。`DEEPSEEK_API_KEY` / `OPENAI_API_KEY` 不得提交，也不得出现在前端。

@@ -54,9 +54,9 @@ cd frontend && npm install && npm run dev
 
 大模型默认使用 DeepSeek：复制 `.env.example` 为仓库根目录 `.env`，填写 `DEEPSEEK_API_KEY` 后重启后端；可用 `DEEPSEEK_MODEL`（默认 `deepseek-flash`）与 `DEEPSEEK_MODEL_HIGH`（如 `deepseek-v4-pro`，综述初稿优先使用）调整模型。密钥只在后端读取，不出现在前端。
 
-**已实现**：CSV/PDF 真实解析、统一数据模型、TF-IDF+KMeans 摘要聚类（可复现）、关键词共现二维图谱、年度趋势、候选研究线索提取与人工核验、综述素材 Markdown 生成与下载、大模型综述初稿与单篇摘要解读（DeepSeek，需自填密钥）、演示/真实模式区分、三主题切换、空状态与错误反馈。
+**已实现**：CSV/PDF 真实解析、统一数据模型、TF-IDF+KMeans 摘要聚类（可复现）、关键词共现二维图谱、年度趋势、候选研究线索提取与人工核验、综述素材 Markdown 生成与下载、大模型综述初稿与单篇摘要解读（DeepSeek，需自填密钥）、文献库（PDF 拖拽多文件上传、自动解析元数据、DOI/标题去重、三栏管理、批量删除、PDF 预览与下载、AI 分析入库）、在线检索导入（OpenAlex/Crossref）、演示/真实模式区分、三主题切换、空状态与错误反馈。
 
-**未实现**：OpenAlex/Crossref/Semantic Scholar 真实检索与 DOI 核验、BERTopic 接入、Obsidian 同步；相关页面明确标注，不使用虚构结果冒充。
+**未实现**：Semantic Scholar 检索、DOI 引文核验流程、BERTopic 接入、Obsidian 同步；相关页面明确标注，不使用虚构结果冒充。
 
 ## 许可证与数据
 

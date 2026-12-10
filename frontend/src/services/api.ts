@@ -1,4 +1,4 @@
-import type { AiInterpretResult, AiModel, AiReviewResult, AiStatus, Document, Gap, GraphLink, GraphNode, Topic, TrendSeries } from '../types'
+import type { AiInterpretResult, AiModel, AiReviewResult, AiStatus, Document, Gap, GraphLink, GraphNode, Paper, PaperList, PaperSearchResponse, PaperSearchResult, Topic, TrendSeries } from '../types'
 
 const BASE = import.meta.env.VITE_API_BASE || 'http://localhost:5174'
 
@@ -45,4 +45,50 @@ export const api = {
     Array.from(files).forEach(file => form.append('files', file))
     return request<any>('/api/documents/import', { method: 'POST', body: form })
   },
+
+  // ---- 文献库 ----
+  papers: (params: { q?: string; category?: string; sort?: string; page?: number; page_size?: number } = {}) => {
+    const query = new URLSearchParams()
+    if (params.q) query.set('q', params.q)
+    query.set('category', params.category || 'all')
+    query.set('sort', params.sort || 'year_desc')
+    query.set('page', String(params.page || 1))
+    query.set('page_size', String(params.page_size || 20))
+    return request<PaperList>(`/api/papers?${query.toString()}`)
+  },
+  paper: (id: string) => request<Paper>(`/api/papers/${id}`),
+  paperPdfUrl: (id: string, download = false) => `${BASE}/api/papers/${id}/pdf${download ? '?download=1' : ''}`,
+  uploadPapers: async (files: File[], keepDuplicate = false) => {
+    const form = new FormData()
+    files.forEach(file => form.append('files', file))
+    if (keepDuplicate) form.append('keep_duplicate', 'true')
+    return request<any>(`/api/papers/upload${keepDuplicate ? '?keep_duplicate=true' : ''}`, { method: 'POST', body: form })
+  },
+  searchPapers: (payload: {
+    query_type: string; query: string; page?: number; page_size?: number
+    year_from?: number | null; year_to?: number | null
+  }) => request<PaperSearchResponse>('/api/papers/search', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }),
+  importPapers: (papers: PaperSearchResult[], downloadPdf = true) => request<any>('/api/papers/import', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ papers, download_pdf: downloadPdf }),
+  }),
+  updatePaper: (id: string, body: Record<string, unknown>) => request<{ document: Paper; warnings: string[] }>(`/api/papers/${id}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }),
+  deletePaper: (id: string) => request<any>(`/api/papers/${id}`, { method: 'DELETE' }),
+  batchDeletePapers: (ids: string[]) => request<any>('/api/papers/batch-delete', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  }),
+  analyzePaper: (id: string) => request<Paper>(`/api/papers/${id}/analyze`, { method: 'POST' }),
+  reparsePaper: (id: string) => request<Paper>(`/api/papers/${id}/reparse`, { method: 'POST' }),
+  deletePaperPdf: (id: string) => request<any>(`/api/papers/${id}/pdf`, { method: 'DELETE' }),
+  queryHints: (query: string) => request<{ keywords: string[]; explanation: string; model: string }>('/api/papers/query-hints', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query_type: 'natural', query }),
+  }),
 }

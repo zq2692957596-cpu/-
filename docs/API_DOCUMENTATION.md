@@ -22,6 +22,26 @@ Base URL：`http://localhost:5174`。所有响应为 JSON，错误响应统一 `
 | POST | `/api/ai/review` | 大模型生成综述初稿 | `{question}` → `{markdown, model, prompt_tokens, completion_tokens, citations[], generated_at}` |
 | POST | `/api/ai/interpret` | 单篇摘要结构化解读 | `{doc_id}` → `{doc_id, fields{question,methods,findings,limitations,quotable}, model, prompt_tokens, completion_tokens, generated_at}` |
 
+## 文献库接口
+
+| 方法 | 路径 | 说明 | 请求/响应 |
+|---|---|---|---|
+| POST | `/api/papers/upload` | 上传 1..n 篇 PDF（自动解析、去重、入库） | multipart `files`、可选 `keep_duplicate`；返回 `{results[{filename,status,document?,duplicate_of?,message?}], created, duplicates, errors[]}` |
+| POST | `/api/papers/search` | 真实在线检索（OpenAlex 优先、Crossref 兜底） | `{query_type: title｜doi｜keywords｜author｜natural, query, page, page_size, year_from?, year_to?}` → `{results[], total, provider, note?}`；超时 504、限流 429、其他 502 |
+| POST | `/api/papers/import` | 导入勾选的检索结果 | `{papers[], download_pdf}` → `{results[], created, duplicates, errors[]}`；有 DOI 时二次核对，PDF 不可得则仅导入元数据 |
+| GET | `/api/papers` | 文献库列表 | `?q=&category=all｜imported｜pending_parse｜parsed｜pending_ai｜analyzed｜failed&sort=year_desc｜year_asc｜created_desc｜created_asc&page=&page_size=` → `{items[], total, page, page_size, counts{}}` |
+| GET | `/api/papers/{id}` | 文献详情 | `Paper` |
+| PUT | `/api/papers/{id}` | 修改元数据 | `{title?, authors?, year?, doi?, journal?, keywords?, published_at?, abstract?, methods?, materials?, results?, source?}` → `{document, warnings[]}` |
+| DELETE | `/api/papers/{id}` | 删除单篇（含 PDF 与关联清理） | `{deleted, files_removed, gaps_flagged}` |
+| POST | `/api/papers/batch-delete` | 批量删除 | `{ids[]}` → `{deleted, files_removed, gaps_flagged}` |
+| POST | `/api/papers/{id}/reparse` | 重新解析已有 PDF | `Paper` |
+| POST | `/api/papers/{id}/analyze` | 调用 DeepSeek 分析并入库 | `Paper`（`ai_status=已完成`，结果存 `ai_result`）；未配置模型 503 |
+| GET | `/api/papers/{id}/pdf` | PDF 预览（`?download=1` 下载） | `application/pdf`；路径越界 400、无附件 404 |
+| DELETE | `/api/papers/{id}/pdf` | 删除附件（保留元数据） | `{document}` |
+| POST | `/api/papers/query-hints` | 用 DeepSeek 把自然语言需求整理成检索词 | `{query}` → `{keywords[], explanation, model}`；只生成关键词，不生成文献 |
+
+PDF 存储在 `backend/data/pdfs/<sha1>.pdf`，数据库只保存相对路径 `pdfs/xxx.pdf` 与哈希、大小、上传时间；删除文献时同步删除文件，并把主题引用剔除、给关联线索追加“来源文献已删除”备注。
+
 ## 统一数据模型
 
 ```ts

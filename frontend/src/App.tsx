@@ -8,6 +8,8 @@ import Graph from './pages/Graph'
 import Trends from './pages/Trends'
 import Gaps from './pages/Gaps'
 import Review from './pages/Review'
+import Papers from './pages/Papers'
+import PaperSearch from './pages/PaperSearch'
 import Citations from './pages/Citations'
 import Settings from './pages/Settings'
 import Help from './pages/Help'
@@ -24,6 +26,8 @@ export default function App() {
       <Route path="/gaps" element={<Gaps />} />
       <Route path="/review" element={<Review />} />
       <Route path="/citations" element={<Citations />} />
+      <Route path="/papers" element={<Papers />} />
+      <Route path="/papers/search" element={<PaperSearch />} />
       <Route path="/settings" element={<Settings />} />
       <Route path="/help" element={<Help />} />
     </Route>

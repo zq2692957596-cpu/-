@@ -73,6 +73,12 @@ INTERPRET_SYSTEM = (
     "limitations、quotable；quotable 必须是摘要中逐字出现的句子，没有则填空字符串。"
 )
 
+KEYWORD_SYSTEM = (
+    "你是学术检索助手。把用户的自然语言需求整理成 3-6 个检索关键词，"
+    "可包含中英文同义扩展与常见缩写。只输出 JSON 对象，字段为 keywords（字符串数组）"
+    "与 explanation（一句中文说明）。禁止输出论文标题、作者、DOI、期刊或任何文献条目。"
+)
+
 
 class AIConfigError(RuntimeError):
     """未配置模型接口或配置值非法。"""
@@ -551,4 +557,24 @@ def interpret(doc: Dict[str, Any]) -> Dict[str, Any]:
         "prompt_tokens": result.prompt_tokens,
         "completion_tokens": result.completion_tokens,
         "generated_at": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
+    }
+
+
+def suggest_keywords(text: str, limit: int = 6) -> Dict[str, Any]:
+    """把自然语言检索需求整理成关键词；只返回关键词，不生成任何文献信息。"""
+    text = (text or "").strip()
+    if not text:
+        raise AIConfigError("请先输入检索需求")
+    result = chat(f"用户检索需求：{text}", KEYWORD_SYSTEM, json_mode=True)
+    data = _parse_json(result.content)
+    raw = data.get("keywords") or []
+    if isinstance(raw, str):
+        raw = re.split(r"[,，;；\s]+", raw)
+    if not isinstance(raw, list):
+        raw = []
+    keywords = [str(item).strip() for item in raw if str(item).strip()][:limit]
+    return {
+        "keywords": keywords,
+        "explanation": str(data.get("explanation") or ""),
+        "model": result.model,
     }

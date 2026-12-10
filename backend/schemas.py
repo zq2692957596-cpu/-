@@ -19,6 +19,31 @@ class Document(BaseModel):
     topic_id: Optional[str] = None
     missing_fields: List[str] = Field(default_factory=list)
 
+    # 文献库扩展字段：默认值保证旧数据与旧接口调用不受影响
+    seq: Optional[int] = None
+    pdf_name: str = ""
+    pdf_path: str = ""
+    pdf_size: int = 0
+    pdf_sha1: str = ""
+    pdf_uploaded_at: str = ""
+    parse_status: str = "未上传"
+    parse_message: str = ""
+    ai_status: str = "未分析"
+    ai_result: Dict[str, Any] = Field(default_factory=dict)
+    ai_analyzed_at: str = ""
+    published_at: str = ""
+    methods: str = ""
+    materials: str = ""
+    results: str = ""
+    created_at: str = ""
+    updated_at: str = ""
+    deleted_at: str = ""
+
+    @property
+    def label(self) -> str:
+        """展示用编号：P001 形式；历史数据没有编号时返回空串。"""
+        return f"P{self.seq:03d}" if self.seq else ""
+
 
 class Topic(BaseModel):
     id: str

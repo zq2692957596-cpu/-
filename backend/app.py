@@ -1,18 +1,17 @@
 """K04 Textile Research AI 后端 API。运行：uvicorn backend.app:app --port 5174"""
 from __future__ import annotations
 
-import shutil
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field
 
-from . import ai, algorithms, store
+from . import ai, algorithms, literature, papers, store
 from .demo_data import DEMO_DOCUMENTS
 from .schemas import Document
 
@@ -42,6 +41,52 @@ class ReviewRequest(BaseModel):
 
 class InterpretRequest(BaseModel):
     doc_id: str
+
+
+class PaperSearchRequest(BaseModel):
+    query_type: str = "title"
+    query: str = ""
+    page: int = 1
+    page_size: int = 10
+    year_from: Optional[int] = None
+    year_to: Optional[int] = None
+
+
+class PaperImportItem(BaseModel):
+    doi: str = ""
+    title: str = ""
+    authors: List[str] = Field(default_factory=list)
+    year: Optional[int] = None
+    journal: str = ""
+    abstract: str = ""
+    keywords: List[str] = Field(default_factory=list)
+    pdf_url: str = ""
+    provider: str = ""
+    open_access: bool = False
+
+
+class PaperImportRequest(BaseModel):
+    papers: List[PaperImportItem] = Field(default_factory=list)
+    download_pdf: bool = True
+
+
+class PaperUpdateRequest(BaseModel):
+    title: Optional[str] = None
+    abstract: Optional[str] = None
+    year: Optional[int] = None
+    doi: Optional[str] = None
+    authors: Optional[List[str]] = None
+    journal: Optional[str] = None
+    keywords: Optional[List[str]] = None
+    published_at: Optional[str] = None
+    methods: Optional[str] = None
+    materials: Optional[str] = None
+    results: Optional[str] = None
+    source: Optional[str] = None
+
+
+class BatchDeleteRequest(BaseModel):
+    ids: List[str] = Field(default_factory=list)
 
 
 def _ai_http_error(exc: Exception) -> HTTPException:
@@ -111,26 +156,280 @@ def ai_interpret(request: InterpretRequest) -> Dict[str, Any]:
 
 @app.post("/api/documents/import")
 async def import_documents(files: List[UploadFile] = File(...)) -> Dict[str, Any]:
-    parsed: List[Dict[str, Any]] = []
+    """旧入口保留：CSV 直接入库；PDF 改走文献库服务（落盘 + 解析 + 去重）。"""
+    parsed: List[Document] = []
     errors: List[str] = []
+    duplicates: List[Dict[str, Any]] = []
     with tempfile.TemporaryDirectory() as tmp:
         for upload in files:
-            path = Path(tmp) / upload.filename
-            with open(path, "wb") as handle:
-                shutil.copyfileobj(upload.file, handle)
-            try:
-                if path.suffix.lower() == ".csv":
-                    parsed.extend(algorithms.parse_csv_bytes(path.read_bytes()))
-                elif path.suffix.lower() == ".pdf":
-                    parsed.append(algorithms.parse_pdf_file(path))
+            name = upload.filename or "document.pdf"
+            data = await upload.read()
+            suffix = Path(name).suffix.lower()
+            if suffix == ".csv":
+                path = Path(tmp) / papers.safe_filename(name)
+                path.write_bytes(data)
+                try:
+                    parsed.extend(Document(**item) for item in algorithms.parse_csv_bytes(path.read_bytes()))
+                except Exception as exc:
+                    errors.append(f"{name}: {exc}")
+            elif suffix == ".pdf":
+                try:
+                    outcome = papers.upload_pdf(name, data, upload.content_type or "")
+                except papers.PaperError as exc:
+                    errors.append(f"{name}: {exc}")
+                    continue
+                if outcome["status"] == "created":
+                    parsed.append(Document(**outcome["document"]))
                 else:
-                    errors.append(f"{upload.filename}: 不支持的格式")
-            except Exception as exc:
-                errors.append(f"{upload.filename}: {exc}")
-    documents = [Document(**item) for item in parsed]
-    store.save_documents(documents)
-    store.set_meta("mode", "真实分析")
-    return {"documents": documents, "errors": errors, "count": len(documents)}
+                    duplicates.append({"filename": name, **outcome.get("duplicate_of", {})})
+            else:
+                errors.append(f"{name}: 不支持的格式")
+    if parsed:
+        store.save_documents(parsed)
+        store.set_meta("mode", "真实分析")
+    return {"documents": parsed, "errors": errors, "count": len(parsed), "duplicates": duplicates}
+
+
+def _literature_http_error(exc: Exception) -> HTTPException:
+    """学术检索错误映射：超时 504、限流 429、其他 502。"""
+    if isinstance(exc, literature.LiteratureTimeout):
+        return HTTPException(status_code=504, detail=f"学术检索超时：{exc}")
+    if isinstance(exc, literature.LiteratureRateLimited):
+        return HTTPException(status_code=429, detail=f"学术检索限流：{exc}")
+    return HTTPException(status_code=502, detail=f"学术检索失败：{exc}")
+
+
+PAPER_CATEGORIES = {
+    "all", "imported", "pending_parse", "parsed", "pending_ai", "analyzed", "failed",
+}
+
+
+def _category_of(document: Document) -> Dict[str, bool]:
+    parsed = document.parse_status in ("成功", "部分成功")
+    return {
+        "imported": bool(document.pdf_path) or "导入" in (document.source or ""),
+        "pending_parse": document.parse_status in ("待解析", "未上传", ""),
+        "parsed": parsed,
+        "failed": document.parse_status == "失败",
+        "pending_ai": document.ai_status != "已完成",
+        "analyzed": document.ai_status == "已完成",
+    }
+
+
+def _filter_papers(documents: List[Document], q: str, category: str) -> List[Document]:
+    keyword = (q or "").strip().lower()
+
+    def matches(document: Document) -> bool:
+        if keyword:
+            haystack = " ".join([
+                document.title, document.doi, " ".join(document.authors),
+                " ".join(document.keywords), document.journal,
+            ]).lower()
+            if keyword not in haystack:
+                return False
+        if category in ("all", ""):
+            return True
+        return bool(_category_of(document).get(category))
+
+    return [document for document in documents if matches(document)]
+
+
+@app.post("/api/papers/search")
+def paper_search(request: PaperSearchRequest) -> Dict[str, Any]:
+    """在线检索真实文献（OpenAlex 优先，Crossref 兜底），不编造结果。"""
+    try:
+        return literature.search(
+            request.query_type, request.query, request.page, request.page_size,
+            request.year_from, request.year_to,
+        )
+    except literature.LiteratureError as exc:
+        raise _literature_http_error(exc) from exc
+
+
+@app.post("/api/papers/upload")
+async def upload_papers(files: List[UploadFile] = File(...),
+                        keep_duplicate: bool = Form(False)) -> Dict[str, Any]:
+    """本地 PDF 上传：逐文件解析、去重、入库；同一请求可含多篇。"""
+    results: List[Dict[str, Any]] = []
+    for upload in files:
+        filename = upload.filename or "document.pdf"
+        data = await upload.read()
+        try:
+            outcome = papers.upload_pdf(filename, data, upload.content_type or "", keep_duplicate)
+        except papers.PaperError as exc:
+            outcome = {"status": "error", "message": str(exc)}
+        if isinstance(outcome.get("document"), dict):
+            seq = outcome["document"].get("seq")
+            outcome["document"]["label"] = f"P{seq:03d}" if seq else ""
+        results.append({"filename": filename, **outcome})
+
+    created = sum(1 for item in results if item["status"] == "created")
+    duplicates = sum(1 for item in results if item["status"] == "duplicate")
+    failures = [f"{item['filename']}：{item.get('message', '处理失败')}"
+                for item in results if item["status"] == "error"]
+    if created:
+        store.set_meta("mode", "真实分析")
+    return {"results": results, "created": created, "duplicates": duplicates, "errors": failures}
+
+
+@app.post("/api/papers/import")
+def import_papers(request: PaperImportRequest) -> Dict[str, Any]:
+    """把勾选的检索结果导入文献库；有 DOI 时先二次核对，再尝试下载 OA PDF。"""
+    if not request.papers:
+        raise HTTPException(status_code=400, detail="请先勾选要导入的文献")
+    results: List[Dict[str, Any]] = []
+    for item in request.papers:
+        try:
+            outcome = papers.import_search_result(item.model_dump(), request.download_pdf)
+        except (literature.LiteratureError, papers.PaperError) as exc:
+            outcome = {"status": "error", "message": str(exc), "title": item.title}
+        if isinstance(outcome.get("document"), dict):
+            seq = outcome["document"].get("seq")
+            outcome["document"]["label"] = f"P{seq:03d}" if seq else ""
+        results.append(outcome)
+
+    created = sum(1 for item in results if item["status"] == "created")
+    if created:
+        store.set_meta("mode", "真实分析")
+    return {
+        "results": results,
+        "created": created,
+        "duplicates": sum(1 for item in results if item["status"] == "duplicate"),
+        "errors": [item.get("message", "导入失败") for item in results if item["status"] == "error"],
+    }
+
+
+@app.get("/api/papers")
+def list_papers(q: str = "", category: str = "all", sort: str = "year_desc",
+                page: int = 1, page_size: int = 20) -> Dict[str, Any]:
+    """文献库列表：支持搜索、分类筛选、排序与分页。"""
+    if category not in PAPER_CATEGORIES:
+        raise HTTPException(status_code=400, detail=f"未知分类：{category}")
+    documents = store.list_documents()
+    counts = {"all": len(documents)}
+    for name in PAPER_CATEGORIES - {"all"}:
+        counts[name] = sum(1 for document in documents if _category_of(document).get(name))
+
+    filtered = _filter_papers(documents, q, category)
+    if sort == "year_asc":
+        filtered.sort(key=lambda item: (item.year is None, item.year or 0))
+    elif sort == "created_desc":
+        filtered.sort(key=lambda item: item.created_at or "", reverse=True)
+    elif sort == "created_asc":
+        filtered.sort(key=lambda item: item.created_at or "")
+    else:
+        filtered.sort(key=lambda item: (item.year is None, -(item.year or 0)))
+
+    page = max(1, page)
+    page_size = max(1, min(page_size, 100))
+    start = (page - 1) * page_size
+    items = []
+    for document in filtered[start:start + page_size]:
+        payload = document.model_dump()
+        payload["label"] = document.label
+        items.append(payload)
+    return {"items": items, "total": len(filtered), "page": page,
+            "page_size": page_size, "counts": counts}
+
+
+@app.get("/api/papers/{paper_id}")
+def get_paper(paper_id: str) -> Dict[str, Any]:
+    document = store.get_document(paper_id)
+    if not document:
+        raise HTTPException(status_code=404, detail="文献不存在")
+    payload = document.model_dump()
+    payload["label"] = document.label
+    return payload
+
+
+@app.get("/api/papers/{paper_id}/pdf")
+def get_paper_pdf(paper_id: str, download: int = 0) -> FileResponse:
+    document = store.get_document(paper_id)
+    if not document:
+        raise HTTPException(status_code=404, detail="文献不存在")
+    try:
+        path = papers.pdf_abs_path(document)
+    except papers.PaperError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if path is None:
+        raise HTTPException(status_code=404, detail="该文献没有 PDF 附件")
+    return FileResponse(
+        path, media_type="application/pdf",
+        filename=document.pdf_name or path.name,
+        content_disposition_type="attachment" if download else "inline",
+    )
+
+
+@app.delete("/api/papers/{paper_id}/pdf")
+def delete_paper_pdf(paper_id: str) -> Dict[str, Any]:
+    try:
+        document = papers.remove_pdf(paper_id)
+    except papers.PaperError as exc:
+        status = 404 if "不存在" in str(exc) else 400
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    return {"document": document.model_dump()}
+
+
+@app.post("/api/papers/{paper_id}/reparse")
+def reparse_paper(paper_id: str) -> Dict[str, Any]:
+    try:
+        document = papers.reparse(paper_id)
+    except papers.PaperError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    payload = document.model_dump()
+    payload["label"] = document.label
+    return payload
+
+
+@app.post("/api/papers/{paper_id}/analyze")
+def analyze_paper(paper_id: str) -> Dict[str, Any]:
+    try:
+        document = papers.analyze(paper_id)
+    except papers.PaperError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (ai.AIConfigError, ai.AICallError) as exc:
+        raise _ai_http_error(exc) from exc
+    payload = document.model_dump()
+    payload["label"] = document.label
+    return payload
+
+
+@app.put("/api/papers/{paper_id}")
+def update_paper(paper_id: str, request: PaperUpdateRequest) -> Dict[str, Any]:
+    changes = {key: value for key, value in request.model_dump().items() if value is not None}
+    try:
+        outcome = papers.update_metadata(paper_id, changes)
+    except papers.PaperError as exc:
+        status = 404 if "不存在" in str(exc) else 400
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    document = outcome.get("document") or {}
+    if isinstance(document, dict):
+        document["label"] = f"P{document['seq']:03d}" if document.get("seq") else ""
+    return {"document": document, "warnings": outcome.get("warnings", [])}
+
+
+@app.delete("/api/papers/{paper_id}")
+def delete_paper(paper_id: str) -> Dict[str, Any]:
+    result = papers.delete([paper_id])
+    if not result["deleted"]:
+        raise HTTPException(status_code=404, detail="文献不存在")
+    return result
+
+
+@app.post("/api/papers/batch-delete")
+def batch_delete_papers(request: BatchDeleteRequest) -> Dict[str, Any]:
+    if not request.ids:
+        raise HTTPException(status_code=400, detail="请先选择要删除的文献")
+    return papers.delete(request.ids)
+
+
+@app.post("/api/papers/query-hints")
+def paper_query_hints(request: PaperSearchRequest) -> Dict[str, Any]:
+    """用 DeepSeek 把自然语言需求整理成检索词；不生成任何文献信息。"""
+    try:
+        return ai.suggest_keywords(request.query)
+    except (ai.AIConfigError, ai.AICallError) as exc:
+        raise _ai_http_error(exc) from exc
 
 
 @app.get("/api/documents")

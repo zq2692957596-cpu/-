@@ -93,3 +93,56 @@ export interface AiInterpretResult {
   completion_tokens: number
   generated_at: string
 }
+
+export interface Paper extends Document {
+  seq: number | null
+  label?: string
+  pdf_name: string
+  pdf_path: string
+  pdf_size: number
+  pdf_sha1: string
+  pdf_uploaded_at: string
+  parse_status: string
+  parse_message: string
+  ai_status: string
+  ai_result: Partial<AiInterpretResult> & { fields?: Record<string, string> }
+  ai_analyzed_at: string
+  published_at: string
+  methods: string
+  materials: string
+  results: string
+  created_at: string
+  updated_at: string
+  deleted_at: string
+}
+
+export interface PaperList {
+  items: Paper[]
+  total: number
+  page: number
+  page_size: number
+  counts: Record<string, number>
+}
+
+export interface PaperSearchResult {
+  external_id: string
+  title: string
+  authors: string[]
+  year: number | null
+  published_at: string
+  journal: string
+  doi: string
+  abstract: string
+  keywords: string[]
+  pdf_url: string
+  landing_url: string
+  open_access: boolean
+  provider: string
+}
+
+export interface PaperSearchResponse {
+  results: PaperSearchResult[]
+  total: number
+  provider: string
+  note?: string
+}
