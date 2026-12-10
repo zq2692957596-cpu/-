@@ -67,6 +67,7 @@ TrendSeries = { topic_id, label, values: [{ year, count }] }
 - 单篇解读开启 JSON 模式，摘要没有的信息一律为「摘要未提及」，`quotable` 必须是摘要原文。
 - 不生成置信度百分比，不返回「已核验」结论；核验状态只能由 `PATCH /api/gaps/{id}/verify` 人工改变。
 - 密钥不出后端：`/api/ai/status` 只返回服务商、模型名、接口主机与缺失项，任何日志与响应都不含密钥。
+- DeepSeek 推理型模型会先输出 `reasoning_content`，该字段不返回给前端；若正文 `content` 为空（例如 `max_tokens` 被推理过程耗尽），按调用失败处理（502），不返回空初稿。
 
 限流与重试：
 

@@ -13,10 +13,12 @@ from backend import ai
 
 
 def _configured() -> bool:
+    """只有当前 Provider 确实是 OpenAI 时才跑这组，避免拿 DeepSeek 密钥去测 OpenAI。"""
     try:
-        return ai.load_config().configured
+        config = ai.load_config()
     except ai.AIConfigError:
         return False
+    return config.provider_key == "openai" and config.configured
 
 
 @unittest.skipUnless(_configured(), "未配置 OPENAI_API_KEY / OPENAI_MODEL，跳过真实调用")

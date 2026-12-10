@@ -134,6 +134,25 @@ class DeepSeekErrorTest(unittest.TestCase):
                 ai.chat("hi", "sys")
         self.assertEqual(len(calls), 1)
 
+    def test_empty_content_is_an_error_not_a_success(self) -> None:
+        """推理型模型的正文被 max_tokens 截空时，必须报错而不是返回空初稿。"""
+
+        class FakeResponse:
+            status_code = 200
+            headers: Dict[str, str] = {}
+            text = ""
+
+            def json(self) -> Dict[str, Any]:
+                return {"model": "deepseek-flash",
+                        "choices": [{"message": {"content": "",
+                                                 "reasoning_content": "先想一想"}}],
+                        "usage": {"prompt_tokens": 30, "completion_tokens": 15}}
+
+        with patch.object(ai.requests, "post", lambda *_a, **_k: FakeResponse()):
+            with self.assertRaises(ai.AICallError) as ctx:
+                ai.chat("hi", "sys")
+        self.assertIn("空正文", str(ctx.exception))
+
 
 class MockDeepSeekTest(unittest.TestCase):
     """用本地 HTTP 服务模拟 DeepSeek，验证三个接口的端到端行为。"""

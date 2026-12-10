@@ -373,6 +373,9 @@ def _parse_chat(config: AIConfig, response: requests.Response) -> ChatResult:
         raise AICallError(f"接口响应格式不符：{exc}") from exc
     if content is None:
         raise AICallError("接口返回空内容")
+    if not isinstance(content, str) or not content.strip():
+        # 推理型模型会先输出 reasoning_content；max_tokens 过小时正文可能为空
+        raise AICallError("接口返回空正文：可能是 max_tokens 过小、预算被推理过程耗尽，请调大 DEEPSEEK_MAX_TOKENS 后重试")
     usage = payload.get("usage") or {}
     return ChatResult(
         content=str(content),

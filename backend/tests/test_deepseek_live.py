@@ -39,7 +39,8 @@ class LiveDeepSeekTest(unittest.TestCase):
         self.assertNotIn(ai.load_config().api_key, str(models))
 
     def test_minimal_chat_roundtrip(self) -> None:
-        with patch.dict(os.environ, {"DEEPSEEK_MAX_TOKENS": "16", "DEEPSEEK_TEMPERATURE": "0"}, clear=False):
+        # 推理型模型会先输出 reasoning_content，16 tokens 会让正文为空，这里给足预算
+        with patch.dict(os.environ, {"DEEPSEEK_MAX_TOKENS": "256", "DEEPSEEK_TEMPERATURE": "0"}, clear=False):
             ai.reload_config()
             try:
                 result = ai.chat("只回复单词 pong", "你是测试助手，只回复一个单词。")
