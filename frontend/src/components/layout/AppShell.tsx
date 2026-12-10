@@ -5,7 +5,7 @@ import TopBar from './TopBar'
 import { useData } from '../../hooks/useData'
 
 export default function AppShell() {
-  const [collapsed, setCollapsed] = useState(false)
+  const [collapsed, setCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth < 760)
   const { error } = useData()
   useEffect(() => {
     document.documentElement.dataset.theme = localStorage.getItem('k04-theme') || 'a'
@@ -14,7 +14,7 @@ export default function AppShell() {
     <Sidebar collapsed={collapsed} />
     <TopBar collapsed={collapsed} setCollapsed={setCollapsed} />
     <main className="main">
-      {error && <div className="panel" style={{ borderColor: '#b55', marginBottom: 18 }}>后端连接失败：{error}</div>}
+      {error && <div className="panel notice">后端连接失败：{error}</div>}
       <Outlet />
     </main>
   </div>

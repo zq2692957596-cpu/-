@@ -1,6 +1,6 @@
 import type { Topic } from '../../types'
 
-const colors = ['#795961', '#899b89', '#8b9daf', '#a99ab4', '#bda58e', '#899b89']
+const colors = ['#3c5c86', '#9c3a2f', '#4f6b57', '#a87f2a', '#6e4a72', '#8c8f86']
 
 export default function TopicChart({ topics, selected, onSelect }: {
   topics: Topic[]; selected: string | null; onSelect: (id: string) => void

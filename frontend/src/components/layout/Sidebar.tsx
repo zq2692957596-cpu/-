@@ -9,12 +9,17 @@ const groups = [
 
 export default function Sidebar({ collapsed }: { collapsed: boolean }) {
   return <aside className="sidebar">
-    <div className="brand">K04 <span className="label">/ Textile Research AI</span></div>
+    <div className="brand">
+      K04
+      <span className="brand-mark">纺织文献研究台</span>
+    </div>
     {groups.map(group => <div key={group.name}>
       <div className="group">{group.name}</div>
-      <nav>{group.items.map(([path, label]) => <NavLink key={path} to={path} end={path === '/'} className={({ isActive }) => isActive ? 'active' : ''}>
-        <span className="label">{label}</span>{collapsed ? '•' : ''}
+      <nav>{group.items.map(([path, label]) => <NavLink key={path} to={path} end={path === '/'} title={label}
+        className={({ isActive }) => isActive ? 'active' : ''}>
+        <span className="label">{label}</span>{collapsed ? '·' : ''}
       </NavLink>)}</nav>
     </div>)}
+    <div className="rail-foot">所有引用与线索均需人工核验后才可写入综述。</div>
   </aside>
 }

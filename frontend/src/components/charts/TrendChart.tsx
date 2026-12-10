@@ -1,6 +1,6 @@
 import type { TrendSeries } from '../../types'
 
-const colors = ['#795961', '#899b89', '#8b9daf', '#a99ab4', '#bda58e']
+const colors = ['#3c5c86', '#9c3a2f', '#4f6b57', '#a87f2a', '#6e4a72']
 
 export default function TrendChart({ series }: { series: TrendSeries[] }) {
   const years = Array.from(new Set(series.flatMap(s => s.values.map(v => v.year)))).sort()

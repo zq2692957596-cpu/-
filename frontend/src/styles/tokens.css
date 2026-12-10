@@ -1,42 +1,63 @@
+/* 染整色板：颜色取自纺织染整的实际材料，而非通用学术配色。
+   变量名沿用旧接口（--bg/--accent/--line 等），页面无需改动即可继承。 */
+
 :root,
 :root[data-theme='a'] {
-  --bg: #f8f7f3;
-  --bg-sub: #eceae4;
-  --text: #303330;
-  --text-soft: #6b6f69;
-  --accent: #795961;
-  --sage: #899b89;
-  --blue: #8b9daf;
-  --purple: #a99ab4;
-  --clay: #bda58e;
-  --line: #d8d5cd;
-  --paper: #fffefa;
+  /* 靛蓝染（默认） */
+  --bg: #e9e8e1;
+  --bg-sub: #dedcd2;
+  --paper: #fbfbf6;
+  --text: #1d2c46;
+  --text-soft: #5d6874;
+  --accent: #9c3a2f;
+  --line: #c8c6b9;
+  --grid: rgba(29, 44, 70, 0.07);
+
+  --ink: #1d2c46;
+  --indigo: #3c5c86;
+  --madder: #9c3a2f;
+  --sage: #4f6b57;
+  --blue: #3c5c86;
+  --purple: #6e4a72;
+  --clay: #a87f2a;
 }
 
 :root[data-theme='b'] {
-  --bg: #f5f6f7;
-  --bg-sub: #e8ebee;
-  --text: #2b3036;
-  --text-soft: #65707b;
-  --accent: #8b9daf;
-  --sage: #899b89;
-  --blue: #8b9daf;
-  --purple: #a99ab4;
-  --clay: #bda58e;
-  --line: #d5dae0;
-  --paper: #ffffff;
+  /* 茜草染 */
+  --bg: #ede8e1;
+  --bg-sub: #e3dad0;
+  --paper: #fcfaf6;
+  --text: #2b211c;
+  --text-soft: #6b5b51;
+  --accent: #8f3b2a;
+  --line: #cfc2b4;
+  --grid: rgba(43, 33, 28, 0.07);
+
+  --ink: #2b211c;
+  --indigo: #3c5c86;
+  --madder: #8f3b2a;
+  --sage: #4f6b57;
+  --blue: #3c5c86;
+  --purple: #6e4a72;
+  --clay: #a87f2a;
 }
 
 :root[data-theme='c'] {
-  --bg: #faf6f0;
-  --bg-sub: #eee6da;
-  --text: #3b332f;
-  --text-soft: #776961;
-  --accent: #6d3f47;
-  --sage: #899b89;
-  --blue: #8b9daf;
-  --purple: #a99ab4;
-  --clay: #bda58e;
-  --line: #ddd2c3;
-  --paper: #fffaf3;
+  /* 苏木染 */
+  --bg: #e8e4e8;
+  --bg-sub: #dcd5dd;
+  --paper: #fbf9fa;
+  --text: #241f2b;
+  --text-soft: #605a68;
+  --accent: #7a3b57;
+  --line: #cbc3cc;
+  --grid: rgba(36, 31, 43, 0.07);
+
+  --ink: #241f2b;
+  --indigo: #3c5c86;
+  --madder: #7a3b57;
+  --sage: #4f6b57;
+  --blue: #3c5c86;
+  --purple: #6e4a72;
+  --clay: #a87f2a;
 }

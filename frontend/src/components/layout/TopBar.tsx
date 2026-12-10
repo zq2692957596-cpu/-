@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { useData } from '../../hooks/useData'
 
-const themes: Record<string, string> = { a: '自然学术风', b: '冷静研究风', c: '人文编辑风' }
+const themes: Record<string, string> = { a: '靛蓝染', b: '茜草染', c: '苏木染' }
 
 export default function TopBar({ collapsed, setCollapsed }: { collapsed: boolean; setCollapsed: (v: boolean) => void }) {
   const [query, setQuery] = useState('')
@@ -17,16 +17,17 @@ export default function TopBar({ collapsed, setCollapsed }: { collapsed: boolean
   }
   return <header className="topbar">
     <div className="row">
-      <button onClick={() => setCollapsed(!collapsed)} title="折叠导航">
+      <button onClick={() => setCollapsed(!collapsed)} title={collapsed ? '展开导航' : '折叠导航'} aria-label={collapsed ? '展开导航' : '折叠导航'}>
         {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
       </button>
-      <input className="search" placeholder="全局研究问题检索…" value={query}
+      <input className="search" placeholder="检索研究问题或关键词" value={query}
+        aria-label="检索研究问题"
         onChange={e => setQuery(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Enter') navigate(`/search?q=${encodeURIComponent(query)}`) }} />
+        onKeyDown={e => { if (e.key === 'Enter' && query.trim()) navigate(`/search?q=${encodeURIComponent(query.trim())}`) }} />
     </div>
     <div className="row">
       <span className={`badge ${mode === '演示模式' ? 'demo' : ''}`}>{mode}</span>
-      <select style={{ width: 150 }} value={theme} onChange={e => changeTheme(e.target.value)}>
+      <select aria-label="染色方案" value={theme} onChange={e => changeTheme(e.target.value)}>
         {Object.entries(themes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>
     </div>
