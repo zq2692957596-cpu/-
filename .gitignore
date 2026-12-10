@@ -26,6 +26,9 @@ data/*
 !v1.0/tests/fixtures/*.pdf
 exports/
 
+# 本地技能（第三方资源，按 docs/ANTHROPICS_SKILLS.md 安装，不随仓库提交）
+.codebuddy/skills/
+
 # 编辑器与本地快捷方式（含内网地址，不上传）
 .vscode/
 .idea/
