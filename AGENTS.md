@@ -55,4 +55,4 @@ Push-Location "$p\v1.0"; py -m unittest discover -s tests -v; Pop-Location
 - Git：`D:\Software\git\Git\cmd\git.exe`；GitHub CLI：`C:\Program Files\GitHub CLI\gh.exe`；Python：`py` 启动器。
 - 远程仓库：`https://github.com/zq2692957596-cpu/-.git`（私有，分支 `main`）。
 - 访问 GitHub 需经环境变量 `HTTP_PROXY` / `HTTPS_PROXY` 指定的代理（端口会变化，每次读取当前值）。
-- 大模型配置放仓库根目录 `.env`（模板 `.env.example`），由 `backend/ai.py` 读取；`LLM_API_KEY` 不得提交，也不得出现在前端。
+- 大模型配置放仓库根目录 `.env`（模板 `.env.example`），由 `backend/ai.py` 读取；变量前缀 `OPENAI_*`，`OPENAI_API_KEY` 不得提交，也不得出现在前端。

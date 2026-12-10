@@ -32,6 +32,9 @@ button {
   transition: border-color 120ms ease, background 120ms ease;
 }
 button:hover { border-color: var(--ink); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button:disabled:hover { border-color: var(--line); }
+button.primary:disabled:hover { background: var(--accent); border-color: var(--accent); }
 button.primary { background: var(--accent); color: var(--paper); border-color: var(--accent); }
 button.primary:hover { background: var(--ink); border-color: var(--ink); }
 input, select, textarea {

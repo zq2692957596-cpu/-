@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react'
 import { useData } from '../hooks/useData'
 import { api } from '../services/api'
-import type { AiStatus } from '../types'
+import type { AiModel, AiStatus } from '../types'
 
 const themeNames: Record<string, string> = { a: '靛蓝染', b: '茜草染', c: '苏木染' }
 
 export default function Settings() {
   const { mode } = useData()
   const [ai, setAi] = useState<AiStatus | null>(null)
+  const [models, setModels] = useState<AiModel[]>([])
+  const [modelsError, setModelsError] = useState('')
+  const [loadingModels, setLoadingModels] = useState(false)
   const theme = localStorage.getItem('k04-theme') || 'a'
 
   useEffect(() => {
@@ -15,6 +18,18 @@ export default function Settings() {
     api.aiStatus().then(status => { if (alive) setAi(status) }).catch(() => { if (alive) setAi(null) })
     return () => { alive = false }
   }, [])
+
+  const loadModels = async () => {
+    setLoadingModels(true); setModelsError('')
+    try {
+      const result = await api.aiModels()
+      setModels(result.models)
+    } catch (exc) {
+      setModelsError(exc instanceof Error ? exc.message : '无法获取模型列表')
+    } finally { setLoadingModels(false) }
+  }
+
+  const hasKey = ai?.missing.includes('OPENAI_API_KEY') === false
 
   return <div>
     <div className="eyebrow">Project / Settings</div>
@@ -34,20 +49,31 @@ export default function Settings() {
         <h3>大模型接口</h3>
         {ai === null
           ? <p className="small muted">无法读取接口状态：后端未响应。</p>
-          : ai.configured
-            ? <>
-              <p className="small">状态：已配置，模型 {ai.model}</p>
-              <p className="small muted">接口主机：{ai.endpoint}。密钥保存在后端 .env，前端只拿模型名与主机。</p>
-            </>
-            : <>
-              <p className="small">状态：未配置，AI 生成不可用</p>
-              <p className="small muted">在仓库根目录 .env 填写 LLM_API_KEY 后重启后端即可，格式见 .env.example。</p>
+          : <>
+            <p className="small">{ai.configured ? `状态：已配置，模型 ${ai.model}` : `状态：未完成配置（缺少 ${ai.missing.join('、')}）`}</p>
+            <p className="small muted">服务商：{ai.provider}；接口主机：{ai.endpoint}。</p>
+            <p className="small muted">{ai.note}</p>
+            <div className="row">
+              <button disabled={!hasKey || loadingModels} onClick={loadModels}>
+                {loadingModels ? '读取中…' : '列出可用模型'}
+              </button>
+              {!hasKey && <span className="small muted">需要先在 .env 填 OPENAI_API_KEY</span>}
+            </div>
+            {modelsError && <p className="small" style={{ color: 'var(--madder)' }}>{modelsError}</p>}
+            {models.length > 0 && <>
+              <p className="small muted">把你选定的 id 写入 .env 的 OPENAI_MODEL，然后重启后端：</p>
+              <div style={{ maxHeight: 180, overflow: 'auto' }}>
+                {models.slice(0, 40).map(model => <p key={model.id} className="small" style={{ marginBottom: 2 }}>
+                  <code>{model.id}</code>{model.owned_by ? `（${model.owned_by}）` : ''}
+                </p>)}
+              </div>
             </>}
+          </>}
       </div>
       <div className="panel">
         <h3>后端服务</h3>
         <p className="small">API Base：{import.meta.env.VITE_API_BASE || 'http://localhost:5174'}</p>
-        <p className="small muted">API 密钥不得存储在前端，也不得写入仓库。</p>
+        <p className="small muted">API 密钥只保存在后端 .env；前端不读取、不存储、不展示密钥。</p>
       </div>
       <div className="panel">
         <h3>未完成项</h3>

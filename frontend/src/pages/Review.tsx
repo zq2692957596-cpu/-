@@ -56,7 +56,7 @@ export default function Review() {
       <div className="row"><h1>文献综述生成</h1>{mode === '演示模式' && <span className="badge demo">演示数据</span>}</div>
       <div className="row" style={{ marginBottom: 10 }}>
         <button className="primary" disabled={busy || !aiReady} onClick={generateReview}
-          title={aiReady ? '由大模型依据已导入文献生成初稿' : '未配置 LLM_API_KEY'}>
+          title={aiReady ? '由大模型依据已导入文献生成初稿' : `未完成模型配置：${aiStatus?.missing.join('、') || 'OPENAI_API_KEY / OPENAI_MODEL'}`}>
           {busy ? '生成中…' : '生成综述初稿'}
         </button>
         <button disabled={busy} onClick={generatePackage}>生成素材包</button>
@@ -65,8 +65,8 @@ export default function Review() {
       </div>
       <p className="muted small">
         {aiReady
-          ? `大模型已接入：${aiStatus?.model}（${aiStatus?.endpoint}）。初稿中的每条论断都带 [n] 编号，需人工核验后才能使用。`
-          : '未配置大模型 API。素材包由本地规则从已导入数据生成；需要初稿时请在 .env 填写 LLM_API_KEY 并重启后端。'}
+          ? `已接入 ${aiStatus?.provider}（模型 ${aiStatus?.model}）。初稿中的每条论断都带 [n] 编号，需人工核验后才能使用。`
+          : `未完成模型配置：缺少 ${aiStatus?.missing.join('、') || 'OPENAI_API_KEY / OPENAI_MODEL'}。请在仓库根目录 .env 补齐后重启后端；模型名可用 /api/ai/models 查询。`}
       </p>
       {error && <div className="panel notice">{error}</div>}
       {source && <p className="chart-note">生成来源：{source}，内容未经核实。</p>}

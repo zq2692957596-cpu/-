@@ -21,7 +21,7 @@
 
 ## 技术栈概览
 
-Python 3.10+ · Streamlit · SQLite · OpenAlex API · scikit-learn · PyMuPDF/pdfplumber · OpenAI 兼容大模型 API（默认通义千问 Qwen Plus）。
+Python 3.10+ · Streamlit · SQLite · OpenAlex API · scikit-learn · PyMuPDF/pdfplumber · OpenAI 官方 API（服务端调用，兼容其他 OpenAI 兼容服务）。
 
 ## K04 Textile Research AI 科研工作台（前端 + 后端整合）
 

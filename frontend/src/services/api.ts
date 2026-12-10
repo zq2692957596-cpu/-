@@ -1,4 +1,4 @@
-import type { AiInterpretResult, AiReviewResult, AiStatus, Document, Gap, GraphLink, GraphNode, Topic, TrendSeries } from '../types'
+import type { AiInterpretResult, AiModel, AiReviewResult, AiStatus, Document, Gap, GraphLink, GraphNode, Topic, TrendSeries } from '../types'
 
 const BASE = import.meta.env.VITE_API_BASE || 'http://localhost:5174'
 
@@ -27,6 +27,7 @@ export const api = {
   analyzeGaps: () => request<any>('/api/gaps/analyze', { method: 'POST' }),
   review: () => request<{ markdown: string }>('/api/review/package', { method: 'POST' }),
   aiStatus: () => request<AiStatus>('/api/ai/status'),
+  aiModels: () => request<{ models: AiModel[] }>('/api/ai/models'),
   aiReview: (question: string) => request<AiReviewResult>('/api/ai/review', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ question }),

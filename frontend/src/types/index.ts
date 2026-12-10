@@ -52,9 +52,16 @@ export interface TrendSeries { topic_id: string; label: string; values: { year: 
 
 export interface AiStatus {
   configured: boolean
+  provider: string
   model: string
   endpoint: string
+  missing: string[]
   note: string
+}
+
+export interface AiModel {
+  id: string
+  owned_by: string
 }
 
 export interface AiCitation {

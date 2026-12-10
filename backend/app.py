@@ -44,6 +44,21 @@ class InterpretRequest(BaseModel):
     doc_id: str
 
 
+def _ai_http_error(exc: Exception) -> HTTPException:
+    """模型错误映射：配置 503、鉴权 502、额度 402、限流 429、超时 504、其他 502。"""
+    if isinstance(exc, ai.AIConfigError):
+        return HTTPException(status_code=503, detail=str(exc))
+    if isinstance(exc, ai.AIAuthError):
+        return HTTPException(status_code=502, detail=f"模型鉴权失败：{exc}")
+    if isinstance(exc, ai.AIQuotaError):
+        return HTTPException(status_code=402, detail=f"模型额度不足：{exc}")
+    if isinstance(exc, ai.AIRateLimitError):
+        return HTTPException(status_code=429, detail=f"模型限流：{exc}，请稍后重试")
+    if isinstance(exc, ai.AITimeoutError):
+        return HTTPException(status_code=504, detail=f"模型超时：{exc}")
+    return HTTPException(status_code=502, detail=f"模型调用失败：{exc}")
+
+
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
     return {"status": "ok", "service": "K04 Textile Research AI", "mode": store.get_meta("mode", "真实分析")}
@@ -56,8 +71,17 @@ def mode() -> Dict[str, str]:
 
 @app.get("/api/ai/status")
 def ai_status() -> Dict[str, Any]:
-    """是否已配置大模型接口。只暴露模型名与主机，不返回密钥。"""
+    """是否已配置大模型接口。只暴露服务商、模型名与主机，不返回密钥。"""
     return ai.status()
+
+
+@app.get("/api/ai/models")
+def ai_models() -> Dict[str, Any]:
+    """列出当前密钥可访问的模型，避免在代码里假设模型名。"""
+    try:
+        return {"models": ai.list_models()}
+    except (ai.AIConfigError, ai.AICallError) as exc:
+        raise _ai_http_error(exc) from exc
 
 
 @app.post("/api/ai/review")
@@ -70,10 +94,8 @@ def ai_review(request: ReviewRequest) -> Dict[str, Any]:
     question = request.question.strip() or "可穿戴智能纺织品的水洗耐久性"
     try:
         return ai.build_review(question, docs_list, topics_list, gaps_list)
-    except ai.AIConfigError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except ai.AICallError as exc:
-        raise HTTPException(status_code=502, detail=f"模型调用失败：{exc}") from exc
+    except (ai.AIConfigError, ai.AICallError) as exc:
+        raise _ai_http_error(exc) from exc
 
 
 @app.post("/api/ai/interpret")
@@ -83,10 +105,8 @@ def ai_interpret(request: InterpretRequest) -> Dict[str, Any]:
         raise HTTPException(status_code=404, detail="文献不存在")
     try:
         return ai.interpret(document.model_dump())
-    except ai.AIConfigError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except ai.AICallError as exc:
-        raise HTTPException(status_code=502, detail=f"模型调用失败：{exc}") from exc
+    except (ai.AIConfigError, ai.AICallError) as exc:
+        raise _ai_http_error(exc) from exc
 
 
 @app.post("/api/documents/import")

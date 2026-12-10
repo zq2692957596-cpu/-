@@ -1,7 +1,9 @@
-"""大模型接入：OpenAI 兼容接口（默认通义千问 Qwen Plus）。
+"""大模型接入：OpenAI 官方 API（兼容其他 OpenAI 兼容服务）。
 
-密钥只从后端环境变量或 .env 读取，不经过前端；任何失败都抛出明确异常，
-由接口层转换成可读错误，绝不返回伪造结果。
+密钥只从后端环境变量或 .env 读取，不经过前端、不写日志；任何失败都抛出分类明确的
+异常，由接口层转换成可读错误，绝不返回伪造结果。
+
+配置优先级：OPENAI_* 优先，LLM_* 作为旧配置兜底（兼容此前接入的兼容服务）。
 """
 from __future__ import annotations
 
@@ -16,8 +18,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
-DEFAULT_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
-DEFAULT_MODEL = "qwen-plus"
+DEFAULT_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_TIMEOUT = 60
+DEFAULT_MAX_TOKENS = 2000
+DEFAULT_TEMPERATURE = 0.2
+
+# OpenAI 在 429 中区分“限流”与“额度/余额不足”，后者重试没有意义
+QUOTA_CODES = {"insufficient_quota", "billing_hard_limit_reached", "quota_exceeded", "billing_not_active"}
 
 REVIEW_SYSTEM = (
     "你是纺织与材料方向的科研写作助手。只使用用户给出的材料写作，"
@@ -36,11 +43,27 @@ INTERPRET_SYSTEM = (
 
 
 class AIConfigError(RuntimeError):
-    """未配置模型接口。"""
+    """未配置模型接口或配置值非法。"""
 
 
 class AICallError(RuntimeError):
-    """模型接口调用失败。"""
+    """模型接口调用失败（基类）。"""
+
+
+class AIAuthError(AICallError):
+    """密钥无效或无权访问该模型。"""
+
+
+class AIQuotaError(AICallError):
+    """账户余额或额度不足。"""
+
+
+class AIRateLimitError(AICallError):
+    """触发限流，可稍后重试。"""
+
+
+class AITimeoutError(AICallError):
+    """请求超时。"""
 
 
 @dataclass
@@ -53,13 +76,26 @@ class AIConfig:
     temperature: float
 
     @property
+    def missing(self) -> List[str]:
+        missing = []
+        if not self.api_key.strip():
+            missing.append("OPENAI_API_KEY")
+        if not self.model.strip():
+            missing.append("OPENAI_MODEL")
+        return missing
+
+    @property
     def configured(self) -> bool:
-        return bool(self.api_key.strip())
+        return not self.missing
 
     @property
     def endpoint_host(self) -> str:
         match = re.match(r"^https?://([^/]+)", self.base_url)
         return match.group(1) if match else self.base_url
+
+    @property
+    def provider(self) -> str:
+        return "openai" if self.endpoint_host.endswith("api.openai.com") else self.endpoint_host
 
 
 @dataclass
@@ -103,6 +139,34 @@ def _env(name: str, fallback: str = "") -> str:
     return _ENV_CACHE.get(name, fallback)
 
 
+def _first_env(names: Tuple[str, ...], fallback: str = "") -> str:
+    for name in names:
+        value = _env(name, "").strip()
+        if value:
+            return value
+    return fallback
+
+
+def _as_int(names: Tuple[str, ...], fallback: int) -> int:
+    raw = _first_env(names, "")
+    if not raw:
+        return fallback
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise AIConfigError(f"{names[0]} 必须是整数，当前值无法解析") from exc
+
+
+def _as_float(names: Tuple[str, ...], fallback: float) -> float:
+    raw = _first_env(names, "")
+    if not raw:
+        return fallback
+    try:
+        return float(raw)
+    except ValueError as exc:
+        raise AIConfigError(f"{names[0]} 必须是数字，当前值无法解析") from exc
+
+
 def reload_config() -> None:
     """清除 .env 缓存，配置修改后无需重启进程即可生效。"""
     global _ENV_CACHE
@@ -111,22 +175,63 @@ def reload_config() -> None:
 
 def load_config() -> AIConfig:
     return AIConfig(
-        base_url=_env("LLM_BASE_URL", DEFAULT_BASE_URL).rstrip("/"),
-        model=_env("LLM_MODEL", DEFAULT_MODEL),
-        api_key=_env("LLM_API_KEY", ""),
-        timeout=int(_env("LLM_TIMEOUT", "120") or 120),
-        max_tokens=int(_env("LLM_MAX_TOKENS", "4096") or 4096),
-        temperature=float(_env("LLM_TEMPERATURE", "0.2") or 0.2),
+        base_url=_first_env(("OPENAI_BASE_URL", "LLM_BASE_URL"), DEFAULT_BASE_URL).rstrip("/"),
+        model=_first_env(("OPENAI_MODEL", "LLM_MODEL"), ""),
+        api_key=_first_env(("OPENAI_API_KEY", "LLM_API_KEY"), ""),
+        timeout=_as_int(("OPENAI_TIMEOUT", "LLM_TIMEOUT"), DEFAULT_TIMEOUT),
+        max_tokens=_as_int(("OPENAI_MAX_TOKENS", "LLM_MAX_TOKENS"), DEFAULT_MAX_TOKENS),
+        temperature=_as_float(("OPENAI_TEMPERATURE", "LLM_TEMPERATURE"), DEFAULT_TEMPERATURE),
     )
 
 
 def status() -> Dict[str, Any]:
     config = load_config()
+    if not config.api_key.strip():
+        note = "未配置 OPENAI_API_KEY，AI 生成不可用"
+    elif not config.model.strip():
+        note = "已配置密钥但未设置 OPENAI_MODEL；调用 /api/ai/models 查看可用模型后写入 .env"
+    else:
+        note = "密钥仅保存在后端 .env，不会返回给前端"
     return {
         "configured": config.configured,
+        "provider": config.provider,
         "model": config.model,
         "endpoint": config.endpoint_host,
-        "note": "密钥仅保存在后端 .env" if config.configured else "未配置 LLM_API_KEY，AI 生成不可用",
+        "missing": config.missing,
+        "note": note,
+    }
+
+
+def _error_detail(response: requests.Response) -> Tuple[str, str]:
+    """从 OpenAI 错误响应中取 code 与 message，只保留可读信息。"""
+    try:
+        payload = response.json()
+    except ValueError:
+        return "", (response.text or "")[:200]
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        if isinstance(error, dict):
+            code = str(error.get("code") or error.get("type") or "")
+            return code, str(error.get("message") or "")
+    return "", (response.text or "")[:200]
+
+
+def _retry_delay(response: Optional[requests.Response], attempt: int) -> float:
+    if response is not None:
+        raw = response.headers.get("Retry-After", "")
+        try:
+            seconds = float(raw)
+        except (TypeError, ValueError):
+            seconds = 0.0
+        if seconds > 0:
+            return min(seconds, 8.0)
+    return float(2 ** attempt)
+
+
+def _auth_headers(config: AIConfig) -> Dict[str, str]:
+    return {
+        "Authorization": f"Bearer {config.api_key}",
+        "Content-Type": "application/json",
     }
 
 
@@ -139,49 +244,116 @@ def _post(config: AIConfig, messages: List[Dict[str, str]], json_mode: bool) -> 
     }
     if json_mode:
         body["response_format"] = {"type": "json_object"}
-    headers = {
-        "Authorization": f"Bearer {config.api_key}",
-        "Content-Type": "application/json",
-    }
     url = f"{config.base_url}/chat/completions"
+    attempts = 3
 
-    last_error: Optional[Exception] = None
-    for attempt in range(3):
+    for attempt in range(attempts):
         try:
-            response = requests.post(url, json=body, headers=headers, timeout=config.timeout)
-        except requests.RequestException as exc:
-            last_error = exc
-            if attempt < 2:
-                time.sleep(2 ** attempt)
+            response = requests.post(url, json=body, headers=_auth_headers(config), timeout=config.timeout)
+        except requests.Timeout:
+            if attempt < attempts - 1:
+                time.sleep(_retry_delay(None, attempt))
                 continue
-            break
-        if response.status_code in {429, 500, 502, 503, 504} and attempt < 2:
-            last_error = AICallError(f"接口返回 {response.status_code}")
-            time.sleep(2 ** attempt)
-            continue
-        if response.status_code >= 400:
-            raise AICallError(f"接口返回 {response.status_code}：{response.text[:200]}")
-        try:
-            payload = response.json()
-            content = payload["choices"][0]["message"]["content"]
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
-            raise AICallError(f"接口响应格式不符：{exc}") from exc
-        usage = payload.get("usage") or {}
-        return ChatResult(
-            content=content,
-            model=payload.get("model", config.model),
-            prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
-            completion_tokens=int(usage.get("completion_tokens", 0) or 0),
-        )
+            raise AITimeoutError(f"请求超时（{config.timeout} 秒）：{config.endpoint_host}") from None
+        except requests.RequestException as exc:
+            if attempt < attempts - 1:
+                time.sleep(_retry_delay(None, attempt))
+                continue
+            raise AICallError(f"网络请求失败：{exc}") from exc
 
-    raise AICallError(f"模型调用失败：{last_error}")
+        if response.status_code < 400:
+            return _parse_chat(config, response)
+
+        code, message = _error_detail(response)
+        detail = message[:160] or code or "接口未返回错误说明"
+        status_code = response.status_code
+
+        if status_code in (401, 403):
+            raise AIAuthError(f"密钥无效或无访问权限（HTTP {status_code}）：{detail}")
+
+        if status_code == 429:
+            lowered = message.lower()
+            if code in QUOTA_CODES or "quota" in lowered or "balance" in lowered:
+                raise AIQuotaError(f"账户余额或额度不足（HTTP 429）：{detail}")
+            if attempt < attempts - 1:
+                time.sleep(_retry_delay(response, attempt))
+                continue
+            raise AIRateLimitError(f"请求被限流，请稍后重试（HTTP 429）：{detail}")
+
+        if status_code >= 500:
+            if attempt < attempts - 1:
+                time.sleep(_retry_delay(response, attempt))
+                continue
+            raise AICallError(f"接口暂时不可用（HTTP {status_code}）：{detail}")
+
+        raise AICallError(f"接口返回 {status_code}：{detail}")
+
+    raise AICallError("模型调用失败：重试次数已用尽")
+
+
+def _parse_chat(config: AIConfig, response: requests.Response) -> ChatResult:
+    try:
+        payload = response.json()
+        content = payload["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise AICallError(f"接口响应格式不符：{exc}") from exc
+    if content is None:
+        raise AICallError("接口返回空内容")
+    usage = payload.get("usage") or {}
+    return ChatResult(
+        content=str(content),
+        model=str(payload.get("model") or config.model),
+        prompt_tokens=int(usage.get("prompt_tokens", 0) or 0),
+        completion_tokens=int(usage.get("completion_tokens", 0) or 0),
+    )
 
 
 def chat(prompt: str, system: str, *, json_mode: bool = False) -> ChatResult:
     config = load_config()
     if not config.configured:
-        raise AIConfigError("未配置 LLM_API_KEY：请在 .env 中填写密钥后重启后端")
+        missing = "、".join(config.missing)
+        raise AIConfigError(f"未完成大模型配置：缺少 {missing}。请在 .env 中补齐后重启后端")
     return _post(config, [{"role": "system", "content": system}, {"role": "user", "content": prompt}], json_mode)
+
+
+def list_models() -> List[Dict[str, str]]:
+    """列出当前密钥可访问的模型，避免在代码里假设模型名。"""
+    config = load_config()
+    if not config.api_key.strip():
+        raise AIConfigError("未配置 OPENAI_API_KEY，无法列出模型")
+    try:
+        response = requests.get(
+            f"{config.base_url}/models", headers=_auth_headers(config), timeout=config.timeout
+        )
+    except requests.Timeout:
+        raise AITimeoutError(f"请求超时（{config.timeout} 秒）：{config.endpoint_host}") from None
+    except requests.RequestException as exc:
+        raise AICallError(f"网络请求失败：{exc}") from exc
+
+    if response.status_code in (401, 403):
+        code, message = _error_detail(response)
+        raise AIAuthError(f"密钥无效或无访问权限（HTTP {response.status_code}）：{message[:160] or code}")
+    if response.status_code == 429:
+        code, message = _error_detail(response)
+        raise AIRateLimitError(f"请求被限流，请稍后重试（HTTP 429）：{message[:160] or code}")
+    if response.status_code >= 400:
+        code, message = _error_detail(response)
+        raise AICallError(f"接口返回 {response.status_code}：{message[:160] or code}")
+
+    try:
+        payload = response.json()
+        data = payload.get("data") if isinstance(payload, dict) else None
+    except ValueError as exc:
+        raise AICallError(f"接口响应格式不符：{exc}") from exc
+    if not isinstance(data, list):
+        raise AICallError("接口响应格式不符：缺少 data 列表")
+
+    models = [
+        {"id": str(item.get("id", "")), "owned_by": str(item.get("owned_by", ""))}
+        for item in data
+        if isinstance(item, dict) and item.get("id")
+    ]
+    return sorted(models, key=lambda item: item["id"])
 
 
 def _parse_json(content: str) -> Dict[str, Any]:
