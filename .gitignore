@@ -12,6 +12,10 @@ build/
 .vite/
 *.tsbuildinfo
 
+# 本地便携版 Node 运行时（免安装工具，不上传）
+tools/node/
+tools/node-download/
+
 # 敏感信息与运行时数据
 .env
 *.db

@@ -53,6 +53,8 @@ Push-Location "$p\v1.0"; py -m unittest discover -s tests -v; Pop-Location
 ## 环境备注
 
 - Git：`D:\Software\git\Git\cmd\git.exe`；GitHub CLI：`C:\Program Files\GitHub CLI\gh.exe`；Python：`py` 启动器。
+- Node.js：本机未全局安装。项目内便携版在 `tools/node/node-v26.15.0-win-x64/`（已被 `.gitignore` 忽略），运行前端命令前把该目录临时加入 PATH：`$env:Path="$nodeDir;$env:Path"`，再用 `npm.cmd`。全局安装 Node LTS 后可忽略此条。
+- 前端开发：`cd frontend` → `npm install`（已装可跳过）→ `npm run dev`（`0.0.0.0:5173`）；构建 `npm run build`（`tsc -b && vite build`）。前端默认访问 `http://localhost:5174`。
 - 远程仓库：`https://github.com/zq2692957596-cpu/-.git`（私有，分支 `main`）。
 - 访问 GitHub 需经环境变量 `HTTP_PROXY` / `HTTPS_PROXY` 指定的代理（端口会变化，每次读取当前值）。
 - 大模型配置放仓库根目录 `.env`（模板 `.env.example`），由 `backend/ai.py` 读取；默认 Provider 为 DeepSeek（变量前缀 `DEEPSEEK_*`，默认模型 `deepseek-flash`，综述可用 `DEEPSEEK_MODEL_HIGH` 指定 `deepseek-v4-pro`），`AI_PROVIDER=openai` 时改用 `OPENAI_*`。`DEEPSEEK_API_KEY` / `OPENAI_API_KEY` 不得提交，也不得出现在前端。
