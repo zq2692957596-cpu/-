@@ -1,0 +1,57 @@
+# K04 文献综述与研究空白发现智能体 — 项目说明
+
+本文件是给 AI 助手（CodeBuddy）阅读的项目说明，帮助快速理解项目结构、命令和约定。
+
+## 项目概况
+
+- 名称：纺织文献综述与研究空白发现智能体（K04）
+- 目标：对细分方向文献做摘要聚焦、综述初稿生成、研究空白发现；所有引用须人工核验。
+- 技术栈：Python 3.10+、Streamlit、SQLite、OpenAlex API、scikit-learn、PyMuPDF/pdfplumber、OpenAI 兼容大模型接口（默认通义千问 Qwen Plus）。
+
+## 目录结构
+
+```
+ui/
+├── README.md                       # 仓库总说明、版本规则
+├── AGENTS.md                       # 本文件，AI 项目说明
+├── VERSIONS.md                     # 版本清单与变更记录
+├── .gitignore                      # 忽略缓存/依赖/敏感文件
+├── 纺织文献综述与研究空白发现智能体_初步PRD.md  # 原始需求文档
+└── v1.0/                           # 1.0 版本（自包含，历史版本只增不改）
+    ├── README.md                   # 版本说明与快速启动
+    ├── requirements.txt            # 依赖
+    ├── .env.example                # 环境变量示例（不含真实密钥）
+    ├── config/                     # 配置示例
+    ├── src/                        # 源代码（agent/app/config/db/models/utils、clients、services）
+    ├── docs/                       # 技术文档、使用手册、测试验收
+    ├── tests/                      # 单元测试（离线可运行）
+    ├── scripts/                    # 启动脚本
+    └── data/                       # 运行时数据（不提交实际内容）
+```
+
+## 常用命令
+
+```powershell
+$git = 'D:\Software\git\Git\cmd\git.exe'
+$p = 'D:\5、实习\专业实习\ui'
+
+# 运行测试（用 py 启动器，不要用 python）
+Push-Location "$p\v1.0"; py -m unittest discover -s tests -v; Pop-Location
+
+# 查看状态
+& $git -C $p status --short --branch
+```
+
+## 版本与开发约定
+
+- 每个版本一个独立目录，历史版本只增不改；修复发布修订版本，重大更新新建版本目录并打标签。
+- 版本信息登记在 `VERSIONS.md`，标签格式 `vX.Y.Z`。
+- 每次功能修改后：先测试 → 再提交 → 推送 → 汇报；提交信息用 `feat/fix/docs/refactor/test/chore: 描述`。
+- 敏感信息（`.env`、API Key、密码、Token、私钥、真实数据库、真实论文 PDF）不得提交，详见项目规则 `.codebuddy/rules/version-management.md` 与全局规则。
+- 新文件放入对应目录，不散落在根目录；不随意删除、移动或覆盖已有文件。
+
+## 环境备注
+
+- Git：`D:\Software\git\Git\cmd\git.exe`；GitHub CLI：`C:\Program Files\GitHub CLI\gh.exe`；Python：`py` 启动器。
+- 远程仓库：`https://github.com/zq2692957596-cpu/-.git`（私有，分支 `main`）。
+- 访问 GitHub 需经环境变量 `HTTP_PROXY` / `HTTPS_PROXY` 指定的代理（端口会变化，每次读取当前值）。
