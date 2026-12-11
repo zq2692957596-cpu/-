@@ -18,6 +18,21 @@
   --text: #262b44;          /* 深靛正文 */
   --text-soft: #5e6484;     /* 灰紫说明文字 */
 
+  /* ── 明暗分区：深色导航轨 + 近白内容区 ─────────────────────
+     侧栏用主色靛蓝作整片深色底；当前项用浅薰衣草紫反转，悬停用 12% 白色叠加。
+     内容区统一近白底和白色面板，三套主题只改变分隔线冷暖，不再改变基调。 */
+  --sidebar-bg: var(--indigo);
+  --sidebar-text: #ffffff;
+  --sidebar-muted: rgba(255, 255, 255, 0.72);
+  --sidebar-line: rgba(255, 255, 255, 0.16);
+  --sidebar-hover: rgba(255, 255, 255, 0.12);
+  --sidebar-active-bg: var(--lavender);
+  --sidebar-active-text: var(--indigo-deep);
+  --sidebar-active-line: var(--lavender);
+
+  --page: #f8f9fc;          /* 右侧内容区近白底 */
+  --surface: #ffffff;       /* 面板、详情、输入框白底 */
+
   /* 旧接口的语义别名：组件沿用 --accent / --ink / --madder 即可继承 */
   --accent: var(--indigo);
   --ink: var(--indigo-deep);
@@ -33,33 +48,33 @@
   --series-6: #8c8fa8;
 }
 
-/* ── 底色调：同一套五色下的三种底色，只改变页面、侧栏与分隔线的冷暖。
-   切换后主色、强调色与数据系列保持不变，页面之间不会出现配色断层。 */
+/* ── 底色调：三套方案只改变分隔线与辅助底色冷暖，页面与面板始终近白。
+   侧栏不参与主题切换，始终保持靛蓝深色，保证明暗分区稳定。 */
 
 :root,
 :root[data-theme='a'] {
   /* 冰川蓝（默认） */
-  --bg: #edf3f8;
-  --bg-sub: #e1ebf3;
-  --paper: #fcfdfe;
-  --line: #d3dfea;
-  --grid: rgba(76, 87, 133, 0.08);
+  --bg: var(--page);
+  --bg-sub: #eef3f9;
+  --paper: var(--surface);
+  --line: #dde5ee;
+  --grid: rgba(76, 87, 133, 0.06);
 }
 
 :root[data-theme='b'] {
   /* 薰衣草 */
-  --bg: #f1eff8;
-  --bg-sub: #e8e4f3;
-  --paper: #fdfcff;
-  --line: #ddd8ec;
-  --grid: rgba(110, 102, 144, 0.08);
+  --bg: var(--page);
+  --bg-sub: #f2eff9;
+  --paper: var(--surface);
+  --line: #e5dfef;
+  --grid: rgba(110, 102, 144, 0.06);
 }
 
 :root[data-theme='c'] {
   /* 灰紫 */
-  --bg: #f0eff4;
-  --bg-sub: #e6e4ee;
-  --paper: #fcfcfd;
-  --line: #dcdae6;
-  --grid: rgba(76, 87, 133, 0.08);
+  --bg: var(--page);
+  --bg-sub: #f0f0f5;
+  --paper: var(--surface);
+  --line: #e3e0e9;
+  --grid: rgba(76, 87, 133, 0.06);
 }
