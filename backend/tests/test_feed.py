@@ -165,7 +165,7 @@ class RefreshMergeTest(FeedTestBase):
 
 class TakeawayTest(FeedTestBase):
     def _seed(self, abstract: str = "") -> None:
-        rows = [_result("w1", "10.1/aaa", "一篇论文", "2026-09-01", abstract=abstract)]
+        rows = [_result("w1", "10.1/aaa", "智能纺织传感器论文", "2026-09-01", abstract=abstract)]
         with patch.object(feed, "_fetch_openalex_list", return_value=rows):
             feed.get_feed("smart")
 
