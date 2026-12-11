@@ -66,7 +66,7 @@ export const api = {
   },
   searchPapers: (payload: {
     query_type: string; query: string; page?: number; page_size?: number
-    year_from?: number | null; year_to?: number | null
+    year_from?: number | null; year_to?: number | null; allow_ai_expand?: boolean
   }) => request<PaperSearchResponse>('/api/papers/search', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -87,6 +87,13 @@ export const api = {
   analyzePaper: (id: string) => request<Paper>(`/api/papers/${id}/analyze`, { method: 'POST' }),
   reparsePaper: (id: string) => request<Paper>(`/api/papers/${id}/reparse`, { method: 'POST' }),
   deletePaperPdf: (id: string) => request<any>(`/api/papers/${id}/pdf`, { method: 'DELETE' }),
+  attachPaperPdf: async (id: string, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<{ document: Paper; warnings: string[] }>(`/api/papers/${id}/attach-pdf`, {
+      method: 'POST', body: form,
+    })
+  },
   queryHints: (query: string) => request<{ keywords: string[]; explanation: string; model: string }>('/api/papers/query-hints', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ query_type: 'natural', query }),

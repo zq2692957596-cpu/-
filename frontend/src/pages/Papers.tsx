@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { api } from '../services/api'
 import type { Paper, PaperList } from '../types'
 
@@ -42,9 +43,17 @@ const emptyEdit = (paper: Paper) => ({
 })
 
 const parseStatusTone = (status: string) =>
-  status === '成功' || status === '部分成功' ? 'ok' : status === '失败' ? 'err' : 'warn'
+  status === '成功' || status === '部分成功' ? 'ok'
+    : status === '失败' || status === '未提取到文本' ? 'err'
+      : status === '仅题录' ? 'warn' : 'warn'
+
+const pdfState = (paper: Paper) => {
+  if (paper.pdf_path) return paper.parse_status === '未提取到文本' ? '未提取到文本' : '已上传'
+  return paper.parse_status === '仅题录' ? '仅题录' : '未上传'
+}
 
 export default function Papers() {
+  const navigate = useNavigate()
   const [data, setData] = useState<PaperList | null>(null)
   const [category, setCategory] = useState('all')
   const [q, setQ] = useState('')
@@ -62,6 +71,7 @@ export default function Papers() {
   const [confirmDelete, setConfirmDelete] = useState<string[]>([])
   const [confirmPdf, setConfirmPdf] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const attachRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(async () => {
     try {
@@ -97,12 +107,14 @@ export default function Papers() {
         status: item.status,
         message: item.status === 'duplicate'
           ? `与 ${item.duplicate_of?.label || item.duplicate_of?.id} 重复（${item.duplicate_of?.reason}）`
-          : item.status === 'error' ? item.message : '已入库并完成解析',
+          : item.status === 'attached'
+            ? `已为 ${item.document?.label || '原记录'} 补充 PDF 附件（${item.reason || '同篇文献'}）`
+            : item.status === 'error' ? item.message : '已入库并完成解析',
         file: files[index],
         duplicateOf: item.duplicate_of?.id,
       }))
       setUploads(rows)
-      setMessage(`本次上传 ${files.length} 篇：新增 ${result.created} 篇，重复 ${result.duplicates} 篇`)
+      setMessage(`本次上传 ${files.length} 篇：新增 ${result.created} 篇，补附件 ${result.attached ?? 0} 篇，重复 ${result.duplicates} 篇`)
       if (result.errors?.length) setError(result.errors.join('；'))
       await load()
       if (!keepDuplicate) setPage(1)
@@ -204,6 +216,20 @@ export default function Papers() {
     } finally { setBusy('') }
   }
 
+  const attachPdf = async (file: File) => {
+    if (!detail) return
+    setBusy('attach'); setError('')
+    try {
+      const outcome = await api.attachPaperPdf(detail.id, file)
+      setDetail(outcome.document)
+      setEdit(emptyEdit(outcome.document))
+      setMessage('已补充 PDF 附件')
+      await load()
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : '补充附件失败')
+    } finally { setBusy('') }
+  }
+
   const toggleSelect = (id: string) => setSelected(prev => {
     const next = new Set(prev)
     next.has(id) ? next.delete(id) : next.add(id)
@@ -220,6 +246,8 @@ export default function Papers() {
     <div className="eyebrow">Research Space / Literature Library</div>
     <div className="row" style={{ marginBottom: 14 }}>
       <h1 style={{ margin: 0 }}>文献库</h1>
+      <button className="primary" disabled={busy === 'upload'} onClick={() => inputRef.current?.click()}>导入 PDF</button>
+      <button onClick={() => navigate('/papers/search')}>在线检索</button>
       <span className="spacer" />
       <input style={{ maxWidth: 280 }} placeholder="搜索标题、作者、DOI、关键词" value={q}
         onChange={event => { setQ(event.target.value); setPage(1) }} />
@@ -253,7 +281,7 @@ export default function Papers() {
           }}
           onClick={() => inputRef.current?.click()}>
           <p style={{ margin: 0 }}>把 PDF 拖到这里，或点击选择文件（支持多篇）</p>
-          <p className="small" style={{ margin: '4px 0 0' }}>上传后自动解析标题、作者、年份、DOI、摘要与关键词；解析不到的字段可手动补录</p>
+          <p className="small" style={{ margin: '4px 0 0' }}>上传后自动解析标题、作者、年份、DOI、摘要与关键词；解析不到的字段显示「未知」并标记待核验，可手动补录</p>
           <input ref={inputRef} type="file" accept=".pdf" multiple style={{ display: 'none' }}
             onChange={event => {
               const files = Array.from(event.target.files || [])
@@ -264,7 +292,7 @@ export default function Papers() {
 
         {uploads.length > 0 && <div className="upload-list">
           {uploads.map((row, index) => <div className="row" key={`${row.name}-${index}`}>
-            <span className={`status-dot ${row.status === 'created' ? 'ok' : row.status === 'duplicate' ? 'warn' : 'err'}`} />
+            <span className={`status-dot ${row.status === 'created' || row.status === 'attached' ? 'ok' : row.status === 'duplicate' ? 'warn' : 'err'}`} />
             <span className="small">{row.name}</span>
             <span className="small muted">{row.message}</span>
             {row.status === 'duplicate' && row.file && <button disabled={busy === 'upload'}
@@ -273,19 +301,22 @@ export default function Papers() {
         </div>}
 
         <div className="batchbar">
-          <label className="small"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> 全选</label>
+          <label className="small"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> 全选当前页</label>
           <span className="small muted">已选 {selected.size} 篇</span>
           <button disabled={selected.size === 0} onClick={() => setSelected(new Set())}>取消选择</button>
           <button disabled={selected.size === 0 || busy !== ''} onClick={() => void analyzeSelected()}>
-            {busy === 'analyze' ? '分析中…' : '批量 AI 分析'}
+            {busy === 'analyze' ? '分析中…' : '分析所选'}
           </button>
-          <button disabled={selected.size === 0} onClick={() => setConfirmDelete([...selected])}>批量删除</button>
+          <button disabled={selected.size === 0} onClick={() => setConfirmDelete([...selected])}>删除所选</button>
           <span className="spacer" />
           <span className="small muted">共 {data?.total ?? 0} 篇</span>
         </div>
 
         {confirmDelete.length > 0 && <div className="confirm-bar">
-          <p style={{ margin: '0 0 8px' }}>将删除 {confirmDelete.length} 篇文献及其 PDF 附件，关联线索会标注“来源文献已删除”。此操作不可撤销。</p>
+          <p style={{ margin: '0 0 8px' }}>
+            将删除 {confirmDelete.length} 篇文献，其中 {items.filter(item => confirmDelete.includes(item.id) && item.pdf_path).length} 篇含 PDF 附件；
+            关联线索会标注“来源文献已删除”。此操作不可撤销，你电脑上的原始 PDF 不受影响。
+          </p>
           <div className="row">
             <button className="primary" disabled={busy === 'delete'} onClick={() => void removeSelected()}>
               {busy === 'delete' ? '删除中…' : `确认删除 ${confirmDelete.length} 篇`}
@@ -300,7 +331,7 @@ export default function Papers() {
             <table className="library-table">
               <thead><tr>
                 <th><input type="checkbox" checked={allSelected} onChange={toggleAll} /></th>
-                <th>编号</th><th>标题</th><th>作者</th><th>年份</th><th>期刊</th>
+                <th>编号</th><th>标题</th><th>作者</th><th>年份</th><th>期刊</th><th>来源</th>
                 <th>DOI</th><th>PDF</th><th>解析</th><th>AI 分析</th><th>操作</th>
               </tr></thead>
               <tbody>{items.map(paper => <tr key={paper.id}>
@@ -308,17 +339,19 @@ export default function Papers() {
                 <td>{paper.label || '—'}</td>
                 <td style={{ maxWidth: 300 }}>
                   <button className="link-title" onClick={() => void openDetail(paper.id)}>{paper.title}</button>
+                  {paper.missing_fields.length > 0 && <span className="badge" style={{ marginLeft: 6 }}>待核验</span>}
                 </td>
-                <td>{paper.authors.length ? paper.authors.slice(0, 2).join('；') : '—'}</td>
-                <td>{paper.year || '—'}</td>
-                <td>{paper.journal || '—'}</td>
-                <td>{paper.doi || '—'}</td>
-                <td>{paper.pdf_path ? '已上传' : '未上传'}</td>
+                <td>{paper.authors.length ? paper.authors.slice(0, 2).join('；') : '未知'}</td>
+                <td>{paper.year || '未知'}</td>
+                <td>{paper.journal || '未知'}</td>
+                <td>{paper.source || '未知'}</td>
+                <td>{paper.doi || '未知'}</td>
+                <td>{pdfState(paper)}</td>
                 <td><span className={`status-dot ${parseStatusTone(paper.parse_status)}`} />{paper.parse_status}</td>
                 <td><span className={`status-dot ${paper.ai_status === '已完成' ? 'ok' : 'warn'}`} />{paper.ai_status}</td>
                 <td>
                   <div className="row">
-                    <button onClick={() => void openDetail(paper.id)}>查看</button>
+                    <button onClick={() => void openDetail(paper.id)}>详情</button>
                     <button onClick={() => setConfirmDelete([paper.id])}>删除</button>
                   </div>
                 </td>
@@ -336,14 +369,28 @@ export default function Papers() {
       <aside className="library-detail">
         <div className="panel paper-detail">
           <h3>文献详情</h3>
-          {!detail ? <p className="small muted">点击标题或「查看」打开详情；可编辑元数据、预览 PDF、执行 AI 分析。</p> : <>
+          {!detail ? <p className="small muted">点击标题或「详情」打开详情；可编辑元数据、预览 PDF、执行 AI 分析。</p> : <>
             <p className="small muted">{detail.label || '—'} · 来源 {detail.source} · 导入于 {detail.created_at || '—'}</p>
+            <p className="small" style={{ wordBreak: 'break-all' }}>来源链接：
+              {detail.source_url
+                ? <a href={detail.source_url} target="_blank" rel="noreferrer">{detail.source_url}</a>
+                : '未知'}
+            </p>
             <div className="row" style={{ marginBottom: 10 }}>
               <button disabled={!detail.pdf_path} onClick={() => window.open(api.paperPdfUrl(detail.id), '_blank')}>预览 PDF</button>
-              <a className="badge" href={api.paperPdfUrl(detail.id, true)}>下载原文</a>
+              {detail.pdf_path && <a className="badge" href={api.paperPdfUrl(detail.id, true)}>下载原文</a>}
+              {!detail.pdf_path && <button disabled={busy === 'attach'} onClick={() => attachRef.current?.click()}>
+                {busy === 'attach' ? '上传中…' : '补充附件'}
+              </button>}
               <button disabled={busy === 'reparse' || !detail.pdf_path} onClick={() => void reparseDetail()}>重新解析</button>
               <button disabled={busy === 'analyze'} onClick={() => void analyzeSelectedDetail()}>AI 分析</button>
             </div>
+            <input ref={attachRef} type="file" accept=".pdf" style={{ display: 'none' }}
+              onChange={event => {
+                const file = event.target.files?.[0]
+                event.target.value = ''
+                if (file) void attachPdf(file)
+              }} />
             {confirmPdf ? <div className="confirm-bar">
               <p style={{ margin: '0 0 8px' }}>删除 PDF 附件后，解析状态会回到「未上传」，元数据保留。</p>
               <div className="row">
@@ -351,10 +398,13 @@ export default function Papers() {
                 <button onClick={() => setConfirmPdf(false)}>取消</button>
               </div>
             </div> : <p className="small" style={{ marginBottom: 8 }}>
-              附件：{detail.pdf_name || '未上传'}{detail.pdf_size ? `（${(detail.pdf_size / 1024).toFixed(0)} KB）` : ''}
+              附件：{detail.pdf_name || (detail.parse_status === '仅题录' ? '仅题录（未获取全文）' : '未上传')}{detail.pdf_size ? `（${(detail.pdf_size / 1024).toFixed(0)} KB）` : ''}
               {detail.pdf_uploaded_at ? ` · ${detail.pdf_uploaded_at}` : ''}
               {detail.pdf_path && <button style={{ marginLeft: 8 }} onClick={() => setConfirmPdf(true)}>删除附件</button>}
             </p>}
+            <p className="small muted" style={{ marginBottom: 8 }}>
+              解析状态：{detail.parse_status}{detail.parse_message ? ` · ${detail.parse_message}` : ''}
+            </p>
 
             {detail.pdf_path && <iframe className="paper-pdf" title="PDF 预览" src={api.paperPdfUrl(detail.id)} />}
 
@@ -364,7 +414,7 @@ export default function Papers() {
                 ['journal', '期刊'], ['keywords', '关键词（用 ; 分隔）'], ['published_at', '发表日期'],
               ] as [string, string][]).map(([key, label]) => <div className="field" key={key}>
                 <label>{label}</label>
-                <input value={edit[key]} onChange={event => setEdit({ ...edit, [key]: event.target.value })} />
+                <input placeholder="未知" value={edit[key]} onChange={event => setEdit({ ...edit, [key]: event.target.value })} />
               </div>)}
               {([
                 ['abstract', '摘要'], ['methods', '研究方法'], ['materials', '研究材料'], ['results', '主要结果'],
@@ -387,11 +437,12 @@ export default function Papers() {
             <div style={{ marginTop: 14 }}>
               <h4 style={{ marginBottom: 6 }}>AI 分析</h4>
               <p className="small muted">状态：{detail.ai_status}{detail.ai_analyzed_at ? ` · ${detail.ai_analyzed_at}` : ''}</p>
+              <p className="small muted">分析依据：{detail.analysis_basis || '尚未分析'}</p>
               {detail.ai_result?.fields
                 ? Object.entries(detail.ai_result.fields).map(([key, value]) => <p className="small" key={key}>
                   <strong>{key}</strong>：{value}
                 </p>)
-                : <p className="small muted">尚未分析。选中后可执行「批量 AI 分析」，或点上方「AI 分析」。</p>}
+                : <p className="small muted">尚未分析。选中后可执行「分析所选」，或点上方「AI 分析」。</p>}
             </div>
           </>}
         </div>

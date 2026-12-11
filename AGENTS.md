@@ -6,7 +6,7 @@
 
 - 名称：纺织文献综述与研究空白发现智能体（K04）
 - 目标：对细分方向文献做摘要聚焦、综述初稿生成、研究空白发现；所有引用须人工核验。
-- 技术栈：Python 3.10+、FastAPI、React、SQLite、OpenAlex API、scikit-learn、PyMuPDF/pdfplumber、大模型接口（默认 DeepSeek，OpenAI 兼容协议）。
+- 技术栈：Python 3.10+、FastAPI、React、SQLite、scikit-learn、PyMuPDF/pdfplumber、大模型 DeepSeek（OpenAI 兼容协议，已接入并验证）；文献检索使用公开接口 OpenAlex/Crossref（无需密钥，实验性）。
 
 ## 目录结构
 
@@ -60,7 +60,7 @@ Push-Location "$p\v1.0"; py -m unittest discover -s tests -v; Pop-Location
 
 - 数据：`documents` 表通过 `store._migrate()` 增量加列（pdf/状态/编号/时间），**不改原有列与 id**；`seq` 仅新文献分配，展示为 `P001`。
 - PDF：落在 `backend/data/pdfs/<sha1>.pdf`（已 gitignore），库中只存相对路径；删除文献会同步删文件、剔除主题引用、给关联 gap 追加备注。
-- 服务：`backend/papers.py`（上传/解析/去重/删除/AI 分析）、`backend/literature.py`（OpenAlex→Crossref，OA PDF 下载前校验公网地址）。
+- 服务：`backend/papers.py`（上传/解析/去重/补附件/删除/AI 分析）、`backend/literature.py`（OpenAlex→Crossref 公开检索、标题等值置顶、OA PDF 下载前校验公网地址）。
 - 接口：`/api/papers/*`，旧 `/api/documents/import` 保留（PDF 已改走文献库服务）。
 - 前端：`/papers`（三栏文献库）、`/papers/search`（在线检索导入）。
 - 远程仓库：`https://github.com/zq2692957596-cpu/-.git`（私有，分支 `main`）。

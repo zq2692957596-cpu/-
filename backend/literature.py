@@ -228,6 +228,24 @@ def _search_crossref(query_type: str, text: str, page: int, page_size: int,
             "provider": "Crossref"}
 
 
+def _normalize_for_match(text: str) -> str:
+    return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", (text or "").lower())
+
+
+def _prioritize_exact(results: List[Dict[str, Any]], text: str, query_type: str) -> List[Dict[str, Any]]:
+    """标题检索时把与输入等价的题录排到最前，其余保持接口原有顺序。"""
+    if query_type != "title" or not results:
+        return results
+    needle = _normalize_for_match(text)
+    if len(needle) < 6:
+        return results
+    exact = [item for item in results if _normalize_for_match(str(item.get("title") or "")) == needle]
+    if not exact:
+        return results
+    rest = [item for item in results if item not in exact]
+    return exact + rest
+
+
 def search(query_type: str, text: str, page: int = 1, page_size: int = 10,
            year_from: Optional[int] = None, year_to: Optional[int] = None) -> Dict[str, Any]:
     """按标题/DOI/关键词/作者检索；OpenAlex 无结果时用 Crossref 兜底。"""
@@ -248,10 +266,12 @@ def search(query_type: str, text: str, page: int = 1, page_size: int = 10,
     try:
         payload = _search_openalex(query_type, text, page, page_size, year_from, year_to)
         if payload["results"]:
+            payload["results"] = _prioritize_exact(payload["results"], text, query_type)
             return payload
     except LiteratureRateLimited:
         payload = {"results": [], "total": 0, "provider": "OpenAlex"}
     payload = _search_crossref(query_type, text, page, page_size, year_from, year_to)
+    payload["results"] = _prioritize_exact(payload["results"], text, query_type)
     payload["note"] = "OpenAlex 未返回结果，已改用 Crossref"
     return payload
 

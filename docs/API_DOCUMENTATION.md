@@ -26,16 +26,17 @@ Base URL：`http://localhost:5174`。所有响应为 JSON，错误响应统一 `
 
 | 方法 | 路径 | 说明 | 请求/响应 |
 |---|---|---|---|
-| POST | `/api/papers/upload` | 上传 1..n 篇 PDF（自动解析、去重、入库） | multipart `files`、可选 `keep_duplicate`；返回 `{results[{filename,status,document?,duplicate_of?,message?}], created, duplicates, errors[]}` |
-| POST | `/api/papers/search` | 真实在线检索（OpenAlex 优先、Crossref 兜底） | `{query_type: title｜doi｜keywords｜author｜natural, query, page, page_size, year_from?, year_to?}` → `{results[], total, provider, note?}`；超时 504、限流 429、其他 502 |
-| POST | `/api/papers/import` | 导入勾选的检索结果 | `{papers[], download_pdf}` → `{results[], created, duplicates, errors[]}`；有 DOI 时二次核对，PDF 不可得则仅导入元数据 |
+| POST | `/api/papers/upload` | 上传 1..n 篇 PDF（自动解析、去重、入库；命中已有题录且其无附件时自动补附件） | multipart `files`、可选 `keep_duplicate`；返回 `{results[{filename,status: created｜attached｜duplicate｜error,document?,duplicate_of?,reason?,message?}], created, attached, duplicates, errors[]}` |
+| POST | `/api/papers/search` | 真实在线检索（OpenAlex 优先、Crossref 兜底；标题检索等值题录置顶） | `{query_type: title｜doi｜keywords｜author｜natural, query, page, page_size, year_from?, year_to?, allow_ai_expand?}` → `{results[], total, provider, note?}`；无结果且 `allow_ai_expand` 时用 DeepSeek 扩展词重试一次，失败或未配置则保留原始结果；超时 504、限流 429、其他 502 |
+| POST | `/api/papers/import` | 导入勾选的检索结果 | `{papers[], download_pdf}` → `{results[], created, attached, duplicates, errors[]}`；有 DOI 时二次核对，PDF 不可得则标记「仅题录」；同篇已存在且无附件时补附件 |
 | GET | `/api/papers` | 文献库列表 | `?q=&category=all｜imported｜pending_parse｜parsed｜pending_ai｜analyzed｜failed&sort=year_desc｜year_asc｜created_desc｜created_asc&page=&page_size=` → `{items[], total, page, page_size, counts{}}` |
 | GET | `/api/papers/{id}` | 文献详情 | `Paper` |
 | PUT | `/api/papers/{id}` | 修改元数据 | `{title?, authors?, year?, doi?, journal?, keywords?, published_at?, abstract?, methods?, materials?, results?, source?}` → `{document, warnings[]}` |
 | DELETE | `/api/papers/{id}` | 删除单篇（含 PDF 与关联清理） | `{deleted, files_removed, gaps_flagged}` |
 | POST | `/api/papers/batch-delete` | 批量删除 | `{ids[]}` → `{deleted, files_removed, gaps_flagged}` |
 | POST | `/api/papers/{id}/reparse` | 重新解析已有 PDF | `Paper` |
-| POST | `/api/papers/{id}/analyze` | 调用 DeepSeek 分析并入库 | `Paper`（`ai_status=已完成`，结果存 `ai_result`）；未配置模型 503 |
+| POST | `/api/papers/{id}/attach-pdf` | 为已有题录补充本地 PDF 附件（不新建记录，只补空字段） | multipart `file` → `{document, warnings[]}`；已有附件 400、文献不存在 404 |
+| POST | `/api/papers/{id}/analyze` | 调用 DeepSeek 分析并入库 | `Paper`（`ai_status=已完成`，`analysis_basis` 标注分析依据为摘要/全文）；未配置模型 503、无摘要或 PDF 未提取到文本 400 |
 | GET | `/api/papers/{id}/pdf` | PDF 预览（`?download=1` 下载） | `application/pdf`；路径越界 400、无附件 404 |
 | DELETE | `/api/papers/{id}/pdf` | 删除附件（保留元数据） | `{document}` |
 | POST | `/api/papers/query-hints` | 用 DeepSeek 把自然语言需求整理成检索词 | `{query}` → `{keywords[], explanation, model}`；只生成关键词，不生成文献 |

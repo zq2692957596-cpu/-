@@ -79,8 +79,10 @@ export default function Settings() {
         <p className="small muted">API 密钥只保存在后端 .env；前端不读取、不存储、不展示密钥。</p>
       </div>
       <div className="panel">
-        <h3>未完成项</h3>
-        <p className="small">OpenAlex / Crossref / Semantic Scholar 检索与核验、BERTopic 主题模型、Obsidian 同步尚未接入。</p>
+        <h3>外部服务</h3>
+        <p className="small">已接入并验证：DeepSeek 大模型（密钥只存后端 .env，前端不可见）。</p>
+        <p className="small muted">文献检索调用公开接口 OpenAlex / Crossref，无需密钥，属实验性能力，依赖外网连通性，不保证可用。</p>
+        <p className="small muted">尚未实现：Semantic Scholar 检索、Crossref 引文核验流程、BERTopic 主题模型、Obsidian 同步。</p>
       </div>
     </div>
   </div>

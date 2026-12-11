@@ -38,6 +38,8 @@ class Document(BaseModel):
     created_at: str = ""
     updated_at: str = ""
     deleted_at: str = ""
+    source_url: str = ""
+    analysis_basis: str = ""
 
     @property
     def label(self) -> str:

@@ -114,6 +114,8 @@ export interface Paper extends Document {
   created_at: string
   updated_at: string
   deleted_at: string
+  source_url: string
+  analysis_basis: string
 }
 
 export interface PaperList {

@@ -60,6 +60,8 @@ EXTRA_COLUMNS: Dict[str, str] = {
     "created_at": "TEXT DEFAULT ''",
     "updated_at": "TEXT DEFAULT ''",
     "deleted_at": "TEXT DEFAULT ''",
+    "source_url": "TEXT DEFAULT ''",
+    "analysis_basis": "TEXT DEFAULT ''",
 }
 
 JSON_COLUMNS = ("authors", "keywords", "missing_fields")
@@ -155,7 +157,8 @@ def save_paper(document: Document) -> None:
         document.parse_message, document.ai_status, _dump(document.ai_result),
         document.ai_analyzed_at, document.published_at, document.methods,
         document.materials, document.results, document.created_at,
-        document.updated_at, document.deleted_at,
+        document.updated_at, document.deleted_at, document.source_url,
+        document.analysis_basis,
     ]
     placeholders = ",".join("?" * len(columns))
     updates = ",".join(f"{column}=excluded.{column}" for column in columns if column != "id")
@@ -194,6 +197,18 @@ def find_by_doi(doi: str) -> Optional[Document]:
         row = connection.execute(
             "SELECT * FROM documents WHERE lower(doi)=? AND COALESCE(deleted_at,'')='' LIMIT 1",
             (doi.strip().lower(),),
+        ).fetchone()
+    return _row_to_document(row) if row else None
+
+
+def find_by_sha1(sha1: str) -> Optional[Document]:
+    """按 PDF 内容哈希查找已入库文献，用于无 DOI 时的同一文件去重。"""
+    if not sha1:
+        return None
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT * FROM documents WHERE pdf_sha1=? AND COALESCE(deleted_at,'')='' LIMIT 1",
+            (sha1.strip().lower(),),
         ).fetchone()
     return _row_to_document(row) if row else None
 

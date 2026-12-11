@@ -155,19 +155,28 @@ def _section(text: str, name: str, limit: int = 1600) -> str:
     return re.sub(r"\s+", " ", match.group(1)).strip()[:limit]
 
 
-def extract_metadata(path: Path) -> Dict[str, Any]:
-    """解析 PDF 并提取元数据；提取不到的字段留空，不猜测。"""
+def extract_metadata(path: Path, fallback_title: str = "") -> Dict[str, Any]:
+    """解析 PDF 并提取元数据；提取不到的字段留空，不猜测。
+
+    fallback_title 通常是原始文件名：扫描版或元数据缺失时用它占位，
+    避免把「题名待补录」当成真实标题。
+    """
     from src.clients.pdf import parse_pdf  # v1.0 解析器，复用既有能力
     parsed = parse_pdf(path, algorithms.PDF_SETTINGS)
     text = parsed.full_text or ""
     meta = _pdf_metadata(path)
+    readable = len(re.sub(r"\s+", "", text)) >= 20
 
+    fallback = (fallback_title or "").strip()
+    if fallback.lower().endswith(".pdf"):
+        fallback = fallback[:-4]
     first_line = next(
         (line.strip() for line in text.splitlines() if len(line.strip()) > 8), ""
     )[:500]
-    title = meta.get("title") or first_line or "题名待补录"
+    title = meta.get("title") or first_line or fallback or "题名待补录"
     if title.strip().lower() in {"untitled", "document", "microsoft word", "题名未提取，请手动补录"}:
-        title = first_line or "题名待补录"
+        title = first_line or fallback or "题名待补录"
+    title_from_source = bool(meta.get("title") or first_line) and title != fallback
 
     abstract = _section(text, "abstract")
     keywords_text = _section(text, "keywords", 300)
@@ -178,6 +187,15 @@ def extract_metadata(path: Path) -> Dict[str, Any]:
     doi = doi_match.group(0).rstrip(".,;)") if doi_match else ""
     year_match = re.search(r"(19|20)\d{2}", text[:3000])
     year = int(year_match.group(0)) if year_match else None
+
+    if not readable:
+        parse_status = "未提取到文本"
+        parse_message = "未提取到可用文本（可能为扫描版或图片型 PDF，需 OCR 或手动补录）"
+        if parsed.warnings:
+            parse_message += "；" + "；".join(parsed.warnings)[:240]
+    else:
+        parse_status = "成功" if parsed.status == "成功" else ("失败" if parsed.status == "失败" else "部分成功")
+        parse_message = "；".join(parsed.warnings)[:300] or f"共 {parsed.total_pages} 页"
 
     result = {
         "title": title,
@@ -190,22 +208,29 @@ def extract_metadata(path: Path) -> Dict[str, Any]:
         "methods": _section(text, "methods"),
         "materials": _section(text, "materials"),
         "results": _section(text, "results"),
-        "parse_status": "成功" if parsed.status == "成功" else ("失败" if parsed.status == "失败" else "部分成功"),
-        "parse_message": "；".join(parsed.warnings)[:300] or f"共 {parsed.total_pages} 页",
+        "parse_status": parse_status,
+        "parse_message": parse_message,
     }
-    result["missing_fields"] = [
-        FIELD_LABELS[key] for key in ("title", "authors", "year", "doi", "abstract", "keywords", "journal")
+    missing = [
+        FIELD_LABELS[key] for key in ("authors", "year", "doi", "abstract", "keywords", "journal")
         if not result.get(key)
     ]
+    if not title_from_source:
+        missing.insert(0, FIELD_LABELS["title"])
+    result["missing_fields"] = missing
     return result
 
 
-def find_duplicate(doi: str, title: str) -> Optional[Tuple[Document, str]]:
-    """先按 DOI 精确匹配，再按标题相似度（≥0.92）判断。"""
+def find_duplicate(doi: str, title: str, sha1: str = "") -> Optional[Tuple[Document, str]]:
+    """先按 DOI 精确匹配，再按 PDF 内容哈希，最后按标题相似度（≥0.92）。"""
     if doi:
         same_doi = store.find_by_doi(doi)
         if same_doi:
             return same_doi, "DOI 相同"
+    if sha1:
+        same_file = store.find_by_sha1(sha1)
+        if same_file:
+            return same_file, "同一文件（内容哈希相同）"
     normalized = re.sub(r"\s+", " ", (title or "").strip().lower())
     if len(normalized) < 8:
         return None
@@ -234,8 +259,11 @@ def _new_id(doi: str, title: str) -> str:
 
 def create_paper(meta: Dict[str, Any], pdf_info: Optional[Dict[str, Any]] = None,
                  source: str = "手动录入") -> Document:
-    missing = [FIELD_LABELS[key] for key in ("title", "authors", "year", "doi", "abstract", "keywords", "journal")
-               if not meta.get(key)]
+    if "missing_fields" in meta:
+        missing = list(meta.get("missing_fields") or [])
+    else:
+        missing = [FIELD_LABELS[key] for key in ("title", "authors", "year", "doi", "abstract", "keywords", "journal")
+                   if not meta.get(key)]
     document = Document(
         id=_new_id(meta.get("doi", ""), meta.get("title", "")),
         title=meta.get("title") or "题名待补录",
@@ -246,6 +274,7 @@ def create_paper(meta: Dict[str, Any], pdf_info: Optional[Dict[str, Any]] = None
         journal=meta.get("journal") or "",
         keywords=list(meta.get("keywords") or []),
         source=source,
+        source_url=meta.get("source_url") or "",
         missing_fields=missing,
         seq=store.next_seq(),
         published_at=meta.get("published_at") or "",
@@ -265,19 +294,60 @@ def create_paper(meta: Dict[str, Any], pdf_info: Optional[Dict[str, Any]] = None
     return document
 
 
+def _apply_pdf(document: Document, meta: Dict[str, Any], pdf_info: Dict[str, Any]) -> Document:
+    """把 PDF 附件与解析结果合并进已有记录：只补空字段，不覆盖用户已填内容。"""
+    for key in ("title", "abstract", "journal", "methods", "materials", "results"):
+        if not (getattr(document, key) or "").strip() and (meta.get(key) or "").strip():
+            setattr(document, key, meta[key])
+    if document.year is None and meta.get("year"):
+        document.year = meta["year"]
+    if not document.doi and meta.get("doi"):
+        document.doi = literature.normalize_doi(meta["doi"])
+    for key in ("authors", "keywords"):
+        if not getattr(document, key) and meta.get(key):
+            setattr(document, key, list(meta[key]))
+    if (document.title or "").strip() in {"", "题名待补录"} and meta.get("title"):
+        document.title = meta["title"]
+    document.pdf_name = pdf_info["pdf_name"]
+    document.pdf_path = pdf_info["pdf_path"]
+    document.pdf_size = pdf_info["pdf_size"]
+    document.pdf_sha1 = pdf_info["pdf_sha1"]
+    document.pdf_uploaded_at = pdf_info["pdf_uploaded_at"]
+    document.parse_status = meta.get("parse_status") or "成功"
+    document.parse_message = meta.get("parse_message") or ""
+    document.missing_fields = [
+        FIELD_LABELS[key] for key in ("title", "authors", "year", "doi", "abstract", "keywords", "journal")
+        if not getattr(document, key)
+    ]
+    store.save_paper(document)
+    return document
+
+
 def upload_pdf(filename: str, data: bytes, content_type: str = "",
                keep_duplicate: bool = False) -> Dict[str, Any]:
-    """上传单篇 PDF：校验 → 落盘 → 解析 → 去重 → 入库。"""
+    """上传单篇 PDF：校验 → 落盘 → 解析 → 去重 → 入库。
+
+    命中已有记录时：原记录缺附件则补附件（不新建记录），否则返回重复提示。
+    """
     validate_upload(filename, data, content_type)
     pdf_info = store_pdf(data, filename)
     stored = pdf_abs_path(Document(id="tmp", title="tmp", pdf_path=pdf_info["pdf_path"]))
     if stored is None:
         raise PaperError("PDF 保存失败，未找到落盘文件")
-    meta = extract_metadata(stored)
+    meta = extract_metadata(stored, pdf_info["pdf_name"])
 
-    duplicate = find_duplicate(meta.get("doi", ""), meta.get("title", ""))
+    duplicate = find_duplicate(meta.get("doi", ""), meta.get("title", ""), pdf_info["pdf_sha1"])
     if duplicate and not keep_duplicate:
         existing, reason = duplicate
+        if not existing.pdf_path:
+            updated = _apply_pdf(existing, meta, pdf_info)
+            return {
+                "status": "attached",
+                "reason": reason,
+                "document": updated.model_dump(),
+                "metadata": meta,
+                "pdf": pdf_info,
+            }
         # 用户未确认保留时不留下孤立文件（若同哈希文件已被其他记录使用则保留）
         same_hash = store.list_documents(include_deleted=True)
         in_use = any(doc.pdf_sha1 == pdf_info["pdf_sha1"] for doc in same_hash)
@@ -299,31 +369,47 @@ def upload_pdf(filename: str, data: bytes, content_type: str = "",
     return {"status": "created", "document": document.model_dump(), "metadata": meta, "pdf": pdf_info}
 
 
+def attach_pdf(doc_id: str, filename: str, data: bytes,
+               content_type: str = "") -> Dict[str, Any]:
+    """为已有题录补一份本地 PDF 附件（不新建文献记录）。"""
+    validate_upload(filename, data, content_type)
+    document = store.get_document(doc_id)
+    if not document:
+        raise PaperError("文献不存在")
+    if document.pdf_path and pdf_abs_path(document):
+        raise PaperError("该文献已有 PDF 附件，请先删除原附件再补充")
+    pdf_info = store_pdf(data, filename)
+    stored = pdf_abs_path(Document(id="tmp", title="tmp", pdf_path=pdf_info["pdf_path"]))
+    if stored is None:
+        raise PaperError("PDF 保存失败，未找到落盘文件")
+    meta = extract_metadata(stored, pdf_info["pdf_name"])
+    updated = _apply_pdf(document, meta, pdf_info)
+    return {"status": "attached", "document": updated.model_dump(),
+            "metadata": meta, "warnings": ["已为原记录补充 PDF 附件"]}
+
+
 def import_search_result(result: Dict[str, Any], download: bool = True) -> Dict[str, Any]:
     """从在线检索结果导入：尽量以 DOI 二次核对元数据，再尝试下载开放获取 PDF。"""
     doi = literature.normalize_doi(result.get("doi", ""))
     verified = literature.fetch_doi(doi) if doi else None
     meta = dict(verified or result)
     meta["doi"] = literature.normalize_doi(meta.get("doi", ""))
+    meta["source_url"] = str(meta.get("landing_url") or result.get("landing_url") or "")
     if verified:
         meta["provider"] = verified.get("provider") or result.get("provider")
     warnings: List[str] = []
-
-    duplicate = find_duplicate(meta.get("doi", ""), meta.get("title", ""))
-    if duplicate:
-        existing, reason = duplicate
-        return {"status": "duplicate", "warnings": [f"已存在同篇文献（{reason}）"],
-                "duplicate_of": {"id": existing.id, "seq": existing.seq,
-                                 "label": existing.label, "title": existing.title}}
+    pdf_url = str(meta.get("pdf_url") or "")
 
     pdf_info = None
-    pdf_url = str(meta.get("pdf_url") or "")
     if download and pdf_url:
         try:
             data = literature.download_open_pdf(pdf_url, MAX_PDF_BYTES)
             validate_upload("open-access.pdf", data, "application/pdf")
             pdf_info = store_pdf(data, f"{meta.get('title', 'paper')[:80]}.pdf")
-            parsed = extract_metadata(pdf_abs_path(Document(id="tmp", title="tmp", pdf_path=pdf_info["pdf_path"])))
+            parsed = extract_metadata(
+                pdf_abs_path(Document(id="tmp", title="tmp", pdf_path=pdf_info["pdf_path"])),
+                pdf_info["pdf_name"],
+            )
             for key in ("abstract", "keywords", "authors"):
                 if not meta.get(key) and parsed.get(key):
                     meta[key] = parsed[key]
@@ -331,10 +417,27 @@ def import_search_result(result: Dict[str, Any], download: bool = True) -> Dict[
             meta["parse_message"] = parsed.get("parse_message", "")
             warnings.append("已下载并解析开放获取 PDF")
         except (literature.LiteratureError, PaperError) as exc:
-            warnings.append(f"未能获取 PDF，仅导入元数据：{exc}")
+            warnings.append(f"未能获取 PDF，仅导入题录：{exc}")
     elif download and not pdf_url:
-        warnings.append("该文献没有开放获取 PDF，仅导入元数据")
+        warnings.append("该文献没有开放获取 PDF，仅导入题录")
 
+    duplicate = find_duplicate(meta.get("doi", ""), meta.get("title", ""))
+    if duplicate:
+        existing, reason = duplicate
+        if pdf_info and not existing.pdf_path:
+            updated = _apply_pdf(existing, meta, pdf_info)
+            return {
+                "status": "attached",
+                "warnings": [f"库中已有同篇文献（{reason}），已为原记录补充 PDF 附件"] + warnings,
+                "document": updated.model_dump(),
+            }
+        return {"status": "duplicate", "warnings": [f"已存在同篇文献（{reason}）"],
+                "duplicate_of": {"id": existing.id, "seq": existing.seq,
+                                 "label": existing.label, "title": existing.title}}
+
+    if not pdf_info:
+        meta["parse_status"] = "仅题录"
+        meta["parse_message"] = "仅导入题录，未获取全文；可后续上传本地 PDF 补充"
     if not verified:
         warnings.append("未取到 DOI 或二次核验失败，元数据直接取自检索结果")
     document = create_paper(meta, pdf_info, source=f"在线检索（{meta.get('provider') or '未知来源'}）")
@@ -354,7 +457,7 @@ def reparse(doc_id: str) -> Document:
     path = pdf_abs_path(document)
     if not path:
         raise PaperError("该文献没有可用 PDF 附件")
-    meta = extract_metadata(path)
+    meta = extract_metadata(path, document.pdf_name)
     fields = {
         "title": meta["title"], "abstract": meta["abstract"], "year": meta["year"],
         "doi": meta["doi"], "authors": meta["authors"], "journal": meta["journal"],
@@ -477,7 +580,11 @@ def analyze(doc_id: str) -> Document:
     if not document:
         raise PaperError("文献不存在")
     if not (document.abstract or "").strip():
+        if document.parse_status == "未提取到文本":
+            raise PaperError("该 PDF 未提取到文本（可能为扫描版），无法进行 AI 分析；请先手动补录摘要，或换用可检索文本的 PDF")
         raise PaperError("该文献没有摘要，无法进行 AI 分析，请先补录摘要")
+    has_full_text = document.parse_status in {"成功", "部分成功"}
+    basis = "摘要（全文已解析，仅摘要参与分析）" if has_full_text else "摘要（仅有题录/摘要，未读取全文）"
     store.update_paper(doc_id, {"ai_status": "分析中"})
     try:
         result = ai.interpret(document.model_dump())
@@ -489,6 +596,7 @@ def analyze(doc_id: str) -> Document:
         "ai_status": "已完成",
         "ai_result": _dumps(result),
         "ai_analyzed_at": result.get("generated_at") or _now(),
+        "analysis_basis": basis,
         "methods": fields.get("methods") if fields.get("methods") not in ("", "摘要未提及") else document.methods,
         "results": fields.get("findings") if fields.get("findings") not in ("", "摘要未提及") else document.results,
     })

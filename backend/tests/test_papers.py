@@ -343,7 +343,8 @@ class OnlineImportTest(PaperTestBase):
         document = store.get_document(outcome["document"]["id"])
         self.assertEqual(document.title, "Online record")
         self.assertEqual(document.pdf_path, "")
-        self.assertTrue(any("仅导入元数据" in item for item in outcome["warnings"]))
+        self.assertTrue(any("仅导入题录" in item for item in outcome["warnings"]))
+        self.assertEqual(document.parse_status, "仅题录")
 
     def test_import_with_pdf_download(self) -> None:
         record = {"title": "Open access paper", "doi": "10.6/oa", "authors": ["A"],
@@ -368,6 +369,78 @@ class OnlineImportTest(PaperTestBase):
         with patch.object(literature, "search", side_effect=literature.LiteratureRateLimited("限流")):
             self.assertEqual(self.client.post("/api/papers/search",
                                               json={"query": "x"}).status_code, 429)
+
+
+class AttachmentTest(PaperTestBase):
+    """仅题录补附件、无文字 PDF、哈希去重与分析依据。"""
+
+    def _metadata_only(self, doi: str = "10.7/attach") -> str:
+        record = {"title": "Metadata only record", "doi": doi, "authors": ["Li Si"],
+                  "year": 2025, "journal": "Textile Journal", "abstract": "",
+                  "keywords": [], "pdf_url": "", "landing_url": f"https://doi.org/{doi}",
+                  "provider": "OpenAlex"}
+        with patch.object(literature, "fetch_doi", return_value=record):
+            outcome = papers.import_search_result({"doi": doi}, True)
+        self.assertEqual(outcome["status"], "created")
+        return outcome["document"]["id"]
+
+    def test_metadata_only_record_keeps_source_url(self) -> None:
+        doc_id = self._metadata_only()
+        document = store.get_document(doc_id)
+        self.assertEqual(document.parse_status, "仅题录")
+        self.assertEqual(document.source_url, "https://doi.org/10.7/attach")
+        self.assertIn("在线检索", document.source)
+
+    def test_uploading_pdf_for_existing_doi_attaches_instead_of_duplicating(self) -> None:
+        doc_id = self._metadata_only("10.8/attach")
+        data = make_pdf(self.tmp / "attach.pdf", title="Metadata only record", doi="10.8/attach")
+        outcome = papers.upload_pdf("attach.pdf", data, "application/pdf")
+        self.assertEqual(outcome["status"], "attached")
+        self.assertEqual(len(store.list_documents()), 1)
+        document = store.get_document(doc_id)
+        self.assertTrue(document.pdf_path)
+        self.assertIn(document.parse_status, ("成功", "部分成功"))
+        self.assertTrue(document.abstract)
+
+    def test_same_file_without_doi_is_detected_by_hash(self) -> None:
+        data = build_pdf_bytes(["Wash durability of silver coated yarns"], {"Title": ""})
+        first = papers.upload_pdf("first.pdf", data, "application/pdf")
+        self.assertEqual(first["status"], "created")
+        second = papers.upload_pdf("second.pdf", data, "application/pdf")
+        self.assertEqual(second["status"], "duplicate")
+        self.assertIn("同一文件", second["duplicate_of"]["reason"])
+        self.assertEqual(len(store.list_documents()), 1)
+
+    def test_attach_endpoint_adds_pdf_to_metadata_record(self) -> None:
+        doc_id = self._metadata_only("10.9/attach")
+        data = make_pdf(self.tmp / "manual.pdf", title="Metadata only record", doi="10.9/attach")
+        response = self.client.post(f"/api/papers/{doc_id}/attach-pdf",
+                                    files={"file": ("manual.pdf", data, "application/pdf")})
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()["document"]
+        self.assertTrue(payload["pdf_path"])
+        self.assertIn(payload["parse_status"], ("成功", "部分成功"))
+
+    def test_scanned_pdf_keeps_record_and_marks_no_text(self) -> None:
+        data = build_pdf_bytes([], {"Title": ""})
+        outcome = papers.upload_pdf("scanned-paper.pdf", data, "application/pdf")
+        self.assertEqual(outcome["status"], "created")
+        document = store.get_document(outcome["document"]["id"])
+        self.assertEqual(document.title, "scanned-paper")
+        self.assertEqual(document.parse_status, "未提取到文本")
+        self.assertIn("标题", document.missing_fields)
+        response = self.client.post(f"/api/papers/{document.id}/analyze")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("未提取到文本", response.json()["detail"])
+
+    def test_analyze_records_analysis_basis(self) -> None:
+        data = make_pdf(self.tmp / "basis.pdf")
+        doc_id = papers.upload_pdf("basis.pdf", data, "application/pdf")["document"]["id"]
+        fake = {"doc_id": doc_id, "fields": {"methods": "", "findings": ""}, "generated_at": ""}
+        with patch.object(papers.ai, "interpret", return_value=fake):
+            response = self.client.post(f"/api/papers/{doc_id}/analyze")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("摘要", store.get_document(doc_id).analysis_basis)
 
 
 if __name__ == "__main__":

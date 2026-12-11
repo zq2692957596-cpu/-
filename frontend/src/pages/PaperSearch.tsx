@@ -7,6 +7,7 @@ const QUERY_TYPES: [string, string][] = [
   ['doi', 'DOI'],
   ['keywords', '关键词'],
   ['author', '作者'],
+  ['natural', '自然语言'],
 ]
 
 const resultKey = (item: PaperSearchResult) =>
@@ -44,9 +45,10 @@ export default function PaperSearch() {
         page_size: 10,
         year_from: yearFrom ? Number(yearFrom) : null,
         year_to: yearTo ? Number(yearTo) : null,
+        allow_ai_expand: true,
       })
       setResponse(payload)
-      if (!payload.results.length) setMessage('没有检索到真实结果，可换关键词或改用 Crossref 检索')
+      if (!payload.results.length) setMessage(payload.note || '没有检索到真实结果，可换关键词或改用 DOI 精确检索')
     } catch (exc) {
       setResponse(null)
       setError(exc instanceof Error ? exc.message : '检索失败')
@@ -71,9 +73,10 @@ export default function PaperSearch() {
     try {
       const outcome = await api.importPapers(selectedResults, downloadPdf)
       const created = outcome.created as number
+      const attached = (outcome.attached as number) || 0
       const duplicates = outcome.duplicates as number
       const warnings = (outcome.results || []).flatMap((item: any) => item.warnings || [])
-      setMessage(`导入完成：新增 ${created} 篇，重复 ${duplicates} 篇` +
+      setMessage(`导入完成：新增 ${created} 篇，补附件 ${attached} 篇，重复 ${duplicates} 篇` +
         (warnings.length ? `；${warnings.join('；')}` : ''))
       if (outcome.errors?.length) setError(outcome.errors.join('；'))
       setSelected(new Set())
@@ -87,7 +90,7 @@ export default function PaperSearch() {
     <h1>在线文献检索</h1>
     <p className="small muted" style={{ marginTop: -6 }}>
       检索结果来自 OpenAlex（Crossref 兜底）的真实接口，缺字段就留空，不补造任何论文信息。
-      DeepSeek 只用于整理检索关键词，不参与生成文献条目。
+      DeepSeek 只用于理解输入、补全同义检索词；未配置或调用失败时，直接用你的原始输入检索。
     </p>
 
     <div className="panel" style={{ marginBottom: 14 }}>
@@ -126,7 +129,7 @@ export default function PaperSearch() {
 
     {results.length > 0 ? <table>
       <thead><tr>
-        <th>选择</th><th>标题</th><th>作者</th><th>年份</th><th>期刊</th><th>DOI</th><th>开放获取</th>
+        <th>选择</th><th>标题</th><th>作者</th><th>年份</th><th>期刊</th><th>DOI</th><th>开放获取</th><th>来源</th>
       </tr></thead>
       <tbody>{results.map(item => {
         const key = resultKey(item)
@@ -144,7 +147,10 @@ export default function PaperSearch() {
           <td>{item.year || '—'}</td>
           <td>{item.journal || '—'}</td>
           <td>{item.doi || '—'}</td>
-          <td>{item.pdf_url ? <span className="badge ok">PDF 可用</span> : <span className="badge">仅元数据</span>}</td>
+          <td>{item.pdf_url ? <span className="badge ok">PDF 可用</span> : <span className="badge">仅题录</span>}</td>
+          <td>{item.landing_url
+            ? <a href={item.landing_url} target="_blank" rel="noreferrer">来源链接</a>
+            : '未知'}</td>
         </tr>
       })}</tbody>
     </table> : <div className="empty">

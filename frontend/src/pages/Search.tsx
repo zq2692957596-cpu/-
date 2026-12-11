@@ -48,7 +48,7 @@ export default function Search() {
           <td><button onClick={() => setDetail(doc)}>查看</button></td>
         </tr>)}</tbody>
       </table> : <div className="empty">当前文献集中无匹配结果。可导入 CSV/PDF，或加载演示数据。</div>}
-      <p className="small muted">已选 {selected.size} 篇加入分析集合。真实 OpenAlex / Crossref / Semantic Scholar 接口尚未接入。</p>
+      <p className="small muted">已选 {selected.size} 篇加入分析集合。本页只用库内文献；真实在线检索请用「在线文献检索」（OpenAlex / Crossref），Semantic Scholar 未接入。</p>
     </div>
     <aside>
       <div className="panel">

@@ -50,6 +50,7 @@ class PaperSearchRequest(BaseModel):
     page_size: int = 10
     year_from: Optional[int] = None
     year_to: Optional[int] = None
+    allow_ai_expand: bool = True
 
 
 class PaperImportItem(BaseModel):
@@ -61,6 +62,9 @@ class PaperImportItem(BaseModel):
     abstract: str = ""
     keywords: List[str] = Field(default_factory=list)
     pdf_url: str = ""
+    landing_url: str = ""
+    published_at: str = ""
+    external_id: str = ""
     provider: str = ""
     open_access: bool = False
 
@@ -208,9 +212,9 @@ def _category_of(document: Document) -> Dict[str, bool]:
     parsed = document.parse_status in ("成功", "部分成功")
     return {
         "imported": bool(document.pdf_path) or "导入" in (document.source or ""),
-        "pending_parse": document.parse_status in ("待解析", "未上传", ""),
+        "pending_parse": document.parse_status in ("待解析", "未上传", "", "仅题录"),
         "parsed": parsed,
-        "failed": document.parse_status == "失败",
+        "failed": document.parse_status in ("失败", "未提取到文本"),
         "pending_ai": document.ai_status != "已完成",
         "analyzed": document.ai_status == "已完成",
     }
@@ -234,16 +238,45 @@ def _filter_papers(documents: List[Document], q: str, category: str) -> List[Doc
     return [document for document in documents if matches(document)]
 
 
+def _ai_expanded_terms(text: str) -> str:
+    """让 DeepSeek 把用户输入整理成英文检索词；任何失败都返回空串（回退原始输入）。"""
+    try:
+        if not ai.status().get("configured"):
+            return ""
+        outcome = ai.suggest_keywords(text)
+        keywords = [str(item).strip() for item in outcome.get("keywords") or [] if str(item).strip()]
+        return " ".join(keywords[:6])
+    except Exception:
+        return ""
+
+
 @app.post("/api/papers/search")
 def paper_search(request: PaperSearchRequest) -> Dict[str, Any]:
     """在线检索真实文献（OpenAlex 优先，Crossref 兜底），不编造结果。"""
     try:
-        return literature.search(
+        payload = literature.search(
             request.query_type, request.query, request.page, request.page_size,
             request.year_from, request.year_to,
         )
     except literature.LiteratureError as exc:
         raise _literature_http_error(exc) from exc
+    if request.allow_ai_expand and not payload.get("results") and request.query_type != "doi":
+        expanded = _ai_expanded_terms(request.query)
+        if expanded:
+            try:
+                retry = literature.search(
+                    request.query_type, expanded, request.page, request.page_size,
+                    request.year_from, request.year_to,
+                )
+            except literature.LiteratureError:
+                retry = None
+            if retry and retry.get("results"):
+                retry["note"] = f"原始输入无结果，已用 DeepSeek 整理的关键词重试：{expanded}"
+                return retry
+            payload["note"] = f"原始输入与 DeepSeek 扩展词（{expanded}）均无结果"
+        else:
+            payload["note"] = "原始输入无结果；DeepSeek 未配置或不可用，未扩展检索词"
+    return payload
 
 
 @app.post("/api/papers/upload")
@@ -265,11 +298,13 @@ async def upload_papers(files: List[UploadFile] = File(...),
 
     created = sum(1 for item in results if item["status"] == "created")
     duplicates = sum(1 for item in results if item["status"] == "duplicate")
+    attached = sum(1 for item in results if item["status"] == "attached")
     failures = [f"{item['filename']}：{item.get('message', '处理失败')}"
                 for item in results if item["status"] == "error"]
-    if created:
+    if created or attached:
         store.set_meta("mode", "真实分析")
-    return {"results": results, "created": created, "duplicates": duplicates, "errors": failures}
+    return {"results": results, "created": created, "duplicates": duplicates,
+            "attached": attached, "errors": failures}
 
 
 @app.post("/api/papers/import")
@@ -289,11 +324,13 @@ def import_papers(request: PaperImportRequest) -> Dict[str, Any]:
         results.append(outcome)
 
     created = sum(1 for item in results if item["status"] == "created")
-    if created:
+    attached = sum(1 for item in results if item["status"] == "attached")
+    if created or attached:
         store.set_meta("mode", "真实分析")
     return {
         "results": results,
         "created": created,
+        "attached": attached,
         "duplicates": sum(1 for item in results if item["status"] == "duplicate"),
         "errors": [item.get("message", "导入失败") for item in results if item["status"] == "error"],
     }
@@ -368,6 +405,22 @@ def delete_paper_pdf(paper_id: str) -> Dict[str, Any]:
         status = 404 if "不存在" in str(exc) else 400
         raise HTTPException(status_code=status, detail=str(exc)) from exc
     return {"document": document.model_dump()}
+
+
+@app.post("/api/papers/{paper_id}/attach-pdf")
+async def attach_paper_pdf(paper_id: str, file: UploadFile = File(...)) -> Dict[str, Any]:
+    """为已有题录补充本地 PDF 附件（只补空字段，不新建记录）。"""
+    data = await file.read()
+    try:
+        outcome = papers.attach_pdf(paper_id, file.filename or "document.pdf", data,
+                                    file.content_type or "")
+    except papers.PaperError as exc:
+        status = 404 if "不存在" in str(exc) else 400
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    document = outcome["document"]
+    seq = document.get("seq")
+    document["label"] = f"P{seq:03d}" if seq else ""
+    return {"document": document, "warnings": outcome.get("warnings", [])}
 
 
 @app.post("/api/papers/{paper_id}/reparse")
