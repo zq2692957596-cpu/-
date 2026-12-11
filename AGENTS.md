@@ -59,6 +59,13 @@ Push-Location "$p\v1.0"; py -m unittest discover -s tests -v; Pop-Location
 - Node.js：本机未全局安装。项目内便携版在 `tools/node/node-v26.15.0-win-x64/`（已被 `.gitignore` 忽略），运行前端命令前把该目录临时加入 PATH：`$env:Path="$nodeDir;$env:Path"`，再用 `npm.cmd`。全局安装 Node LTS 后可忽略此条。
 - 前端开发：`cd frontend` → `npm install`（已装可跳过）→ `npm run dev`（`0.0.0.0:5173`）；构建 `npm run build`（`tsc -b && vite build`）。前端访问 `http://localhost:5173`，默认请求后端 `http://localhost:5174`（可用 `VITE_API_BASE` 覆盖）。
 
+## 首页（`/`）
+
+- 组件 `frontend/src/pages/Dashboard.tsx`：标题「今天想研究什么？」+ 多行提问框 + 三个快捷入口，只放科研任务入口。
+- 检索：提交后跳到 `/papers?q=<内容>&type=<doi|natural>&run=<编号>`，由文献导入页按 `run` 编号自动检索一次并在结果区显示「本次检索」。DOI（`10.xxxx/…`）走 `doi`，研究主题与论文标题都走 `natural`。Enter 提交、Shift+Enter 换行，输入法组词时的回车不提交（`frontend/src/utils/ime.ts`）。
+- 上传：调用 `POST /api/papers/upload`，结果区提供「查看文献」（跳 `/papers/manage?doc=<id>`），失败可重试，非 PDF 文件直接拒绝。
+- 快捷入口：填入主题词「织物基柔性应变传感器」；比较多篇文献（跳 `/papers/manage?guide=compare`，当前版本没有多篇比较功能，页面会如实说明并引导用「分析所选」）；发现研究空白（跳 `/gaps`）。文献库为空时显示「去文献库选择」。
+
 ## 文献库模块（当前开发主线）
 
 - 数据：`documents` 表通过 `store._migrate()` 增量加列（pdf/状态/编号/时间），**不改原有列与 id**；`seq` 仅新文献分配，展示为 `P001`。

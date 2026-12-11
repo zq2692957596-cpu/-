@@ -29,7 +29,7 @@ Python 3.10+ · FastAPI · React · SQLite · scikit-learn · PyMuPDF/pdfplumber
 
 | 路径 | 说明 |
 |---|---|
-| `frontend/` | React + TypeScript + Vite 前端，12 个独立路由、三套莫兰迪主题、学术编辑式布局；文献库含「文献导入 / 文献管理 / 数据看板」三个二级页面 |
+| `frontend/` | React + TypeScript + Vite 前端，12 个独立路由、三套莫兰迪主题、学术编辑式布局；首页为「今天想研究什么？」提问框（在线检索、上传 PDF）加三个快捷入口；文献库含「文献导入 / 文献管理 / 数据看板」三个二级页面 |
 | `backend/` | FastAPI 后端，统一数据模型与 SQLite 持久化，提供文献导入、聚类、图谱、趋势、空白候选、综述素材、人工核验接口 |
 | `docs/DESIGN_SYSTEM.md` | 设计 Token、排版、图表与图谱规范 |
 | `docs/DEVELOPMENT_PLAN.md` | 分阶段开发计划与当前状态 |

@@ -460,6 +460,11 @@ export default function LiteratureManage() {
     {aiConfigured === false && <div className="panel" style={{ marginBottom: 10 }}>
       <p className="small" style={{ margin: 0 }}>请先配置 DeepSeek（DEEPSEEK_API_KEY）后使用 AI 分析；文献导入、检索、管理与回收站不受影响。</p>
     </div>}
+    {params.get('guide') === 'compare' && <div className="panel" style={{ marginBottom: 10 }}>
+      <p className="small" style={{ margin: 0 }}>
+        <strong>比较多篇文献：</strong>先在下方列表勾选 2 篇以上文献。当前版本还没有多篇比较功能，可先点「分析所选」逐篇生成 AI 分析（需配置 DeepSeek），再到详情面板中对照结果。
+      </p>
+    </div>}
 
     <div className="library-layout">
       <aside>

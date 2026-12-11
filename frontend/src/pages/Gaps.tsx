@@ -1,9 +1,10 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { api } from '../services/api'
 import { useData } from '../hooks/useData'
 
 export default function Gaps() {
-  const { gaps, runGaps, loading, mode } = useData()
+  const { gaps, runGaps, loading, mode, documents } = useData()
   const [filter, setFilter] = useState('全部')
   const [detail, setDetail] = useState<string | null>(null)
   const [note, setNote] = useState('')
@@ -24,6 +25,9 @@ export default function Gaps() {
         </select>
       </div>
       <p className="muted small">以下均为候选研究线索，需进一步核验。系统不生成置信度百分比或空白度评分。</p>
+      {documents.length === 0 && <p className="small" style={{ marginBottom: 12 }}>
+        文献库还没有文献，提取研究空白需要先有文献。<Link to="/papers/manage">去文献库选择</Link>
+      </p>}
       {rows.length ? rows.map(gap => <div key={gap.id} className="panel" style={{ marginBottom: 12 }}>
         <div className="row"><strong>{gap.question}</strong><span className="spacer" /><span className="badge">{gap.status}</span></div>
         <p className="small muted">{gap.type} · 匹配 {gap.match_count} 次 · {gap.source_title}</p>

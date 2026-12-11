@@ -1,125 +1,174 @@
-import { useState } from 'react'
-import type { CSSProperties } from 'react'
+import { useRef, useState } from 'react'
+import type { CSSProperties, KeyboardEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import { Columns2, Compass, FileUp, ScanSearch, Search } from 'lucide-react'
+import { api } from '../services/api'
 import { useData } from '../hooks/useData'
+import { isImeEnter } from '../utils/ime'
+
+const SAMPLE_TOPIC = '织物基柔性应变传感器'
+const DOI_PATTERN = /^\s*(?:doi:\s*)?10\.\d{4,9}\/\S+\s*$/i
+
+/** 首页只有一个输入框：DOI 走精确检索，研究主题与论文标题都走综合检索。 */
+const queryTypeOf = (text: string) => (DOI_PATTERN.test(text) ? 'doi' : 'natural')
+
+interface UploadRow {
+  name: string
+  title: string
+  status: 'created' | 'attached' | 'duplicate' | 'error'
+  message: string
+  documentId?: string
+}
+
+const QUICK_ENTRIES: { id: 'search' | 'compare' | 'gaps'; title: string; description: string; icon: typeof ScanSearch }[] = [
+  { id: 'search', title: '检索智能纺织文献', description: `以「${SAMPLE_TOPIC}」为起点，可修改后再检索`, icon: ScanSearch },
+  { id: 'compare', title: '比较多篇文献', description: '打开文献库，勾选要比较的论文', icon: Columns2 },
+  { id: 'gaps', title: '发现研究空白', description: '从已导入的文献中提取候选研究空白', icon: Compass },
+]
 
 export default function Dashboard() {
-  const { documents, topics, gaps, mode } = useData()
+  const { documents, refresh } = useData()
   const [question, setQuestion] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [uploads, setUploads] = useState<UploadRow[]>([])
+  const [uploadSummary, setUploadSummary] = useState('')
+  const [uploadError, setUploadError] = useState('')
+  const fileRef = useRef<HTMLInputElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  // 同一时刻只允许发起一次检索提交；上传失败的文件留在内存里，供「重试」再次提交
+  const submittingRef = useRef(false)
+  const retryFiles = useRef<File[]>([])
   const navigate = useNavigate()
 
-  const pending = gaps.filter(gap => gap.status === '待核验').length
-  const verified = gaps.length - pending
-  const incomplete = documents.filter(doc => doc.missing_fields.length > 0).length
-  const maxCount = Math.max(1, ...topics.map(topic => topic.count))
-
-  const startSearch = () => {
+  const submitSearch = () => {
     const query = question.trim()
-    navigate(query ? `/papers/manage?q=${encodeURIComponent(query)}` : '/papers/manage')
+    if (!query || submittingRef.current) return
+    submittingRef.current = true
+    setSubmitting(true)
+    // run 是本次提交的编号，结果页据此只自动检索一次
+    navigate(`/papers?q=${encodeURIComponent(query)}&type=${queryTypeOf(query)}&run=${Date.now()}`)
   }
 
-  return <div>
-    <section className="draft">
-      <div>
-        <p className="eyebrow">当前研究方向</p>
-        <h1>可穿戴智能纺织品的水洗耐久性</h1>
-        <p className="muted">文献主题、共现结构与尚未验证的问题汇总在这里。每条线索都指回原文，核验后才写入综述。</p>
-        <form className="ask" onSubmit={event => { event.preventDefault(); startSearch() }}>
-          <input aria-label="研究问题" placeholder="输入研究问题，例如：水洗 20 次后导电纱线的电阻漂移有多大"
-            value={question} onChange={event => setQuestion(event.target.value)} />
-          <button className="primary" type="submit">检索文献</button>
-        </form>
-      </div>
-      <div className="draft-stats">
-        <div className="stat">
-          <span className="stat-label">已导入文献</span>
-          <span className="stat-value">{documents.length}</span>
-          <span className="threads" aria-hidden>{Array.from({ length: Math.min(documents.length, 12) }).map((_, index) => <i key={index} />)}</span>
-        </div>
-        <div className="stat">
-          <span className="stat-label">主题</span>
-          <span className="stat-value">{topics.length}</span>
-          <span className="threads" aria-hidden>{Array.from({ length: Math.min(topics.length, 6) }).map((_, index) => <i key={index} />)}</span>
-        </div>
-        <div className={`stat ${pending ? 'is-pending' : ''}`}>
-          <span className="stat-label">待核验线索</span>
-          <span className="stat-value">{pending}</span>
-          <span className="threads" aria-hidden>{Array.from({ length: Math.min(pending, 12) }).map((_, index) => <i key={index} />)}</span>
-        </div>
-      </div>
-    </section>
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || event.shiftKey || isImeEnter(event)) return
+    event.preventDefault()
+    submitSearch()
+  }
 
-    <div className="workbench">
-      <div>
-        <section className="section">
-          <div className="section-head">
-            <h2>主题密度</h2>
-            <span className="small muted">{topics.length} 个主题，按文献数排列</span>
-            <span className="spacer" />
-            <Link className="small" to="/clustering">查看聚类结果</Link>
-          </div>
-          {topics.length ? <div className="weave">
-            {topics.slice(0, 6).map(topic => <Link key={topic.id} to="/clustering" className="weave-row"
-              style={{ '--share': `${Math.max(8, (topic.count / maxCount) * 100)}%` } as CSSProperties}>
-              <span className="weave-name">{topic.label}</span>
-              <span className="weave-band" aria-hidden>
-                {Array.from({ length: Math.min(topic.count, 12) }).map((_, index) =>
-                  <i key={index} style={{ '--i': index } as CSSProperties} />)}
-              </span>
-              <span className="weave-count">{topic.count} 篇</span>
-            </Link>)}
-          </div>
-          : <div className="empty">还没有主题。先在文献管理导入文献，再运行主题聚类。</div>}
-        </section>
+  const handleFiles = async (files: File[]) => {
+    if (!files.length || uploading) return
+    const pdfs = files.filter(file => /\.pdf$/i.test(file.name))
+    const skipped = files.filter(file => !pdfs.includes(file)).map(file => file.name)
+    if (!pdfs.length) {
+      retryFiles.current = []
+      setUploadError(`只支持 PDF 文件，已跳过：${skipped.join('、')}`)
+      return
+    }
+    retryFiles.current = pdfs
+    setUploading(true)
+    setUploadError('')
+    try {
+      const result = await api.uploadPapers(pdfs)
+      const rows: UploadRow[] = (result.results || []).map((item: any) => ({
+        name: item.filename || '',
+        title: item.document?.title || item.title || item.filename || '未命名文献',
+        status: item.status || 'error',
+        message: item.status === 'duplicate'
+          ? `与库内 ${item.duplicate_of?.label || item.duplicate_of?.id || '记录'} 重复（${item.duplicate_of?.reason || '同篇文献'}）`
+          : item.status === 'attached'
+            ? `已为 ${item.document?.label || '原记录'} 补充 PDF`
+            : item.status === 'error' ? (item.message || '解析失败') : '已入库并完成解析',
+        documentId: item.document?.id || item.duplicate_of?.id,
+      }))
+      setUploads(rows)
+      const count = (status: UploadRow['status']) => rows.filter(row => row.status === status).length
+      setUploadSummary(
+        `本次上传 ${rows.length} 篇：新增 ${count('created')} 篇，补附件 ${count('attached')} 篇，` +
+        `重复 ${count('duplicate')} 篇，失败 ${count('error')} 篇`,
+      )
+      const problems = rows.filter(row => row.status === 'error').map(row => `${row.name}：${row.message}`)
+      if (skipped.length) problems.push(`只支持 PDF，已跳过：${skipped.join('、')}`)
+      retryFiles.current = pdfs.filter((_, index) => rows[index]?.status === 'error')
+      if (problems.length) setUploadError(problems.join('；'))
+      await refresh()
+    } catch (exc) {
+      setUploadError(exc instanceof Error ? exc.message : '上传失败')
+    } finally {
+      setUploading(false)
+    }
+  }
 
-        <section className="section">
-          <div className="section-head">
-            <h2>待核验的研究空白</h2>
-            <span className="small muted">{pending} 条等待人工核验</span>
-            <span className="spacer" />
-            <Link className="small" to="/gaps">查看全部 {gaps.length} 条</Link>
-          </div>
-          {gaps.length ? gaps.slice(0, 3).map(gap => {
-            const quote = gap.evidence_sentence.trim()
-            const echo = quote.length > 0 &&
-              gap.question.replace(/[?？]\s*$/, '').trim() === quote.replace(/[。.;；]\s*$/, '').trim()
-            return <article className="gap-line" key={gap.id}>
-              <h3 className="gap-q">{gap.question}</h3>
-              {quote && !echo && <p className="evidence">{quote}</p>}
-              <p className="source-line">来源：{gap.source_title || '未标注'}，匹配 {gap.match_count} 处，<span className="status">{gap.status}</span></p>
-            </article>
-          })
-            : <div className="empty">还没有候选线索。导入文献后运行研究空白分析，每条线索都会附上原文出处。</div>}
-        </section>
-      </div>
+  const openQuickEntry = (id: 'search' | 'compare' | 'gaps') => {
+    if (id === 'search') {
+      setQuestion(SAMPLE_TOPIC)
+      inputRef.current?.focus()
+    } else if (id === 'compare') {
+      navigate('/papers/manage?guide=compare')
+    } else {
+      navigate('/gaps')
+    }
+  }
 
-      <aside>
-        <section className="section">
-          <div className="section-head"><h2>核验进度</h2></div>
-          {gaps.length ? <>
-            <div className="meter" aria-hidden>
-              <span className="meter-ok" style={{ width: `${(verified / gaps.length) * 100}%` }} />
-            </div>
-            <p className="small muted">已核验 {verified} 条，待核验 {pending} 条。当前为{mode}。</p>
-          </> : <p className="small muted">尚无候选线索，核验进度为空。</p>}
-        </section>
-
-        <section className="section">
-          <div className="section-head"><h2>文献完整性</h2></div>
-          <p className="small">{documents.length
-            ? `${incomplete} 篇缺少 DOI、年份或作者。引用前需要补全，否则核验无法定位原文。`
-            : '文献库为空，先导入 PDF 或从 OpenAlex 检索。'}</p>
-          <Link className="small" to="/papers/manage">打开文献库</Link>
-        </section>
-
-        <section className="section">
-          <div className="section-head"><h2>最新导入</h2></div>
-          {documents.length ? documents.slice(0, 5).map(doc => <div className="doc-line" key={doc.id}>
-            <span className="doc-year">{doc.year ?? '待补'}</span>
-            <Link className="doc-title" to={`/papers/manage?doc=${doc.id}`}>{doc.title}</Link>
-          </div>) : <div className="empty">导入第一篇文献后会显示在这里。</div>}
-        </section>
-      </aside>
+  return <div className="home">
+    <div className="home-head">
+      <span className="home-mark" aria-hidden />
+      <h1 className="home-title">今天想研究什么？</h1>
     </div>
+
+    <form className="home-ask" onSubmit={event => { event.preventDefault(); submitSearch() }}>
+      <textarea ref={inputRef} rows={3} aria-label="研究主题、论文标题或 DOI"
+        placeholder="输入研究主题、论文标题或 DOI，例如：织物基柔性应变传感器的耐洗性"
+        value={question} onChange={event => setQuestion(event.target.value)} onKeyDown={onKeyDown} />
+      <div className="home-tools">
+        <input ref={fileRef} type="file" accept=".pdf,application/pdf" multiple style={{ display: 'none' }}
+          onChange={event => {
+            const files = Array.from(event.target.files || [])
+            event.target.value = ''
+            void handleFiles(files)
+          }} />
+        <button type="button" className="home-upload" disabled={uploading} onClick={() => fileRef.current?.click()}>
+          <FileUp size={15} /> {uploading ? '上传中…' : '上传 PDF'}
+        </button>
+        <span className="spacer" />
+        <span className="small muted home-hint">Enter 检索 · Shift + Enter 换行</span>
+        <button className="primary" type="submit" disabled={!question.trim() || submitting}>
+          <Search size={15} /> {submitting ? '检索中…' : '检索文献'}
+        </button>
+      </div>
+    </form>
+
+    {(uploadSummary || uploadError) && <div className="home-status">
+      {uploadSummary && <div className="panel">
+        <p className="small" style={{ margin: '0 0 4px' }}>{uploadSummary}</p>
+        {uploads.map((row, index) => <div className="home-upload-row" key={`${row.name}-${index}`}>
+          <span className={`status-dot ${row.status === 'error' ? 'err' : row.status === 'created' ? 'ok' : 'warn'}`} />
+          <span className="home-upload-name" title={row.title}>{row.title}</span>
+          <span className="small muted">{row.message}</span>
+          {row.documentId && <Link className="small" to={`/papers/manage?doc=${row.documentId}`}>查看文献</Link>}
+        </div>)}
+      </div>}
+      {uploadError && <div className="panel notice">
+        <p className="small" style={{ margin: '0 0 6px' }}>{uploadError}</p>
+        {retryFiles.current.length > 0 && <button type="button" disabled={uploading}
+          onClick={() => void handleFiles(retryFiles.current)}>重试上传</button>}
+      </div>}
+    </div>}
+
+    <div className="home-quick">
+      {QUICK_ENTRIES.map((entry, index) => {
+        const Icon = entry.icon
+        return <button type="button" key={entry.id} style={{ '--i': index } as CSSProperties}
+          onClick={() => openQuickEntry(entry.id)}>
+          <Icon size={17} strokeWidth={1.75} />
+          <strong>{entry.title}</strong>
+          <span>{entry.description}</span>
+        </button>
+      })}
+    </div>
+
+    {documents.length === 0 && <p className="home-note">
+      文献库还没有文献，比较多篇文献与发现研究空白需要先有文献。<Link to="/papers/manage">去文献库选择</Link>
+    </p>}
   </div>
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import AiChatPanel from '../components/library/AiChatPanel'
 import { api } from '../services/api'
+import { isImeEnter } from '../utils/ime'
 import type { AiStatus, PaperSearchResponse, PaperSearchResult } from '../types'
 
 const QUERY_TYPES: [string, string][] = [
@@ -40,6 +41,7 @@ export default function LiteratureImport() {
   const [downloadPdf, setDownloadPdf] = useState(true)
   const [ai, setAi] = useState<AiStatus | null>(null)
   const [hint, setHint] = useState('')
+  const [lastQuery, setLastQuery] = useState<{ text: string; label: string } | null>(null)
   const [session, setSession] = useState<SessionItem[]>([])
   const [summary, setSummary] = useState({ created: 0, attached: 0, duplicates: 0, errors: 0 })
   const [uploads, setUploads] = useState<{ name: string; status: string; message: string; file?: File }[]>([])
@@ -48,6 +50,7 @@ export default function LiteratureImport() {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [total, setTotal] = useState<number | null>(null)
+  const autoRan = useRef('')
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -58,8 +61,16 @@ export default function LiteratureImport() {
   useEffect(() => {
     const initial = params.get('q')
     if (initial) {
+      const requested = params.get('type') || ''
+      const type = QUERY_TYPES.some(([value]) => value === requested) ? requested : 'natural'
       setText(initial)
-      setQueryType('natural')
+      setQueryType(type)
+      // 首页提交带 run 编号：按首页填入的内容与检索方式自动检索一次（开发模式的双次执行靠编号去重）
+      const run = params.get('run')
+      if (run && autoRan.current !== run) {
+        autoRan.current = run
+        void runSearch({ text: initial, queryType: type })
+      }
     }
   }, [params])
 
@@ -67,13 +78,17 @@ export default function LiteratureImport() {
     api.papers({ page_size: 1 }).then(result => setTotal(result.total)).catch(() => setTotal(null))
   }
 
-  const runSearch = async () => {
-    if (!text.trim()) { setError('请先输入检索内容'); return }
+  const runSearch = async (override?: { text: string; queryType: string }) => {
+    const keyword = (override?.text ?? text).trim()
+    if (!keyword) { setError('请先输入检索内容'); return }
+    if (busy === 'search') return
+    const type = override?.queryType ?? queryType
     setBusy('search'); setError(''); setMessage(''); setSelected(new Set())
+    setLastQuery({ text: keyword, label: QUERY_TYPES.find(([value]) => value === type)?.[1] || type })
     try {
       const payload = await api.searchPapers({
-        query_type: queryType,
-        query: text.trim(),
+        query_type: type,
+        query: keyword,
         page: 1,
         page_size: 10,
         year_from: yearFrom ? Number(yearFrom) : null,
@@ -201,7 +216,7 @@ export default function LiteratureImport() {
       <input className="search-field" aria-label="检索内容" value={text}
         placeholder={queryType === 'doi' ? '例如 10.1016/j.carbpol.2023.120xxx' : '输入标题、关键词或作者姓名'}
         onChange={event => setText(event.target.value)}
-        onKeyDown={event => { if (event.key === 'Enter') void runSearch() }} />
+        onKeyDown={event => { if (event.key === 'Enter' && !isImeEnter(event)) void runSearch() }} />
       <input className="year-field" aria-label="起始年" placeholder="起始年" value={yearFrom} onChange={event => setYearFrom(event.target.value)} />
       <input className="year-field" aria-label="结束年" placeholder="结束年" value={yearTo} onChange={event => setYearTo(event.target.value)} />
       <button className="primary" disabled={busy === 'search'} onClick={() => void runSearch()}>
@@ -224,6 +239,7 @@ export default function LiteratureImport() {
         <section className="panel" style={{ marginBottom: 16 }}>
           <div className="row" style={{ marginBottom: 10 }}>
             <h3 style={{ margin: 0, border: 0, padding: 0 }}>检索结果</h3>
+            {lastQuery && <span className="small muted">本次检索：{lastQuery.text}（{lastQuery.label}）</span>}
             {response && <span className="small muted">来源：{response.provider}（共 {response.total} 条）{response.note ? ` · ${response.note}` : ''}</span>}
           </div>
 

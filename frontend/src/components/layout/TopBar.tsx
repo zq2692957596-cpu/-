@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { useData } from '../../hooks/useData'
+import { isImeEnter } from '../../utils/ime'
 
 const themes: Record<string, string> = { a: '靛蓝染', b: '茜草染', c: '苏木染' }
 
@@ -23,7 +24,7 @@ export default function TopBar({ collapsed, setCollapsed }: { collapsed: boolean
       <input className="search" placeholder="检索库内文献：标题、作者、DOI、关键词" value={query}
         aria-label="检索库内文献"
         onChange={e => setQuery(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Enter' && query.trim()) navigate(`/papers/manage?q=${encodeURIComponent(query.trim())}`) }} />
+        onKeyDown={e => { if (e.key === 'Enter' && !isImeEnter(e) && query.trim()) navigate(`/papers/manage?q=${encodeURIComponent(query.trim())}`) }} />
     </div>
     <div className="row">
       <span className={`badge ${mode === '演示模式' ? 'demo' : ''}`}>{mode}</span>

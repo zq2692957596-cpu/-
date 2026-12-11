@@ -3,7 +3,13 @@ import type { AiChatResult, AiInterpretResult, AiModel, AiReviewResult, AiStatus
 const BASE = import.meta.env.VITE_API_BASE || 'http://localhost:5174'
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${BASE}${path}`, init)
+  let response: Response
+  try {
+    response = await fetch(`${BASE}${path}`, init)
+  } catch {
+    // fetch 只在网络中断或后端未启动时抛错，原样抛出会是浏览器自带的英文提示
+    throw new Error('无法连接后端服务，请确认服务已启动后重试')
+  }
   if (!response.ok) {
     const detail = await response.json().catch(() => ({}))
     throw new Error(detail.detail || detail.error || `请求失败 ${response.status}`)

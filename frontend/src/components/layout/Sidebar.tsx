@@ -31,8 +31,8 @@ export default function Sidebar({ collapsed }: { collapsed: boolean }) {
 
     <div className="group">研究空间</div>
     <nav>
-      <NavLink to="/" end title="研究工作台" className={({ isActive }) => isActive ? 'active' : ''}>
-        <span className="label">研究工作台</span>{collapsed ? '·' : ''}
+      <NavLink to="/" end title="首页" className={({ isActive }) => isActive ? 'active' : ''}>
+        <span className="label">首页</span>{collapsed ? '·' : ''}
       </NavLink>
 
       <div className={`nav-parent${inLibrary ? ' in-section' : ''}`}>
