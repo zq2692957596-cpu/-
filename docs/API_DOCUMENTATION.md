@@ -56,31 +56,28 @@ TrendSeries = { topic_id, label, values: [{ year, count }] }
 
 ## 大模型接入
 
-后端按 OpenAI 兼容协议调用模型（`POST /chat/completions`、`GET /models`），实现在 `backend/ai.py`。
+后端只对接 DeepSeek，按 Chat Completions 协议调用（`POST /chat/completions`、`GET /models`），实现在 `backend/ai.py`。项目不接入 OpenAI：不引入 OpenAI SDK、不读取 `OPENAI_*`，也不会请求 `api.openai.com`。
 
-支持两个服务商，默认 DeepSeek：
-
-| Provider | 默认地址 | 默认模型 | 密钥变量 |
+| Provider | 地址 | 默认模型 | 密钥变量 |
 |---|---|---|---|
-| `deepseek`（默认） | `https://api.deepseek.com` | `deepseek-flash` | `DEEPSEEK_API_KEY` |
-| `openai` | `https://api.openai.com/v1` | 空（必须填写） | `OPENAI_API_KEY` |
+| `deepseek`（唯一） | `https://api.deepseek.com` | `deepseek-flash` | `DEEPSEEK_API_KEY` |
 
-选择顺序：`AI_PROVIDER` 显式指定 > 存在 `DEEPSEEK_API_KEY` > 存在 `OPENAI_API_KEY` > 默认 DeepSeek。
+`AI_PROVIDER` 仅为兼容旧配置保留，其它取值一律回落到 DeepSeek。
 
 配置写在仓库根目录 `.env`（见 `.env.example`，该文件已被 `.gitignore` 忽略），环境变量优先于文件：
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `AI_PROVIDER` | `deepseek` | 可选 `deepseek` / `openai` |
+| `AI_PROVIDER` | `deepseek` | 仅 `deepseek` 生效，其它值回落到 DeepSeek |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | 兼容服务在此替换 |
-| `DEEPSEEK_API_KEY` | 空 | 密钥，只在后端使用；为空时 AI 接口返回 503 |
+| `DEEPSEEK_API_KEY` | 空 | 密钥，只在后端使用；为空时 AI 接口返回 503「请先配置 DeepSeek」 |
 | `DEEPSEEK_MODEL` | `deepseek-flash` | 常规任务使用的模型 |
 | `DEEPSEEK_MODEL_HIGH` | 空 | 综述初稿优先使用的模型（如 `deepseek-v4-pro`）；留空则沿用 `DEEPSEEK_MODEL` |
 | `DEEPSEEK_TIMEOUT` | `60` | 单次请求超时（秒） |
 | `DEEPSEEK_MAX_TOKENS` | `2000` | 单次输出上限 |
 | `DEEPSEEK_TEMPERATURE` | `0.2` | 采样温度 |
 
-改用 OpenAI 时把 `AI_PROVIDER` 设为 `openai`，并填写同名变量 `OPENAI_BASE_URL` / `OPENAI_API_KEY` / `OPENAI_MODEL` / `OPENAI_MODEL_HIGH` / `OPENAI_TIMEOUT` / `OPENAI_MAX_TOKENS` / `OPENAI_TEMPERATURE`。旧变量 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` / `LLM_TIMEOUT` / `LLM_MAX_TOKENS` / `LLM_TEMPERATURE` 仍被读取（Provider 变量优先），此前接入的兼容服务不需要改代码。
+旧变量 `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` / `LLM_TIMEOUT` / `LLM_MAX_TOKENS` / `LLM_TEMPERATURE` 仍被读取（`DEEPSEEK_*` 优先）。文献库的导入、检索、详情与删除不依赖模型，未配置 DeepSeek 时照常可用。
 
 调用规则：
 

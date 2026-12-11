@@ -6,7 +6,7 @@
 
 - 名称：纺织文献综述与研究空白发现智能体（K04）
 - 目标：对细分方向文献做摘要聚焦、综述初稿生成、研究空白发现；所有引用须人工核验。
-- 技术栈：Python 3.10+、FastAPI、React、SQLite、scikit-learn、PyMuPDF/pdfplumber、大模型 DeepSeek（OpenAI 兼容协议，已接入并验证）；文献检索使用公开接口 OpenAlex/Crossref（无需密钥，实验性）。
+- 技术栈：Python 3.10+、FastAPI、React、SQLite、scikit-learn、PyMuPDF/pdfplumber、大模型仅 DeepSeek（Chat Completions 协议，已接入并验证）；文献检索使用公开接口 OpenAlex/Crossref（无需密钥，实验性）。
 
 ## 目录结构
 
@@ -65,4 +65,4 @@ Push-Location "$p\v1.0"; py -m unittest discover -s tests -v; Pop-Location
 - 前端：`/papers`（三栏文献库）、`/papers/search`（在线检索导入）。
 - 远程仓库：`https://github.com/zq2692957596-cpu/-.git`（私有，分支 `main`）。
 - 访问 GitHub 需经环境变量 `HTTP_PROXY` / `HTTPS_PROXY` 指定的代理（端口会变化，每次读取当前值）。
-- 大模型配置放仓库根目录 `.env`（模板 `.env.example`），由 `backend/ai.py` 读取；默认 Provider 为 DeepSeek（变量前缀 `DEEPSEEK_*`，默认模型 `deepseek-flash`，综述可用 `DEEPSEEK_MODEL_HIGH` 指定 `deepseek-v4-pro`），`AI_PROVIDER=openai` 时改用 `OPENAI_*`。`DEEPSEEK_API_KEY` / `OPENAI_API_KEY` 不得提交，也不得出现在前端。
+- 大模型配置放仓库根目录 `.env`（模板 `.env.example`），由 `backend/ai.py` 读取；只对接 DeepSeek（变量前缀 `DEEPSEEK_*`，默认模型 `deepseek-flash`，综述可用 `DEEPSEEK_MODEL_HIGH` 指定 `deepseek-v4-pro`）。不接入 OpenAI：不引入 OpenAI SDK、不读取 `OPENAI_*`、不请求 `api.openai.com`。`DEEPSEEK_API_KEY` 不得提交，也不得出现在前端；缺失时依赖模型的操作提示「请先配置 DeepSeek」，文献库基础功能不受影响。

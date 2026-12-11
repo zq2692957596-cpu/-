@@ -21,7 +21,7 @@
 
 ## 技术栈概览
 
-Python 3.10+ · FastAPI · React · SQLite · scikit-learn · PyMuPDF/pdfplumber · 大模型 DeepSeek（OpenAI 兼容协议，已接入并验证）· 公开检索接口 OpenAlex / Crossref（无需密钥，实验性）。
+Python 3.10+ · FastAPI · React · SQLite · scikit-learn · PyMuPDF/pdfplumber · 大模型仅 DeepSeek（Chat Completions 协议，已接入并验证）· 公开检索接口 OpenAlex / Crossref（无需密钥，实验性）。
 
 ## K04 Textile Research AI 科研工作台（前端 + 后端整合）
 

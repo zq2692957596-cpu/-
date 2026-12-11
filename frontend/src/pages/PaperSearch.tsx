@@ -106,7 +106,7 @@ export default function PaperSearch() {
         <button className="primary" disabled={busy === 'search'} onClick={() => void runSearch()}>
           {busy === 'search' ? '检索中…' : '检索真实文献'}
         </button>
-        <button disabled={busy === 'hint' || !ai?.configured} title={ai?.configured ? '让模型把需求整理成检索词' : '未配置 DEEPSEEK_API_KEY'}
+        <button disabled={busy === 'hint' || !ai?.configured} title={ai?.configured ? '让 DeepSeek 把需求整理成中英文检索词' : '请先配置 DeepSeek（DEEPSEEK_API_KEY）；不配置也可用原始输入直接检索'}
           onClick={() => void suggest()}>
           {busy === 'hint' ? '整理中…' : 'AI 整理关键词'}
         </button>

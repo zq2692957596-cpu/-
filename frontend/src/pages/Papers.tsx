@@ -68,6 +68,7 @@ export default function Papers() {
   const [error, setError] = useState('')
   const [uploads, setUploads] = useState<UploadRow[]>([])
   const [dragOver, setDragOver] = useState(false)
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string[]>([])
   const [confirmPdf, setConfirmPdf] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -84,6 +85,10 @@ export default function Papers() {
   }, [q, category, sort, page, pageSize])
 
   useEffect(() => { void load() }, [load])
+
+  useEffect(() => {
+    api.aiStatus().then(status => setAiConfigured(status.configured)).catch(() => setAiConfigured(false))
+  }, [])
 
   const openDetail = async (id: string) => {
     setError('')
@@ -142,6 +147,10 @@ export default function Papers() {
   const analyzeSelected = async () => {
     const ids = [...selected]
     if (!ids.length) return
+    if (aiConfigured !== true) {
+      setError('请先配置 DeepSeek：AI 分析不可用；文献库导入、检索、详情与删除不受影响')
+      return
+    }
     setBusy('analyze'); setError(''); setMessage('')
     let done = 0
     const failures: string[] = []
@@ -258,6 +267,9 @@ export default function Papers() {
 
     {message && <div className="panel" style={{ marginBottom: 10 }}>{message}</div>}
     {error && <div className="panel notice" style={{ marginBottom: 10 }}>{error}</div>}
+    {aiConfigured === false && <div className="panel" style={{ marginBottom: 10 }}>
+      <p className="small" style={{ margin: 0 }}>请先配置 DeepSeek（DEEPSEEK_API_KEY）后使用 AI 分析；文献库导入、在线检索、详情与删除不受影响。</p>
+    </div>}
 
     <div className="library-layout">
       <aside>
@@ -304,7 +316,9 @@ export default function Papers() {
           <label className="small"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> 全选当前页</label>
           <span className="small muted">已选 {selected.size} 篇</span>
           <button disabled={selected.size === 0} onClick={() => setSelected(new Set())}>取消选择</button>
-          <button disabled={selected.size === 0 || busy !== ''} onClick={() => void analyzeSelected()}>
+          <button disabled={selected.size === 0 || busy !== '' || aiConfigured !== true}
+            title={aiConfigured === true ? '对所选文献执行 AI 分析' : '请先配置 DeepSeek（DEEPSEEK_API_KEY）'}
+            onClick={() => void analyzeSelected()}>
             {busy === 'analyze' ? '分析中…' : '分析所选'}
           </button>
           <button disabled={selected.size === 0} onClick={() => setConfirmDelete([...selected])}>删除所选</button>
@@ -383,7 +397,9 @@ export default function Papers() {
                 {busy === 'attach' ? '上传中…' : '补充附件'}
               </button>}
               <button disabled={busy === 'reparse' || !detail.pdf_path} onClick={() => void reparseDetail()}>重新解析</button>
-              <button disabled={busy === 'analyze'} onClick={() => void analyzeSelectedDetail()}>AI 分析</button>
+              <button disabled={busy === 'analyze' || aiConfigured !== true}
+                title={aiConfigured === true ? '对这篇文献执行 AI 分析' : '请先配置 DeepSeek（DEEPSEEK_API_KEY）'}
+                onClick={() => void analyzeSelectedDetail()}>AI 分析</button>
             </div>
             <input ref={attachRef} type="file" accept=".pdf" style={{ display: 'none' }}
               onChange={event => {
@@ -452,6 +468,10 @@ export default function Papers() {
 
   function analyzeSelectedDetail() {
     if (!detail) return
+    if (aiConfigured !== true) {
+      setError('请先配置 DeepSeek：AI 分析不可用；文献库导入、检索、详情与删除不受影响')
+      return
+    }
     setBusy('analyze'); setError('')
     api.analyzePaper(detail.id).then(paper => {
       setDetail(paper); setEdit(emptyEdit(paper)); setMessage('AI 分析完成'); void load()

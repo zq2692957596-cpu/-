@@ -1,4 +1,4 @@
-"""大模型接入的离线单测：请求层用假响应或本地 mock 服务，不访问真实 OpenAI。"""
+"""大模型接入的离线单测：请求层用假响应或本地 mock 服务，不访问真实模型服务。"""
 from __future__ import annotations
 
 import json
@@ -17,7 +17,6 @@ def _clean_env() -> Dict[str, str]:
     return {
         "AI_ENV_FILE": "", "AI_PROVIDER": "",
         "DEEPSEEK_API_KEY": "", "DEEPSEEK_MODEL": "", "DEEPSEEK_BASE_URL": "",
-        "OPENAI_API_KEY": "", "OPENAI_MODEL": "", "OPENAI_BASE_URL": "",
         "LLM_API_KEY": "", "LLM_MODEL": "", "LLM_BASE_URL": "",
     }
 
@@ -49,32 +48,42 @@ class ConfigTest(unittest.TestCase):
         ai.reload_config()
 
     def test_status_never_returns_key(self) -> None:
-        with patch.dict(os.environ, {**_clean_env(), "OPENAI_API_KEY": "sk-should-not-leak", "OPENAI_MODEL": "m"}, clear=False):
+        with patch.dict(os.environ, {**_clean_env(), "DEEPSEEK_API_KEY": "sk-should-not-leak", "DEEPSEEK_MODEL": "m"}, clear=False):
             ai.reload_config()
             payload = json.dumps(ai.status(), ensure_ascii=False)
         self.assertIn('"configured": true', payload)
         self.assertNotIn("sk-should-not-leak", payload)
 
     def test_missing_key_is_reported(self) -> None:
-        with patch.dict(os.environ, {**_clean_env(), "AI_PROVIDER": "openai"}, clear=False):
+        with patch.dict(os.environ, {**_clean_env(), "AI_PROVIDER": "deepseek"}, clear=False):
             ai.reload_config()
             state = ai.status()
         self.assertFalse(state["configured"])
-        self.assertIn("OPENAI_API_KEY", state["missing"])
+        self.assertIn("DEEPSEEK_API_KEY", state["missing"])
 
-    def test_missing_model_is_reported(self) -> None:
-        with patch.dict(os.environ, {**_clean_env(), "OPENAI_API_KEY": "k"}, clear=False):
+    def test_default_model_is_used_when_only_key_is_set(self) -> None:
+        with patch.dict(os.environ, {**_clean_env(), "DEEPSEEK_API_KEY": "k"}, clear=False):
             ai.reload_config()
             state = ai.status()
-        self.assertFalse(state["configured"])
-        self.assertEqual(state["missing"], ["OPENAI_MODEL"])
+        self.assertTrue(state["configured"])
+        self.assertEqual(state["model"], "deepseek-flash")
 
     def test_official_base_url_is_default(self) -> None:
-        with patch.dict(os.environ, {**_clean_env(), "OPENAI_API_KEY": "k", "OPENAI_MODEL": "m"}, clear=False):
+        with patch.dict(os.environ, {**_clean_env(), "DEEPSEEK_API_KEY": "k", "DEEPSEEK_MODEL": "m"}, clear=False):
             ai.reload_config()
             config = ai.load_config()
-        self.assertEqual(config.base_url, "https://api.openai.com/v1")
-        self.assertEqual(config.provider, "openai")
+        self.assertEqual(config.base_url, "https://api.deepseek.com")
+        self.assertEqual(config.provider, "deepseek")
+
+    def test_openai_key_is_ignored(self) -> None:
+        with patch.dict(os.environ, {**_clean_env(), "OPENAI_API_KEY": "should-not-be-used",
+                                     "OPENAI_MODEL": "gpt-x"}, clear=False):
+            ai.reload_config()
+            config = ai.load_config()
+            state = ai.status()
+        self.assertEqual(config.provider_key, "deepseek")
+        self.assertEqual(config.key_env, "DEEPSEEK_API_KEY")
+        self.assertFalse(state["configured"])
 
     def test_legacy_llm_variables_still_work(self) -> None:
         with patch.dict(os.environ, {**_clean_env(), "LLM_API_KEY": "k", "LLM_MODEL": "m",
@@ -93,7 +102,7 @@ class ConfigTest(unittest.TestCase):
 
 class ErrorHandlingTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.env = {**_clean_env(), "OPENAI_API_KEY": "test-key", "OPENAI_MODEL": "test-model"}
+        self.env = {**_clean_env(), "DEEPSEEK_API_KEY": "test-key", "DEEPSEEK_MODEL": "test-model"}
         patcher = patch.dict(os.environ, self.env, clear=False)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -156,7 +165,7 @@ class ErrorHandlingTest(unittest.TestCase):
                 ai.chat("hi", "sys")
 
     def test_model_list_requires_key(self) -> None:
-        with patch.dict(os.environ, {**_clean_env(), "OPENAI_MODEL": "m"}, clear=False):
+        with patch.dict(os.environ, {**_clean_env(), "DEEPSEEK_MODEL": "m"}, clear=False):
             ai.reload_config()
             with self.assertRaises(ai.AIConfigError):
                 ai.list_models()
@@ -204,7 +213,7 @@ class InterpretTest(unittest.TestCase):
 
 
 class MockEndpointTest(unittest.TestCase):
-    """保留原有的 Mock 能力：用本地 HTTP 服务模拟 OpenAI 兼容接口。"""
+    """用本地 HTTP 服务模拟 DeepSeek 的 Chat Completions 接口。"""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -251,10 +260,10 @@ class MockEndpointTest(unittest.TestCase):
     def setUp(self) -> None:
         patcher = patch.dict(os.environ, {
             **_clean_env(),
-            "OPENAI_API_KEY": "test-key",
-            "OPENAI_MODEL": "mock-model",
-            "OPENAI_BASE_URL": f"http://127.0.0.1:{self.port}/v1",
-            "OPENAI_MAX_TOKENS": "128",
+            "DEEPSEEK_API_KEY": "test-key",
+            "DEEPSEEK_MODEL": "mock-model",
+            "DEEPSEEK_BASE_URL": f"http://127.0.0.1:{self.port}/v1",
+            "DEEPSEEK_MAX_TOKENS": "128",
         }, clear=False)
         patcher.start()
         self.addCleanup(patcher.stop)

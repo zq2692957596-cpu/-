@@ -52,7 +52,7 @@ export default function Settings() {
         {ai === null
           ? <p className="small muted">无法读取接口状态：后端未响应。</p>
           : <>
-            <p className="small">{ai.configured ? `状态：已配置，模型 ${ai.model}` : `状态：未完成配置（缺少 ${ai.missing.join('、')}）`}</p>
+            <p className="small">{ai.configured ? `状态：已配置，模型 ${ai.model}` : `请先配置 DeepSeek：缺少 ${ai.missing.join('、')}`}</p>
             {ai.model_high && <p className="small muted">综述初稿优先使用：{ai.model_high}</p>}
             <p className="small muted">服务商：{ai.provider}；接口主机：{ai.endpoint}。</p>
             <p className="small muted">{ai.note}</p>

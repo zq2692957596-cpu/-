@@ -437,6 +437,9 @@ def reparse_paper(paper_id: str) -> Dict[str, Any]:
 @app.post("/api/papers/{paper_id}/analyze")
 def analyze_paper(paper_id: str) -> Dict[str, Any]:
     try:
+        # 先判断模型是否可用：未配置 DeepSeek 时直接提示配置，不把它误报成文献问题
+        if not ai.load_config().api_key.strip():
+            raise ai.AIConfigError("请先配置 DeepSeek：缺少 DEEPSEEK_API_KEY，无法执行 AI 分析")
         document = papers.analyze(paper_id)
     except papers.PaperError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

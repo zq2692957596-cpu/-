@@ -1,6 +1,6 @@
 """DeepSeek 接入的离线单测：Provider 优先级、状态展示、Mock 端到端。
 
-全部离线运行：请求层用本地 HTTP 服务模拟 DeepSeek 的 OpenAI 兼容接口，
+全部离线运行：请求层用本地 HTTP 服务模拟 DeepSeek 的 Chat Completions 接口，
 不访问真实 https://api.deepseek.com，也不读取本机真实 .env（AI_ENV_FILE=""）。
 """
 from __future__ import annotations
@@ -51,20 +51,23 @@ class ProviderConfigTest(unittest.TestCase):
         self.assertEqual(config.provider_key, "deepseek")
         self.assertTrue(config.configured)
 
-    def test_explicit_provider_wins(self) -> None:
-        with patch.dict(os.environ, _env(AI_PROVIDER="openai", DEEPSEEK_API_KEY="dk",
-                                         OPENAI_MODEL="gpt-test"), clear=False):
+    def test_other_provider_value_falls_back_to_deepseek(self) -> None:
+        with patch.dict(os.environ, _env(AI_PROVIDER="openai", DEEPSEEK_API_KEY="dk"), clear=False):
             ai.reload_config()
             config = ai.load_config()
-        self.assertEqual(config.provider_key, "openai")
-        self.assertEqual(config.key_env, "OPENAI_API_KEY")
+        self.assertEqual(config.provider_key, "deepseek")
+        self.assertEqual(config.key_env, "DEEPSEEK_API_KEY")
+        self.assertTrue(config.configured)
 
-    def test_openai_key_used_when_deepseek_key_absent(self) -> None:
+    def test_openai_key_is_not_used(self) -> None:
         with patch.dict(os.environ, _env(OPENAI_API_KEY="ok", OPENAI_MODEL="gpt-test"), clear=False):
             ai.reload_config()
             config = ai.load_config()
-        self.assertEqual(config.provider_key, "openai")
-        self.assertEqual(config.base_url, "https://api.openai.com/v1")
+            state = ai.status()
+        self.assertEqual(config.provider_key, "deepseek")
+        self.assertEqual(config.base_url, "https://api.deepseek.com")
+        self.assertFalse(state["configured"])
+        self.assertIn("DEEPSEEK_API_KEY", state["missing"])
 
     def test_high_model_is_optional(self) -> None:
         with patch.dict(os.environ, _env(DEEPSEEK_API_KEY="k"), clear=False):

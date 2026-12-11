@@ -56,7 +56,7 @@ export default function Review() {
       <div className="row"><h1>文献综述生成</h1>{mode === '演示模式' && <span className="badge demo">演示数据</span>}</div>
       <div className="row" style={{ marginBottom: 10 }}>
         <button className="primary" disabled={busy || !aiReady} onClick={generateReview}
-          title={aiReady ? '由大模型依据已导入文献生成初稿' : `未完成模型配置：${aiStatus?.missing.join('、') || 'API 密钥 / 模型名'}`}>
+          title={aiReady ? '由大模型依据已导入文献生成初稿' : '请先配置 DeepSeek（DEEPSEEK_API_KEY）'}>
           {busy ? '生成中…' : '生成综述初稿'}
         </button>
         <button disabled={busy} onClick={generatePackage}>生成素材包</button>
@@ -66,7 +66,7 @@ export default function Review() {
       <p className="muted small">
         {aiReady
           ? `已接入 ${aiStatus?.provider}（模型 ${aiStatus?.model_high ? `${aiStatus.model_high}，默认 ${aiStatus.model}` : aiStatus?.model}）。初稿中的每条论断都带 [n] 编号，需人工核验后才能使用。`
-          : `未完成模型配置：缺少 ${aiStatus?.missing.join('、') || 'API 密钥 / 模型名'}。请在仓库根目录 .env 补齐后重启后端；模型名可用 /api/ai/models 查询。`}
+          : `请先配置 DeepSeek：缺少 ${aiStatus?.missing.join('、') || 'DEEPSEEK_API_KEY'}。请在仓库根目录 .env 填写后重启后端；文献聚类、素材包等本地功能不受影响。`}
       </p>
       {error && <div className="panel notice">{error}</div>}
       {source && <p className="chart-note">生成来源：{source}，内容未经核实。</p>}

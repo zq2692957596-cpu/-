@@ -1,11 +1,11 @@
-"""大模型接入：DeepSeek 与 OpenAI（均为 OpenAI 兼容协议）。
+"""大模型接入：只对接 DeepSeek（Chat Completions 协议）。
 
+本项目不接入 OpenAI：不依赖 OpenAI SDK，不读取 OPENAI_* 变量，也不会请求 api.openai.com。
 密钥只从后端环境变量或 .env 读取，不经过前端、不写日志；任何失败都抛出分类明确的
 异常，由接口层转换成可读错误，绝不返回伪造结果。
 
-Provider 选择顺序：AI_PROVIDER 显式指定 > 存在 DEEPSEEK_API_KEY 则 DeepSeek >
-存在 OPENAI_API_KEY 则 OpenAI > 默认 DeepSeek。
-每个 Provider 的地址、模型、密钥变量都可用环境变量覆盖，旧 LLM_* 仅作兜底。
+Provider 固定为 DeepSeek：AI_PROVIDER 仅为兼容旧配置保留，其它取值一律回落到 DeepSeek。
+地址、模型、密钥变量都可用 DEEPSEEK_* 覆盖，旧 LLM_* 仅作兜底。
 """
 from __future__ import annotations
 
@@ -39,19 +39,6 @@ PROVIDERS: Dict[str, Dict[str, str]] = {
         "timeout_env": "DEEPSEEK_TIMEOUT",
         "max_tokens_env": "DEEPSEEK_MAX_TOKENS",
         "temperature_env": "DEEPSEEK_TEMPERATURE",
-    },
-    "openai": {
-        "label": "OpenAI",
-        "base_url": "https://api.openai.com/v1",
-        "model": "",
-        "model_high": "",
-        "key_env": "OPENAI_API_KEY",
-        "base_env": "OPENAI_BASE_URL",
-        "model_env": "OPENAI_MODEL",
-        "model_high_env": "OPENAI_MODEL_HIGH",
-        "timeout_env": "OPENAI_TIMEOUT",
-        "max_tokens_env": "OPENAI_MAX_TOKENS",
-        "temperature_env": "OPENAI_TEMPERATURE",
     },
 }
 
@@ -219,14 +206,7 @@ def _as_float(names: Tuple[str, ...], fallback: float) -> float:
 
 
 def _provider_key() -> str:
-    """AI_PROVIDER 显式指定 > 有 DEEPSEEK_API_KEY > 有 OPENAI_API_KEY > 默认 DeepSeek。"""
-    chosen = _env("AI_PROVIDER", "").strip().lower()
-    if chosen in PROVIDERS:
-        return chosen
-    if _env("DEEPSEEK_API_KEY", "").strip():
-        return "deepseek"
-    if _env("OPENAI_API_KEY", "").strip():
-        return "openai"
+    """固定使用 DeepSeek；AI_PROVIDER 里的其它取值不再生效，避免误接到其他服务。"""
     return DEFAULT_PROVIDER
 
 
@@ -258,7 +238,7 @@ def load_config() -> AIConfig:
 def status() -> Dict[str, Any]:
     config = load_config()
     if not config.api_key.strip():
-        note = f"未配置 {config.key_env}，AI 生成不可用"
+        note = "请先配置 DeepSeek：未填写 DEEPSEEK_API_KEY，AI 生成不可用；文献库基础功能不受影响"
     elif not config.model.strip():
         note = f"已配置密钥但未设置 {config.model_env}；调用 /api/ai/models 查看可用模型后写入 .env"
     else:
@@ -278,7 +258,7 @@ def status() -> Dict[str, Any]:
 
 
 def _error_detail(response: requests.Response) -> Tuple[str, str]:
-    """从 OpenAI 错误响应中取 code 与 message，只保留可读信息。"""
+    """从 Chat Completions 错误响应中取 code 与 message，只保留可读信息。"""
     try:
         payload = response.json()
     except ValueError:
@@ -347,7 +327,7 @@ def _post(config: AIConfig, messages: List[Dict[str, str]], json_mode: bool,
         if status_code in (401, 403):
             raise AIAuthError(f"密钥无效或无访问权限（HTTP {status_code}）：{detail}")
 
-        # DeepSeek 用 402 表示余额不足；OpenAI 走 429 + insufficient_quota
+        # DeepSeek 用 402 表示余额不足，429 仍按限流处理
         if status_code == 402:
             raise AIQuotaError(f"账户余额或额度不足（HTTP 402）：{detail}")
 
@@ -396,7 +376,7 @@ def chat(prompt: str, system: str, *, json_mode: bool = False,
     config = load_config()
     if not config.configured:
         missing = "、".join(config.missing)
-        raise AIConfigError(f"未完成大模型配置：缺少 {missing}。请在 .env 中补齐后重启后端")
+        raise AIConfigError(f"请先配置 DeepSeek：缺少 {missing}。请在仓库根目录 .env 填写 DEEPSEEK_API_KEY 后重启后端")
     return _post(config, [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
                  json_mode, model)
 
@@ -405,7 +385,7 @@ def list_models() -> List[Dict[str, str]]:
     """列出当前密钥可访问的模型，避免在代码里假设模型名。"""
     config = load_config()
     if not config.api_key.strip():
-        raise AIConfigError(f"未配置 {config.key_env}，无法列出模型")
+        raise AIConfigError("请先配置 DeepSeek：未配置 DEEPSEEK_API_KEY，无法列出模型")
     try:
         response = requests.get(
             f"{config.base_url}/models", headers=_auth_headers(config), timeout=config.timeout
