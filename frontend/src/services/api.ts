@@ -30,6 +30,10 @@ export const api = {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ nr_topics }),
   }),
+  compareSelected: (docIds: string[], nrTopics = 4) => request<any>('/api/analysis/compare-selected', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ doc_ids: docIds }),
+  }).then(result => ({ ...result, docIds, nrTopics })),
   analyzeGaps: () => request<any>('/api/gaps/analyze', { method: 'POST' }),
   review: () => request<{ markdown: string }>('/api/review/package', { method: 'POST' }),
   aiStatus: () => request<AiStatus>('/api/ai/status'),

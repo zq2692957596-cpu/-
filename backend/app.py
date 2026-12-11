@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import ai, algorithms, feed, literature, papers, store
+from . import ai, algorithms, compare, feed, literature, papers, store
 from .demo_data import DEMO_DOCUMENTS
 from .schemas import Document
 
@@ -28,6 +28,10 @@ def startup() -> None:
     store.init()
     # 启动时顺带清理超过 30 天的回收站记录，只动应用自己管理的记录与附件副本
     papers.purge_expired()
+
+
+class SelectedDocsRequest(BaseModel):
+    doc_ids: List[str] = Field(default_factory=list)
 
 
 class ClusterRequest(BaseModel):
@@ -772,6 +776,25 @@ def load_demo() -> Dict[str, Any]:
     store.save_documents(documents)
     store.set_meta("mode", "演示模式")
     return {"count": len(documents), "mode": "演示模式"}
+
+
+def _selected_documents(doc_ids: List[str]) -> List[Any]:
+    """按勾选 id 取真实文献，保持勾选顺序，忽略无效 id。"""
+    wanted = list(dict.fromkeys(doc_ids or []))
+    if not wanted:
+        raise HTTPException(status_code=400, detail="请先勾选文献")
+    by_id = {doc.id: doc for doc in store.list_documents()}
+    docs = [by_id[doc_id] for doc_id in wanted if doc_id in by_id]
+    if not docs:
+        raise HTTPException(status_code=400, detail="勾选的文献不在当前文献库中")
+    return docs
+
+
+@app.post("/api/analysis/compare-selected")
+def compare_selected(request: SelectedDocsRequest, nr_topics: int = 4) -> Dict[str, Any]:
+    """按勾选文献分组并生成比较；AI 失败仍返回真实分组与状态。"""
+    docs = _selected_documents(request.doc_ids)
+    return compare.compare([doc.model_dump() for doc in docs], nr_topics)
 
 
 @app.post("/api/analysis/cluster")

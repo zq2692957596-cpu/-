@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Star } from 'lucide-react'
 import { api } from '../services/api'
 import type { LibraryFolder, Paper, PaperList, TrashPaper } from '../types'
@@ -48,6 +48,7 @@ type Filter = { kind: 'group' | 'collection'; id: string; name: string } | null
 
 export default function LiteratureManage() {
   const [params] = useSearchParams()
+  const navigate = useNavigate()
   const [items, setItems] = useState<Paper[]>([])
   const [total, setTotal] = useState(0)
   const [counts, setCounts] = useState<Record<string, number>>({})
@@ -462,7 +463,7 @@ export default function LiteratureManage() {
     </div>}
     {params.get('guide') === 'compare' && <div className="panel" style={{ marginBottom: 10 }}>
       <p className="small" style={{ margin: 0 }}>
-        <strong>比较多篇文献：</strong>先在下方列表勾选 2 篇以上文献。当前版本还没有多篇比较功能，可先点「分析所选」逐篇生成 AI 分析（需配置 DeepSeek），再到详情面板中对照结果。
+        <strong>比较多篇文献：</strong>先在下方列表勾选 2 篇以上文献，再点「比较所选」进入「主题聚类与文献比较」；AI 比较需要配置 DeepSeek，本地主题分组不依赖密钥。
       </p>
     </div>}
 
@@ -564,6 +565,10 @@ export default function LiteratureManage() {
             onClick={() => void analyzeIds([...selected])}>
             {busy === 'analyze' ? '分析中…' : '分析所选'}
           </button>
+          <button disabled={selected.size < 2} title="进入主题聚类与文献比较"
+            onClick={() => navigate(`/clustering?ids=${encodeURIComponent([...selected].join(','))}`)}>比较所选</button>
+          <button disabled={selected.size === 0} title="基于所选文献发现研究空白"
+            onClick={() => navigate(`/gaps?ids=${encodeURIComponent([...selected].join(','))}`)}>发现研究空白</button>
           <button disabled={selected.size === 0 || busy === 'star'} onClick={() => void setStars([...selected], true)}>收藏所选</button>
           <button disabled={selected.size === 0 || busy === 'star'} onClick={() => void setStars([...selected], false)}>取消收藏</button>
           <button className="btn-light danger" disabled={selected.size === 0} onClick={() => setConfirmDelete([...selected])}>删除所选</button>
