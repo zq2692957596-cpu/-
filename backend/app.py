@@ -831,10 +831,15 @@ def review_package() -> Dict[str, str]:
 
 
 @app.post("/api/gaps/analyze")
-def analyze_gaps() -> Dict[str, Any]:
+def analyze_gaps(request: Optional[SelectedDocsRequest] = None) -> Dict[str, Any]:
+    """可传 doc_ids 只扫描勾选文献；不传时保持原有全库分析。"""
     docs = store.list_documents()
     if not docs:
         raise HTTPException(status_code=400, detail="请先导入文献")
+    selected_ids: List[str] = []
+    if request and request.doc_ids:
+        docs = _selected_documents(request.doc_ids)
+        selected_ids = [doc.id for doc in docs]
     topics = [topic.model_dump() for topic in store.list_topics()]
     gaps = algorithms.find_gaps([doc.model_dump() for doc in docs], topics)
     existing = {gap.id for gap in store.list_gaps()}
@@ -843,7 +848,10 @@ def analyze_gaps() -> Dict[str, Any]:
     fresh = len({gap["id"] for gap in gaps} - existing)
     if fresh:
         store.record_event("gap_saved", amount=float(fresh))
-    return {"count": len(gaps), "new_count": fresh, "gaps": store.list_gaps()}
+    return {
+        "count": len(gaps), "new_count": fresh, "gaps": store.list_gaps(),
+        "scope": {"doc_ids": selected_ids, "limited": bool(selected_ids)},
+    }
 
 
 @app.get("/api/gaps")

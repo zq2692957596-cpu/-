@@ -34,7 +34,9 @@ export const api = {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ doc_ids: docIds }),
   }).then(result => ({ ...result, docIds, nrTopics })),
-  analyzeGaps: () => request<any>('/api/gaps/analyze', { method: 'POST' }),
+  analyzeGaps: (docIds?: string[]) => request<any>('/api/gaps/analyze', docIds && docIds.length
+    ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ doc_ids: docIds }) }
+    : { method: 'POST' }),
   review: () => request<{ markdown: string }>('/api/review/package', { method: 'POST' }),
   aiStatus: () => request<AiStatus>('/api/ai/status'),
   aiModels: () => request<{ models: AiModel[] }>('/api/ai/models'),
