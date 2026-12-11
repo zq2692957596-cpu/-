@@ -40,6 +40,7 @@ class Document(BaseModel):
     deleted_at: str = ""
     source_url: str = ""
     analysis_basis: str = ""
+    starred: bool = False
 
     @property
     def label(self) -> str:

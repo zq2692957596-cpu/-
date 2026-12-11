@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Outlet } from 'react-router-dom'
+import { Outlet, useLocation } from 'react-router-dom'
 import Sidebar from './Sidebar'
 import TopBar from './TopBar'
 import { api } from '../../services/api'
@@ -8,6 +8,9 @@ import { useData } from '../../hooks/useData'
 export default function AppShell() {
   const [collapsed, setCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth < 760)
   const { error } = useData()
+  const { pathname } = useLocation()
+  // 文献库三个页面及其侧栏区域启用文献库主题，其余页面沿用染整色板
+  const inLibrary = pathname.startsWith('/papers')
   useEffect(() => {
     document.documentElement.dataset.theme = localStorage.getItem('k04-theme') || 'a'
   }, [])
@@ -48,7 +51,7 @@ export default function AppShell() {
     }
   }, [])
 
-  return <div className={`shell ${collapsed ? 'collapsed' : ''}`}>
+  return <div className={`shell${collapsed ? ' collapsed' : ''}${inLibrary ? ' lib-scope' : ''}`}>
     <Sidebar collapsed={collapsed} />
     <TopBar collapsed={collapsed} setCollapsed={setCollapsed} />
     <main className="main">

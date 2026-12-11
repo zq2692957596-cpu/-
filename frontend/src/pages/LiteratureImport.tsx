@@ -194,6 +194,28 @@ export default function LiteratureImport() {
       在线检索与本地 PDF 上传合并在这一页；导入成功的文献可直接到「文献管理」分组、收藏或补充信息。
     </p>
 
+    <div className="lib-search" role="search" aria-label="在线检索">
+      <select className="search-type" aria-label="检索类型" value={queryType} onChange={event => setQueryType(event.target.value)}>
+        {QUERY_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select>
+      <input className="search-field" aria-label="检索内容" value={text}
+        placeholder={queryType === 'doi' ? '例如 10.1016/j.carbpol.2023.120xxx' : '输入标题、关键词或作者姓名'}
+        onChange={event => setText(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Enter') void runSearch() }} />
+      <input className="year-field" aria-label="起始年" placeholder="起始年" value={yearFrom} onChange={event => setYearFrom(event.target.value)} />
+      <input className="year-field" aria-label="结束年" placeholder="结束年" value={yearTo} onChange={event => setYearTo(event.target.value)} />
+      <button className="primary" disabled={busy === 'search'} onClick={() => void runSearch()}>
+        {busy === 'search' ? '检索中…' : '检索'}
+      </button>
+      <button className="btn-light" disabled={busy === 'hint' || ai?.configured === false}
+        title={ai?.configured === false ? '请先配置 DeepSeek（DEEPSEEK_API_KEY）；不配置也可用原始输入直接检索' : '让 DeepSeek 把需求整理成中英文检索词'}
+        onClick={() => void suggest()}>
+        {busy === 'hint' ? '整理中…' : '智能扩词'}
+      </button>
+      <span className="small muted">OpenAlex 优先，Crossref 兜底；不编造结果</span>
+    </div>
+    {hint && <p className="small muted" style={{ margin: '-6px 0 12px' }}>{hint}</p>}
+
     {message && <div className="panel" style={{ marginBottom: 10 }}>{message}</div>}
     {error && <div className="panel notice" style={{ marginBottom: 10 }}>{error}</div>}
 
@@ -201,39 +223,16 @@ export default function LiteratureImport() {
       <div>
         <section className="panel" style={{ marginBottom: 16 }}>
           <div className="row" style={{ marginBottom: 10 }}>
-            <h3 style={{ margin: 0, border: 0, padding: 0 }}>在线检索</h3>
-            <span className="spacer" />
-            <span className="small muted">OpenAlex 优先，Crossref 兜底；不编造结果</span>
+            <h3 style={{ margin: 0, border: 0, padding: 0 }}>检索结果</h3>
+            {response && <span className="small muted">来源：{response.provider}（共 {response.total} 条）{response.note ? ` · ${response.note}` : ''}</span>}
           </div>
-          <div className="row" style={{ marginBottom: 10 }}>
-            <select style={{ maxWidth: 130 }} value={queryType} onChange={event => setQueryType(event.target.value)}>
-              {QUERY_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-            <input style={{ flex: 1, minWidth: 220 }} value={text}
-              placeholder={queryType === 'doi' ? '例如 10.1016/j.carbpol.2023.120xxx' : '输入标题、关键词或作者姓名'}
-              onChange={event => setText(event.target.value)}
-              onKeyDown={event => { if (event.key === 'Enter') void runSearch() }} />
-            <input style={{ width: 84 }} placeholder="起始年" value={yearFrom} onChange={event => setYearFrom(event.target.value)} />
-            <input style={{ width: 84 }} placeholder="结束年" value={yearTo} onChange={event => setYearTo(event.target.value)} />
-            <button className="primary" disabled={busy === 'search'} onClick={() => void runSearch()}>
-              {busy === 'search' ? '检索中…' : '检索真实文献'}
-            </button>
-            <button disabled={busy === 'hint' || ai?.configured === false}
-              title={ai?.configured === false ? '请先配置 DeepSeek（DEEPSEEK_API_KEY）；不配置也可用原始输入直接检索' : '让 DeepSeek 把需求整理成中英文检索词'}
-              onClick={() => void suggest()}>
-              {busy === 'hint' ? '整理中…' : '智能扩词'}
-            </button>
-          </div>
-          {hint && <p className="small muted">{hint}</p>}
 
           {response && <div className="batchbar">
-            <span className="small">来源：{response.provider}（共 {response.total} 条）</span>
-            {response.note && <span className="small muted">{response.note}</span>}
-            <span className="spacer" />
             <label className="small"><input type="checkbox" checked={downloadPdf} onChange={event => setDownloadPdf(event.target.checked)} /> 尝试下载开放获取 PDF</label>
+            <span className="spacer" />
             <span className="small muted">已选 {selected.size} 篇</span>
-            <button disabled={!selected.size || busy === 'import'} onClick={() => void importSelected()}>
-              {busy === 'import' ? '导入中…' : '导入所选文献'}
+            <button className="primary" disabled={!selected.size || busy === 'import'} onClick={() => void importSelected()}>
+              {busy === 'import' ? '加入中…' : '加入'}
             </button>
           </div>}
 

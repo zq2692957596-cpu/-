@@ -111,6 +111,11 @@ class TrashRequest(BaseModel):
     all: bool = False
 
 
+class StarRequest(BaseModel):
+    ids: List[str] = Field(default_factory=list)
+    starred: bool = True
+
+
 class EventRequest(BaseModel):
     kind: str
     doc_id: str = ""
@@ -435,16 +440,18 @@ def import_papers(request: PaperImportRequest) -> Dict[str, Any]:
 
 @app.get("/api/papers")
 def list_papers(q: str = "", category: str = "all", sort: str = "year_desc",
-                page: int = 1, page_size: int = 20) -> Dict[str, Any]:
-    """文献库列表：支持搜索、分类筛选、排序与分页。"""
+                page: int = 1, page_size: int = 20, starred: int = 0) -> Dict[str, Any]:
+    """文献库列表：支持搜索、分类筛选、只看收藏、排序与分页。"""
     if category not in PAPER_CATEGORIES:
         raise HTTPException(status_code=400, detail=f"未知分类：{category}")
     documents = store.list_documents()
-    counts = {"all": len(documents)}
+    counts = {"all": len(documents), "starred": sum(1 for document in documents if document.starred)}
     for name in PAPER_CATEGORIES - {"all"}:
         counts[name] = sum(1 for document in documents if _category_of(document).get(name))
 
     filtered = _filter_papers(documents, q, category)
+    if starred:
+        filtered = [document for document in filtered if document.starred]
     if sort == "year_asc":
         filtered.sort(key=lambda item: (item.year is None, item.year or 0))
     elif sort == "created_desc":
@@ -463,6 +470,15 @@ def list_papers(q: str = "", category: str = "all", sort: str = "year_desc",
         items.append(_with_folders(document, memberships))
     return {"items": items, "total": len(filtered), "page": page,
             "page_size": page_size, "counts": counts}
+
+
+@app.post("/api/papers/star")
+def star_papers(request: StarRequest) -> Dict[str, Any]:
+    """批量设置或取消收藏星标。"""
+    if not request.ids:
+        raise HTTPException(status_code=400, detail="请先选择文献")
+    updated = store.set_starred(request.ids, request.starred)
+    return {"updated": updated, "starred": request.starred}
 
 
 @app.get("/api/papers/{paper_id}")

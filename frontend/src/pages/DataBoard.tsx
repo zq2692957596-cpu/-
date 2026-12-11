@@ -37,15 +37,15 @@ function TrendChart({ trend }: { trend: AnalyticsDay[] }) {
       {trend.map((item, index) => {
         const center = pad + slot * index + slot / 2
         return <g key={item.day}>
-          <rect x={center - barWidth - 2} y={y(item.documents)} width={barWidth} height={Math.max(1, height - pad - y(item.documents))} fill="var(--accent)" opacity="0.85" />
-          <rect x={center + 2} y={y(item.chats)} width={barWidth} height={Math.max(1, height - pad - y(item.chats))} fill="var(--indigo)" opacity="0.85" />
+          <rect x={center - barWidth - 2} y={y(item.documents)} width={barWidth} height={Math.max(1, height - pad - y(item.documents))} fill="var(--lib-secondary)" opacity="0.9" />
+          <rect x={center + 2} y={y(item.chats)} width={barWidth} height={Math.max(1, height - pad - y(item.chats))} fill="var(--lib-primary)" opacity="0.9" />
           {index % labelStep === 0 && <text x={center} y={height - pad + 18} textAnchor="middle" fontSize="10.5" fill="var(--text-soft)">{shortDay(item.day)}</text>}
         </g>
       })}
     </svg>
     <div className="row" style={{ marginTop: 8 }}>
-      <span className="small"><span style={{ display: 'inline-block', width: 10, height: 3, background: 'var(--accent)', marginRight: 5 }} />新增文献</span>
-      <span className="small"><span style={{ display: 'inline-block', width: 10, height: 3, background: 'var(--indigo)', marginRight: 5 }} />AI 对话</span>
+      <span className="small"><span style={{ display: 'inline-block', width: 10, height: 3, background: 'var(--lib-secondary)', marginRight: 5 }} />新增文献</span>
+      <span className="small"><span style={{ display: 'inline-block', width: 10, height: 3, background: 'var(--lib-primary)', marginRight: 5 }} />AI 对话</span>
     </div>
     <div className="chart-note">
       图 1　按自然日统计。纵轴：次数（篇/次）；横轴：日期。数据来自真实导入与对话事件，缺失日期补 0。
@@ -71,11 +71,11 @@ function ActiveChart({ trend }: { trend: AnalyticsDay[] }) {
         <line x1={pad} x2={width - pad} y1={height - pad - fraction * (height - pad * 2)} y2={height - pad - fraction * (height - pad * 2)} stroke="var(--line)" />
         <text x={pad - 8} y={height - pad - fraction * (height - pad * 2) + 4} textAnchor="end" fontSize="11" fill="var(--text-soft)">{axisLabel(max * fraction, max)}</text>
       </g>)}
-      <polyline points={points} fill="none" stroke="var(--sage)" strokeWidth="2" />
+      <polyline points={points} fill="none" stroke="var(--lib-pink-deep)" strokeWidth="2" />
       {trend.map((item, index) => <circle key={item.day}
         cx={pad + step * index + step / 2}
         cy={height - pad - (item.active_seconds / 60 / max) * (height - pad * 2)}
-        r="2.5" fill="var(--sage)" />)}
+        r="2.5" fill="var(--lib-pink)" stroke="var(--lib-pink-deep)" strokeWidth="1" />)}
     </svg>
     <div className="chart-note">图 2　页面活跃时长（分钟）。浏览器可见时才计时，每 30 秒上报一次。</div>
   </div>
@@ -176,6 +176,7 @@ export default function DataBoard() {
         <div className="metric"><span className="metric-label">含 PDF 全文</span><strong>{totals?.documents_with_pdf ?? 0}</strong><span className="small muted">附件只在本地保存</span></div>
         <div className="metric"><span className="metric-label">已完成 AI 分析</span><strong>{totals?.documents_analyzed ?? 0}</strong><span className="small muted">来源可能是全文或摘要</span></div>
         <div className="metric"><span className="metric-label">回收站</span><strong>{totals?.documents_trashed ?? 0}</strong><span className="small muted">保留 30 天</span></div>
+        <div className="metric"><span className="metric-label">已收藏</span><strong>{totals?.documents_starred ?? 0}</strong><span className="small muted">星标标记的文献</span></div>
         <div className="metric"><span className="metric-label">研究空白线索</span><strong>{totals?.gaps ?? 0}</strong><span className="small muted">待核验 {totals?.gaps_pending ?? 0}</span></div>
         <div className="metric"><span className="metric-label">分组 / 收藏夹</span><strong>{totals?.groups ?? 0} / {totals?.collections ?? 0}</strong><span className="small muted">用于组织文献</span></div>
       </div>

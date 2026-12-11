@@ -42,9 +42,10 @@ export const api = {
   }),
 
   // ---- 文献库 ----
-  papers: (params: { q?: string; category?: string; sort?: string; page?: number; page_size?: number } = {}) => {
+  papers: (params: { q?: string; category?: string; sort?: string; page?: number; page_size?: number; starred?: boolean } = {}) => {
     const query = new URLSearchParams()
     if (params.q) query.set('q', params.q)
+    if (params.starred) query.set('starred', '1')
     query.set('category', params.category || 'all')
     query.set('sort', params.sort || 'year_desc')
     query.set('page', String(params.page || 1))
@@ -75,6 +76,10 @@ export const api = {
     body: JSON.stringify(body),
   }),
   deletePaper: (id: string) => request<any>(`/api/papers/${id}`, { method: 'DELETE' }),
+  starPapers: (ids: string[], starred: boolean) => request<{ updated: number; starred: boolean }>('/api/papers/star', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids, starred }),
+  }),
   batchDeletePapers: (ids: string[]) => request<any>('/api/papers/batch-delete', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ids }),

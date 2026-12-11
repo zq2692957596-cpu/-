@@ -1,4 +1,45 @@
-/* 染整色板：颜色取自纺织染整的实际材料，而非通用学术配色。
+:root {
+  /* ── 文献库主题 ─────────────────────────────────────────────
+     五个主色集中定义，供按钮、侧栏、复选框、详情面板与图表共用。
+     -primary / -secondary 为文字与实心按钮色；
+     -tint-* 为大面积浅底，浅底上一律使用深色文字保证对比度。 */
+  --lib-primary: #4f587d;        /* 深蓝紫：主按钮、复选框、页面标题 */
+  --lib-primary-hover: #3f4866; /* 主按钮悬停 */
+  --lib-primary-ink: #4c557a;   /* 浅紫底上的文字（同色系略深，对比度 4.67:1） */
+  --lib-secondary: #776b97;     /* 灰紫：次级操作、区块标题、辅助数据系列 */
+  --lib-tint-blue: #c2e0ee;     /* 浅蓝：输入框聚焦、已勾选行、详情信息区 */
+  --lib-tint-purple: #dbc8ed;   /* 浅紫：侧栏当前项、切换项选中背景 */
+  --lib-pink: #c68dc0;          /* 粉紫：收藏星标填充、看板局部强调 */
+  --lib-pink-deep: #a868a2;     /* 粉紫描边与折线（白底 4.06:1） */
+
+  --lib-bg: #f7f7f9;            /* 近白页面背景 */
+  --lib-paper: #ffffff;         /* 白色内容区 */
+  --lib-text: #2b2b30;          /* 深灰正文 */
+  --lib-text-soft: #6b6b74;     /* 浅灰说明文字 */
+  --lib-line: #e3e3e8;          /* 浅灰分隔线 */
+}
+
+/* 文献库范围（三个二级页面 + 侧栏文献库区域）：把旧变量名映射到新色板，
+   既有组件无需改动结构即可继承；--madder 保持原值，危险操作样式不变。 */
+.lib-scope {
+  /* body 的文字色在作用域外计算，这里显式覆盖为深灰正文 */
+  color: var(--lib-text);
+  --bg: var(--lib-bg);
+  --bg-sub: var(--lib-paper);
+  --paper: var(--lib-paper);
+  --text: var(--lib-text);
+  --text-soft: var(--lib-text-soft);
+  --accent: var(--lib-primary);
+  --line: var(--lib-line);
+  --grid: rgba(79, 88, 125, 0.06);
+  --ink: var(--lib-primary-hover);
+  --indigo: var(--lib-primary);
+  --blue: var(--lib-primary);
+  --purple: var(--lib-secondary);
+  --sage: var(--lib-secondary);
+}
+
+/* ── 染整色板：颜色取自纺织染整的实际材料，而非通用学术配色。
    变量名沿用旧接口（--bg/--accent/--line 等），页面无需改动即可继承。 */
 
 :root,

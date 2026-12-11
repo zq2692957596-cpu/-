@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { Star } from 'lucide-react'
 import { api } from '../services/api'
 import type { LibraryFolder, Paper, PaperList, TrashPaper } from '../types'
 
@@ -52,6 +53,7 @@ export default function LiteratureManage() {
   const [counts, setCounts] = useState<Record<string, number>>({})
   const [q, setQ] = useState(params.get('q') || '')
   const [category, setCategory] = useState('all')
+  const [starredOnly, setStarredOnly] = useState(false)
   const [sort, setSort] = useState('year_desc')
   const [page, setPage] = useState(1)
   const [view, setView] = useState<'table' | 'list'>(() => (localStorage.getItem('k04-library-view') === 'list' ? 'list' : 'table'))
@@ -103,7 +105,7 @@ export default function LiteratureManage() {
         setSelected(prev => new Set([...prev].filter(id => result.items.some(item => item.id === id))))
         return
       }
-      const result: PaperList = await api.papers({ q, category, sort, page, page_size: 20 })
+      const result: PaperList = await api.papers({ q, category, sort, page, page_size: 20, starred: starredOnly })
       setItems(result.items)
       setTotal(result.total)
       setCounts(result.counts)
@@ -111,7 +113,7 @@ export default function LiteratureManage() {
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : '无法读取文献库')
     }
-  }, [trashMode, filter, q, category, sort, page])
+  }, [trashMode, filter, q, category, starredOnly, sort, page])
 
   useEffect(() => { void load() }, [load])
   useEffect(() => { void loadFolders() }, [loadFolders])
@@ -125,6 +127,7 @@ export default function LiteratureManage() {
     setPage(1)
     setFilter(null)
     setTrashMode(false)
+    setStarredOnly(false)
   }, [params])
 
   useEffect(() => {
@@ -151,16 +154,42 @@ export default function LiteratureManage() {
 
   const enterLibrary = () => {
     setTrashMode(false); setFilter(null); setPage(1); setDetail(null); setEdit(null)
-    setCategory('all')
+    setCategory('all'); setStarredOnly(false)
+  }
+
+  const enterStarred = () => {
+    setTrashMode(false); setFilter(null); setPage(1); setDetail(null); setEdit(null); setSelected(new Set())
+    setCategory('all'); setStarredOnly(true)
   }
 
   const enterTrash = () => {
-    setTrashMode(true); setFilter(null); setDetail(null); setEdit(null); setSelected(new Set())
+    setTrashMode(true); setFilter(null); setDetail(null); setEdit(null); setSelected(new Set()); setStarredOnly(false)
   }
 
   const enterFolder = (kind: 'group' | 'collection', folder: LibraryFolder) => {
-    setTrashMode(false); setFilter({ kind, id: folder.id, name: folder.name })
+    setTrashMode(false); setFilter({ kind, id: folder.id, name: folder.name }); setStarredOnly(false)
     setDetail(null); setEdit(null); setSelected(new Set())
+  }
+
+  // 收藏星标：与收藏夹相互独立，星标只做快速标记
+  const setStars = async (ids: string[], starred: boolean) => {
+    if (!ids.length) return
+    setBusy('star'); setError('')
+    try {
+      const outcome = await api.starPapers(ids, starred)
+      setMessage(starred ? `已收藏 ${outcome.updated} 篇` : `已取消收藏 ${outcome.updated} 篇`)
+      if (detail && ids.includes(detail.id)) {
+        const paper = await api.paper(detail.id)
+        setDetail(paper); setEdit(edit ? emptyEdit(paper) : edit)
+      }
+      await load()
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : '更新收藏失败')
+    } finally { setBusy('') }
+  }
+
+  const pickCategory = (value: string) => {
+    setCategory(value); setPage(1); setFilter(null); setTrashMode(false); setStarredOnly(false)
   }
 
   const createFolder = async (kind: 'group' | 'collection') => {
@@ -395,7 +424,24 @@ export default function LiteratureManage() {
   const allSelected = visible.length > 0 && visible.every(item => selected.has(item.id))
   const toggleAll = () => setSelected(allSelected ? new Set() : new Set(visible.map(item => item.id)))
   const totalPages = Math.max(1, Math.ceil(total / 20))
-  const activeFilterLabel = trashMode ? '回收站' : filter ? `${filter.kind === 'group' ? '分组' : '收藏夹'}：${filter.name}` : '全部文献'
+  const activeFilterLabel = trashMode ? '回收站'
+    : filter ? `${filter.kind === 'group' ? '分组' : '收藏夹'}：${filter.name}`
+      : starredOnly ? '已收藏' : '全部文献'
+
+  const rowActions = (paper: Paper) => {
+    const starred = Boolean(paper.starred)
+    return <div className="row-actions">
+      {paper.pdf_path && <a className="btn-light" href={api.paperPdfUrl(paper.id, true)} title="下载 PDF 原文">下载</a>}
+      <button className="btn-light" onClick={() => void openDetail(paper.id)}>详情</button>
+      <button className={`btn-light${starred ? ' starred' : ''}`} disabled={busy === 'star'}
+        aria-pressed={starred} title={starred ? '取消收藏' : '收藏'}
+        onClick={() => void setStars([paper.id], !starred)}>
+        <Star size={13} strokeWidth={2} fill={starred ? 'var(--lib-pink)' : 'none'} />
+        {starred ? '已收藏' : '收藏'}
+      </button>
+      <button className="btn-light danger" onClick={() => setConfirmDelete([paper.id])}>删除</button>
+    </div>
+  }
 
   return <div>
     <div className="eyebrow">Research Space / Literature Library / Manage</div>
@@ -418,12 +464,15 @@ export default function LiteratureManage() {
     <div className="library-layout">
       <aside>
         <div className="library-cats">
-          <button className={!trashMode && !filter ? 'active' : ''} onClick={enterLibrary}>
+          <button className={!trashMode && !filter && !starredOnly ? 'active' : ''} onClick={enterLibrary}>
             <span>全部文献</span><span>{trashMode || filter ? '' : counts.all ?? total}</span>
           </button>
+          <button className={!trashMode && !filter && starredOnly ? 'active' : ''} onClick={enterStarred}>
+            <span>已收藏</span><span>{counts.starred ?? 0}</span>
+          </button>
           {CATEGORIES.filter(([value]) => value !== 'all').map(([value, label]) => <button key={value}
-            className={!trashMode && !filter && category === value ? 'active' : ''}
-            onClick={() => { setCategory(value); setPage(1); setFilter(null); setTrashMode(false) }}>
+            className={!trashMode && !filter && !starredOnly && category === value ? 'active' : ''}
+            onClick={() => pickCategory(value)}>
             <span>{label}</span><span>{counts[value] ?? 0}</span>
           </button>)}
           <button className={trashMode ? 'active' : ''} onClick={enterTrash}>
@@ -505,12 +554,14 @@ export default function LiteratureManage() {
           <label className="small"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> 全选当前页</label>
           <span className="small muted">已选 {selected.size} 篇</span>
           <button disabled={selected.size === 0} onClick={() => setSelected(new Set())}>取消选择</button>
-          <button disabled={selected.size === 0 || busy !== '' || aiConfigured !== true}
+          <button className="primary" disabled={selected.size === 0 || busy !== '' || aiConfigured !== true}
             title={aiConfigured === true ? '对所选文献执行 AI 分析' : '请先配置 DeepSeek（DEEPSEEK_API_KEY）'}
             onClick={() => void analyzeIds([...selected])}>
             {busy === 'analyze' ? '分析中…' : '分析所选'}
           </button>
-          <button disabled={selected.size === 0} onClick={() => setConfirmDelete([...selected])}>删除所选</button>
+          <button disabled={selected.size === 0 || busy === 'star'} onClick={() => void setStars([...selected], true)}>收藏所选</button>
+          <button disabled={selected.size === 0 || busy === 'star'} onClick={() => void setStars([...selected], false)}>取消收藏</button>
+          <button className="btn-light danger" disabled={selected.size === 0} onClick={() => setConfirmDelete([...selected])}>删除所选</button>
           <div className="batch-groups">
             <span className="small muted">组织：</span>
             <select style={{ maxWidth: 140 }} value={targetGroup} onChange={event => setTargetGroup(event.target.value)}>
@@ -522,7 +573,7 @@ export default function LiteratureManage() {
               <option value="">选择收藏夹</option>
               {collections.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
             </select>
-            <button disabled={!targetCollection || selected.size === 0 || busy === 'folder'} onClick={() => void addSelectedTo('collection')}>收藏</button>
+            <button disabled={!targetCollection || selected.size === 0 || busy === 'folder'} onClick={() => void addSelectedTo('collection')}>加入收藏夹</button>
           </div>
         </div>}
 
@@ -585,7 +636,9 @@ export default function LiteratureManage() {
             </div>)
           : (items.length === 0
             ? <div className="empty">
-              {filter ? '该分组下还没有文献，可在上方批量操作里把文献加入这里。' : '文献库还没有记录。去「文献导入」上传 PDF 或在线导入真实文献。'}
+              {filter ? '该分组下还没有文献，可在上方批量操作里把文献加入这里。'
+                : starredOnly ? '还没有收藏的文献。点亮行内或详情里的星标，即可在这里快速找到它们。'
+                  : '文献库还没有记录。去「文献导入」上传 PDF 或在线导入真实文献。'}
             </div>
             : view === 'table'
               ? <div style={{ overflowX: 'auto' }}>
@@ -595,7 +648,7 @@ export default function LiteratureManage() {
                     <th>编号</th><th>标题</th><th>作者</th><th>年份</th><th>期刊</th><th>归属</th>
                     <th>PDF</th><th>AI 分析</th><th>操作</th>
                   </tr></thead>
-                  <tbody>{items.map(paper => <tr key={paper.id}>
+                  <tbody>{items.map(paper => <tr key={paper.id} className={selected.has(paper.id) ? 'selected' : ''}>
                     <td><input type="checkbox" checked={selected.has(paper.id)} onChange={() => toggleSelect(paper.id)} /></td>
                     <td>{paper.label || '—'}</td>
                     <td style={{ maxWidth: 300 }}>
@@ -612,16 +665,13 @@ export default function LiteratureManage() {
                           .map(item => <span className="kw" key={item.id}>{item.name}</span>)}
                     </td>
                     <td>{pdfState(paper)}</td>
-                    <td><span className={`status-dot ${paper.ai_status === '已分析' ? 'ok' : 'warn'}`} />{paper.ai_status}</td>
-                    <td><div className="row">
-                      <button onClick={() => void openDetail(paper.id)}>详情</button>
-                      <button onClick={() => setConfirmDelete([paper.id])}>删除</button>
-                    </div></td>
+                    <td><span className={`status-dot ${paper.ai_status === '已完成' ? 'ok' : 'warn'}`} />{paper.ai_status}</td>
+                    <td>{rowActions(paper)}</td>
                   </tr>)}</tbody>
                 </table>
               </div>
               : <div className="paper-cards">
-                {items.map(paper => <div className={`paper-card${detail?.id === paper.id ? ' active' : ''}`} key={paper.id}>
+                {items.map(paper => <div className={`paper-card${detail?.id === paper.id ? ' active' : ''}${selected.has(paper.id) ? ' selected' : ''}`} key={paper.id}>
                   <input type="checkbox" checked={selected.has(paper.id)} onChange={() => toggleSelect(paper.id)} />
                   <div className="paper-card-main">
                     <button className="link-title" onClick={() => void openDetail(paper.id)}>{paper.title}</button>
@@ -631,15 +681,12 @@ export default function LiteratureManage() {
                     <div className="row" style={{ marginTop: 4 }}>
                       {paper.missing_fields.length > 0 && <span className="badge">待核验</span>}
                       <span className="badge">{pdfState(paper)}</span>
-                      <span className={`badge ${paper.ai_status === '已分析' ? 'ok' : ''}`}>{paper.ai_status}</span>
+                      <span className={`badge ${paper.ai_status === '已完成' ? 'ok' : ''}`}>{paper.ai_status}</span>
                       {[...(paper.folders?.groups || []), ...(paper.folders?.collections || [])].map(item =>
                         <span className="kw" key={item.id}>{item.name}</span>)}
                     </div>
                   </div>
-                  <div className="row">
-                    <button onClick={() => void openDetail(paper.id)}>详情</button>
-                    <button onClick={() => setConfirmDelete([paper.id])}>删除</button>
-                  </div>
+                  {rowActions(paper)}
                 </div>)}
               </div>)}
 
@@ -662,8 +709,14 @@ export default function LiteratureManage() {
               {detail.source_url ? <a href={detail.source_url} target="_blank" rel="noreferrer">{detail.source_url}</a> : '未知'}
             </p>
             <div className="row" style={{ marginBottom: 10 }}>
+              {!trashMode && <button className={`btn-light${detail.starred ? ' starred' : ''}`} disabled={busy === 'star'}
+                aria-pressed={Boolean(detail.starred)} title={detail.starred ? '取消收藏' : '收藏'}
+                onClick={() => void setStars([detail.id], !Boolean(detail.starred))}>
+                <Star size={14} strokeWidth={2} fill={detail.starred ? 'var(--lib-pink)' : 'none'} />
+                {detail.starred ? '已收藏' : '收藏'}
+              </button>}
               <button disabled={!detail.pdf_path} onClick={() => window.open(api.paperPdfUrl(detail.id), '_blank')}>预览 PDF</button>
-              {detail.pdf_path && <a className="badge" href={api.paperPdfUrl(detail.id, true)}>下载原文</a>}
+              {detail.pdf_path && <a className="btn-light" href={api.paperPdfUrl(detail.id, true)}>下载原文</a>}
               {!trashMode && !detail.pdf_path && <button disabled={busy === 'attach'} onClick={() => attachRef.current?.click()}>
                 {busy === 'attach' ? '上传中…' : '补充附件'}
               </button>}
@@ -740,7 +793,7 @@ export default function LiteratureManage() {
               </div>
             </div>}
 
-            <div style={{ marginTop: 14 }}>
+            <div className="detail-info" style={{ marginTop: 14 }}>
               <h4 style={{ marginBottom: 6 }}>AI 分析</h4>
               <p className="small muted">状态：{detail.ai_status}{detail.ai_analyzed_at ? ` · ${detail.ai_analyzed_at}` : ''}</p>
               <p className="small muted">分析依据：{detail.analysis_basis || '尚未分析'}</p>

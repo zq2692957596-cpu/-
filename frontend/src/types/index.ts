@@ -10,6 +10,7 @@ export interface Document {
   source: string
   topic_id: string | null
   missing_fields: string[]
+  starred?: boolean
 }
 
 export interface Topic {
@@ -180,6 +181,7 @@ export interface AnalyticsSummary {
     documents: number
     documents_with_pdf: number
     documents_analyzed: number
+    documents_starred: number
     documents_trashed: number
     gaps: number
     gaps_pending: number

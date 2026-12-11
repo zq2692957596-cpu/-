@@ -67,6 +67,8 @@ Push-Location "$p\v1.0"; py -m unittest discover -s tests -v; Pop-Location
 - 接口：`/api/papers/*`、`/api/library/folders*`、`/api/library/trash*`、`/api/analytics/*`、`/api/ai/chat`；旧 `/api/documents/import` 保留（PDF 已改走文献库服务）。旧 `/api/papers/{id}` 删除语义已改为软删除。
 - 前端：文献库合并为三个二级页面：`/papers`（文献导入，含在线检索、PDF 上传、本次导入、AI 对话）、`/papers/manage`（文献管理，含库内搜索、表格/列表视图、分组、收藏夹、回收站、详情编辑）、`/papers/dashboard`（数据看板，近 7/30 天真实事件与 AI 对话趋势）。侧栏「文献库」可展开/收起，深链自动展开并高亮；旧的 `Papers.tsx`、`PaperSearch.tsx`、`Library.tsx`、`Search.tsx` 已删除，旧 URL 不再有路由。
 - 使用事件：`import`、`upload`、`ai_chat`、`ai_analysis`、`gap_saved`、`page_active`（浏览器可见时计时，每 30 秒上报）。看板不补造数字。
+- 收藏星标：`documents.starred`（增量加列，`0/1`），与收藏夹相互独立；`POST /api/papers/star {ids, starred}`，`GET /api/papers?starred=1` 只看已收藏。
+- 文献库主题：五个色值集中定义在 `frontend/src/styles/tokens.css` 的 `--lib-*` 变量，样式集中在 `global.css` 末尾「文献库主题」段，只在进入 `/papers*` 路由时由 `AppShell` 给外壳加 `lib-scope` 类生效，其他页面与三套染色主题不变。浅蓝/浅紫底上只用深色文字（浅紫底文字用 `--lib-primary-ink`）。
 - 远程仓库：`https://github.com/zq2692957596-cpu/-.git`（私有，分支 `main`）。
 - 访问 GitHub 需经环境变量 `HTTP_PROXY` / `HTTPS_PROXY` 指定的代理（端口会变化，每次读取当前值）。
 - 大模型配置放仓库根目录 `.env`（模板 `.env.example`），由 `backend/ai.py` 读取；只对接 DeepSeek（变量前缀 `DEEPSEEK_*`，默认模型 `deepseek-flash`，综述可用 `DEEPSEEK_MODEL_HIGH` 指定 `deepseek-v4-pro`）。不接入 OpenAI：不引入 OpenAI SDK、不读取 `OPENAI_*`、不请求 `api.openai.com`。`DEEPSEEK_API_KEY` 不得提交，也不得出现在前端；缺失时依赖模型的操作提示「请先配置 DeepSeek」，文献库基础功能不受影响。

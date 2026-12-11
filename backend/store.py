@@ -82,6 +82,7 @@ EXTRA_COLUMNS: Dict[str, str] = {
     "deleted_at": "TEXT DEFAULT ''",
     "source_url": "TEXT DEFAULT ''",
     "analysis_basis": "TEXT DEFAULT ''",
+    "starred": "INTEGER DEFAULT 0",
 }
 
 JSON_COLUMNS = ("authors", "keywords", "missing_fields")
@@ -181,7 +182,7 @@ def save_paper(document: Document) -> None:
         document.ai_analyzed_at, document.published_at, document.methods,
         document.materials, document.results, document.created_at,
         document.updated_at, document.deleted_at, document.source_url,
-        document.analysis_basis,
+        document.analysis_basis, int(bool(document.starred)),
     ]
     placeholders = ",".join("?" * len(columns))
     updates = ",".join(f"{column}=excluded.{column}" for column in columns if column != "id")
@@ -255,6 +256,21 @@ def update_paper(doc_id: str, fields: Dict[str, Any]) -> Optional[Document]:
     with connect() as connection:
         connection.execute(f"UPDATE documents SET {assignments} WHERE id=?", tuple(values))
     return get_document(doc_id)
+
+
+def set_starred(ids: Iterable[str], starred: bool) -> int:
+    """批量设置收藏星标，返回实际更新的文献数（不含回收站中的记录）。"""
+    ids = [doc_id for doc_id in ids if doc_id]
+    if not ids:
+        return 0
+    marks = ",".join("?" * len(ids))
+    with connect() as connection:
+        cursor = connection.execute(
+            f"UPDATE documents SET starred=?, updated_at=? WHERE id IN ({marks}) "
+            "AND COALESCE(deleted_at,'')=''",
+            (1 if starred else 0, now_iso(), *ids),
+        )
+    return max(0, cursor.rowcount)
 
 
 def delete_papers(ids: Iterable[str]) -> List[Document]:
@@ -728,9 +744,11 @@ def analytics_summary(days: int = 7) -> Dict[str, Any]:
             "AND COALESCE(pdf_path,'')<>''"),
         "documents_analyzed": _count_documents(
             "SELECT COUNT(*) AS n FROM documents WHERE COALESCE(deleted_at,'')='' "
-            "AND COALESCE(ai_status,'')='已分析'"),
+            "AND COALESCE(ai_status,'')='已完成'"),
         "documents_trashed": _count_documents(
             "SELECT COUNT(*) AS n FROM documents WHERE COALESCE(deleted_at,'')<>''"),
+        "documents_starred": _count_documents(
+            "SELECT COUNT(*) AS n FROM documents WHERE COALESCE(deleted_at,'')='' AND starred=1"),
         "gaps": _count_documents("SELECT COUNT(*) AS n FROM gaps"),
         "gaps_pending": _count_documents(
             "SELECT COUNT(*) AS n FROM gaps WHERE status='待核验'"),

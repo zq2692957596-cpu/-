@@ -227,5 +227,39 @@ class ChatTest(LibraryTestBase):
         self.assertIn("请先配置 DeepSeek", response.json()["detail"])
 
 
+class StarTest(LibraryTestBase):
+    def setUp(self) -> None:
+        super().setUp()
+        store.save_paper(_make_document("d1", "文献一"))
+        store.save_paper(_make_document("d2", "文献二"))
+
+    def test_star_round_trip_and_filter(self) -> None:
+        self.assertFalse(store.get_document("d1").starred)
+        response = self.client.post("/api/papers/star", json={"ids": ["d1"], "starred": True})
+        self.assertEqual(response.json()["updated"], 1)
+        self.assertTrue(store.get_document("d1").starred)
+        self.assertFalse(store.get_document("d2").starred)
+
+        starred_only = self.client.get("/api/papers", params={"starred": 1}).json()
+        self.assertEqual([item["id"] for item in starred_only["items"]], ["d1"])
+        self.assertEqual(starred_only["counts"]["starred"], 1)
+        self.assertEqual(starred_only["counts"]["all"], 2)
+
+        self.client.post("/api/papers/star", json={"ids": ["d1"], "starred": False})
+        self.assertFalse(store.get_document("d1").starred)
+        self.assertEqual(self.client.get("/api/papers", params={"starred": 1}).json()["total"], 0)
+
+    def test_star_requires_ids_and_counts_in_analytics(self) -> None:
+        self.assertEqual(self.client.post("/api/papers/star", json={"ids": []}).status_code, 400)
+        self.client.post("/api/papers/star", json={"ids": ["d1", "d2"], "starred": True})
+        summary = self.client.get("/api/analytics/summary").json()
+        self.assertEqual(summary["totals"]["documents_starred"], 2)
+
+    def test_analyzed_total_uses_backend_status_value(self) -> None:
+        store.update_paper("d1", {"ai_status": "已完成"})
+        summary = self.client.get("/api/analytics/summary").json()
+        self.assertEqual(summary["totals"]["documents_analyzed"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

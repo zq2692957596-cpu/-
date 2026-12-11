@@ -432,3 +432,109 @@ input[type="checkbox"], input[type="radio"] { width: auto; padding: 0; margin: 0
   .metric-grid { grid-template-columns: 1fr; }
   .session-row { grid-template-columns: auto minmax(0, 1fr); }
 }
+
+/* ── 文献库主题：仅作用于 .lib-scope（三个二级页面 + 侧栏文献库区域） ──
+   色值统一取自 tokens.css 的 --lib-* 变量；浅底上只用深色文字。 */
+.lib-scope .main { background: var(--lib-bg); }
+.lib-scope .topbar { background: var(--lib-paper); border-color: var(--lib-line); }
+.lib-scope .sidebar { background: var(--lib-paper); background-image: none; }
+.lib-scope .sidebar .brand, .lib-scope .sidebar .rail-foot { border-color: var(--lib-line); }
+.lib-scope .sidebar nav a { color: var(--lib-text); }
+.lib-scope .sidebar nav a:hover, .lib-scope .nav-sub a.sub:hover { background: var(--lib-bg); color: var(--lib-text); }
+.lib-scope .nav-sub a.sub { color: var(--lib-text-soft); }
+.lib-scope .nav-parent.in-section > a:not(.active) { color: var(--lib-primary-ink); font-weight: 600; }
+.lib-scope .sidebar nav a.active, .lib-scope .nav-sub a.sub.active {
+  background: var(--lib-tint-purple); color: var(--lib-primary-ink); border-left-color: var(--lib-primary);
+}
+.lib-scope .nav-toggle { color: var(--lib-secondary); }
+/* 子菜单可见时只高亮具体页面；子菜单收起或外壳折叠时，由「文献库」父项代表当前所在位置 */
+.lib-scope .sidebar nav:has(.nav-sub) .nav-parent.in-section > a.active { background: transparent; border-left-color: transparent; }
+.lib-scope .sidebar nav:not(:has(.nav-sub)) .nav-parent.in-section > a {
+  background: var(--lib-tint-purple); color: var(--lib-primary-ink); border-left-color: var(--lib-primary); font-weight: 600;
+}
+
+.lib-scope h1 { color: var(--lib-primary); }
+.lib-scope .panel h3, .lib-scope h2, .lib-scope h4 { color: var(--lib-secondary); }
+.lib-scope .panel, .lib-scope .batchbar { background: var(--lib-paper); border-color: var(--lib-line); }
+.lib-scope .empty { background: var(--lib-bg); border-color: var(--lib-line); }
+.lib-scope .dropzone.over { border-color: var(--lib-primary); background: var(--lib-tint-blue); color: var(--lib-text); }
+.lib-scope .library-table tbody tr:hover, .lib-scope .paper-card:hover { background: var(--lib-bg); }
+
+/* 按钮：实心主按钮白字；轻量按钮透明底，悬停浅蓝 */
+.lib-scope button.primary, .lib-scope button.primary:disabled:hover {
+  background: var(--lib-primary); border-color: var(--lib-primary); color: #fff;
+}
+.lib-scope button.primary:hover:not(:disabled) { background: var(--lib-primary-hover); border-color: var(--lib-primary-hover); }
+.lib-scope button:not(.primary):not(.btn-light):not(.folder-op):hover:not(:disabled) {
+  border-color: var(--lib-primary); color: var(--lib-primary-ink);
+}
+.lib-scope .btn-light {
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px;
+  background: transparent; border-color: transparent; color: var(--lib-secondary); font-size: 12.5px;
+}
+.lib-scope .btn-light:hover:not(:disabled) { background: var(--lib-tint-blue); border-color: transparent; color: var(--lib-primary-ink); }
+.lib-scope .btn-light.starred { color: var(--lib-pink-deep); }
+.lib-scope .btn-light.danger { color: var(--madder); }
+.lib-scope .btn-light.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--madder) 10%, var(--lib-paper)); color: var(--madder); }
+
+/* 危险操作确认沿用现有样式：茜红边框 + 茜红实心确认按钮 */
+.lib-scope .confirm-bar { border-color: var(--madder); background: color-mix(in srgb, var(--madder) 7%, var(--lib-paper)); }
+.lib-scope .confirm-bar button.primary, .lib-scope .confirm-bar button.primary:disabled:hover { background: var(--madder); border-color: var(--madder); }
+.lib-scope .confirm-bar button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--madder) 82%, #000); border-color: color-mix(in srgb, var(--madder) 82%, #000); }
+
+/* 输入：聚焦时浅蓝底；复选框选中为主色 */
+.lib-scope input:not([type='checkbox']):not([type='radio']):focus, .lib-scope select:focus, .lib-scope textarea:focus {
+  background: var(--lib-tint-blue); border-color: var(--lib-primary); color: var(--lib-text);
+}
+.lib-scope input:focus::placeholder, .lib-scope textarea:focus::placeholder { color: var(--lib-text); opacity: 0.7; }
+.lib-scope input[type='checkbox'] { accent-color: var(--lib-primary); }
+
+/* 选中态：已勾选行浅蓝；侧栏分类、视图与周期切换选中项浅紫 */
+.lib-scope .library-table tbody tr.selected, .lib-scope .paper-card.selected { background: var(--lib-tint-blue); }
+.lib-scope .library-table tbody tr.selected:hover, .lib-scope .paper-card.selected:hover { background: var(--lib-tint-blue); }
+.lib-scope .library-table tr.selected .muted, .lib-scope .library-table tr.selected .badge,
+.lib-scope .library-table tr.selected .kw, .lib-scope .paper-card.selected .muted,
+.lib-scope .paper-card.selected .badge, .lib-scope .paper-card.selected .kw { color: var(--lib-text); }
+.lib-scope .paper-card.active { background: transparent; box-shadow: inset 3px 0 0 var(--lib-primary); }
+.lib-scope .library-cats button { color: var(--lib-text-soft); }
+.lib-scope .library-cats button:hover { background: var(--lib-bg); color: var(--lib-text); }
+.lib-scope .library-cats button.active,
+.lib-scope .view-switch button.active {
+  background: var(--lib-tint-purple); color: var(--lib-primary-ink); border-left-color: var(--lib-primary); font-weight: 600;
+}
+.lib-scope .folder-row.active { background: var(--lib-tint-purple); border-left-color: var(--lib-primary); }
+.lib-scope .folder-row.active .folder-name, .lib-scope .folder-row.active .small { color: var(--lib-primary-ink); }
+.lib-scope .view-switch { border-color: var(--lib-line); }
+.lib-scope .view-switch button { background: var(--lib-paper); color: var(--lib-text-soft); border-left: 0; }
+
+/* 详情面板信息区：浅蓝底 + 主色左边线 */
+.lib-scope .detail-info { background: var(--lib-tint-blue); border-left: 2px solid var(--lib-primary); color: var(--lib-text); padding: 10px 12px; }
+.lib-scope .detail-info .muted, .lib-scope .detail-info .badge { color: var(--lib-text); }
+.lib-scope .detail-info h4 { color: var(--lib-primary-ink); }
+
+.lib-scope .chat-msg.user { background: var(--lib-tint-purple); border-left-color: var(--lib-primary); }
+.lib-scope .chat-msg.assistant { background: var(--lib-bg); border-left-color: var(--lib-secondary); }
+
+/* 键盘聚焦：统一主色描边，按钮、链接、输入框一致 */
+.lib-scope button:focus-visible, .lib-scope a:focus-visible,
+.lib-scope input:focus-visible, .lib-scope select:focus-visible, .lib-scope textarea:focus-visible {
+  outline: 2px solid var(--lib-primary); outline-offset: 1px;
+}
+
+/* 文献导入页顶部检索条 */
+.lib-search { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--lib-paper); border: 1px solid var(--lib-line); padding: 10px 12px; margin-bottom: 14px; }
+.lib-search select { width: auto; flex: 0 0 auto; }
+.lib-search .search-field { flex: 1 1 260px; width: auto; min-width: 0; }
+.lib-search .year-field { width: 84px; flex: 0 0 auto; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
+.lib-scope .library-table .row-actions { flex-wrap: nowrap; white-space: nowrap; }
+
+/* 已收藏星标悬停时保持粉紫；已勾选行（浅蓝底）上的轻量按钮文字改用主色墨色，保证对比度 */
+.lib-scope .btn-light.starred:hover:not(:disabled) { background: var(--lib-tint-blue); color: var(--lib-pink-deep); }
+.lib-scope .library-table tr.selected .btn-light:not(.danger):not(.starred),
+.lib-scope .paper-card.selected .btn-light:not(.danger):not(.starred) { color: var(--lib-primary-ink); }
+.lib-scope .btn-light svg { flex: 0 0 auto; }
+.lib-scope a.btn-light { line-height: 1.5; }
+
+/* 表格操作列不换行、不被省略号截断 */
+.lib-scope .library-table td:last-child { white-space: nowrap; max-width: none; }
