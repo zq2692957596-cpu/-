@@ -59,7 +59,7 @@ Push-Location "$p\v1.0"; py -m unittest discover -s tests -v; Pop-Location
 - Node.js：本机未全局安装。项目内便携版在 `tools/node/node-v26.15.0-win-x64/`（已被 `.gitignore` 忽略），运行前端命令前把该目录临时加入 PATH：`$env:Path="$nodeDir;$env:Path"`，再用 `npm.cmd`。全局安装 Node LTS 后可忽略此条。
 - 前端开发：`cd frontend` → `npm install`（已装可跳过）→ `npm run dev`（`0.0.0.0:5173`）；构建 `npm run build`（`tsc -b && vite build`）。前端访问 `http://localhost:5173`，默认请求后端 `http://localhost:5174`（可用 `VITE_API_BASE` 覆盖）。
 
-## 文献库模块（v1.2 起）
+## 文献库模块（当前开发主线）
 
 - 数据：`documents` 表通过 `store._migrate()` 增量加列（pdf/状态/编号/时间），**不改原有列与 id**；`seq` 仅新文献分配，展示为 `P001`。
 - PDF：落在 `backend/data/pdfs/<sha1>.pdf`（已 gitignore），库中只存相对路径；删除文献只移入回收站（`deleted_at`），附件与分组/收藏关系保留 30 天，恢复后 PDF 仍可打开；到期或清空回收站时才删文件、剔除主题引用、给关联 gap 追加备注。
