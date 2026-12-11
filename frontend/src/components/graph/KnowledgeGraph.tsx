@@ -3,7 +3,7 @@ import { Maximize2, Minus, Plus, RotateCcw } from 'lucide-react'
 import type { GraphLink, GraphNode, Topic } from '../../types'
 
 const W = 900, H = 560
-const palette = ['#3c5c86', '#9c3a2f', '#4f6b57', '#a87f2a', '#6e4a72', '#8c8f86']
+const palette = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)', 'var(--series-4)', 'var(--series-5)', 'var(--series-6)']
 
 export default function KnowledgeGraph({ nodes, links, topics, onSelect }: {
   nodes: GraphNode[]; links: GraphLink[]; topics: Topic[]; onSelect: (node: GraphNode | null) => void

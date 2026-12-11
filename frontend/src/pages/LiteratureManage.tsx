@@ -436,7 +436,7 @@ export default function LiteratureManage() {
       <button className={`btn-light${starred ? ' starred' : ''}`} disabled={busy === 'star'}
         aria-pressed={starred} title={starred ? '取消收藏' : '收藏'}
         onClick={() => void setStars([paper.id], !starred)}>
-        <Star size={13} strokeWidth={2} fill={starred ? 'var(--lib-pink)' : 'none'} />
+        <Star size={13} strokeWidth={2} fill={starred ? 'var(--rose)' : 'none'} />
         {starred ? '已收藏' : '收藏'}
       </button>
       <button className="btn-light danger" onClick={() => setConfirmDelete([paper.id])}>删除</button>
@@ -717,7 +717,7 @@ export default function LiteratureManage() {
               {!trashMode && <button className={`btn-light${detail.starred ? ' starred' : ''}`} disabled={busy === 'star'}
                 aria-pressed={Boolean(detail.starred)} title={detail.starred ? '取消收藏' : '收藏'}
                 onClick={() => void setStars([detail.id], !Boolean(detail.starred))}>
-                <Star size={14} strokeWidth={2} fill={detail.starred ? 'var(--lib-pink)' : 'none'} />
+                <Star size={14} strokeWidth={2} fill={detail.starred ? 'var(--rose)' : 'none'} />
                 {detail.starred ? '已收藏' : '收藏'}
               </button>}
               <button disabled={!detail.pdf_path} onClick={() => window.open(api.paperPdfUrl(detail.id), '_blank')}>预览 PDF</button>

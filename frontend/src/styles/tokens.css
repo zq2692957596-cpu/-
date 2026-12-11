@@ -1,104 +1,65 @@
 :root {
-  /* ── 文献库主题 ─────────────────────────────────────────────
-     五个主色集中定义，供按钮、侧栏、复选框、详情面板与图表共用。
-     -primary / -secondary 为文字与实心按钮色；
-     -tint-* 为大面积浅底，浅底上一律使用深色文字保证对比度。 */
-  --lib-primary: #4f587d;        /* 深蓝紫：主按钮、复选框、页面标题 */
-  --lib-primary-hover: #3f4866; /* 主按钮悬停 */
-  --lib-primary-ink: #4c557a;   /* 浅紫底上的文字（同色系略深，对比度 4.67:1） */
-  --lib-secondary: #776b97;     /* 灰紫：次级操作、区块标题、辅助数据系列 */
-  --lib-tint-blue: #c2e0ee;     /* 浅蓝：输入框聚焦、已勾选行、详情信息区 */
-  --lib-tint-purple: #dbc8ed;   /* 浅紫：侧栏当前项、切换项选中背景 */
-  --lib-pink: #c68dc0;          /* 粉紫：收藏星标填充、看板局部强调 */
-  --lib-pink-deep: #a868a2;     /* 粉紫描边与折线（白底 4.06:1） */
+  /* ── 五色主色板 ─────────────────────────────────────────────
+     全站共用一套颜色：主按钮、侧栏、复选框、图表、首页与各分析页取同一组变量。
+     -indigo / -grape 为文字与实心按钮色；
+     -glacier / -lavender 为大面积浅底，浅底上一律使用深色文字保证对比度；
+     -danger 是色板之外唯一的信号色，只用于删除、连接失败等需要人处理的状态。 */
+  --indigo: #4c5785;        /* 灰调靛蓝：主按钮、链接、聚焦描边、页面标题 */
+  --indigo-deep: #3b456f;   /* 灰调靛蓝深一档：主按钮悬停、提问框上边线 */
+  --grape: #6e6690;         /* 灰紫：区块标题、次级操作、数据系列 */
+  --rose: #bc7ca4;          /* 玫瑰粉紫：收藏星标填充、看板局部强调 */
+  --rose-deep: #8f4f77;     /* 玫瑰粉紫深一档：描边、折线、浅底上的文字 */
+  --glacier: #c9e2f0;       /* 冰川浅蓝：输入框聚焦、已勾选行、详情信息区 */
+  --glacier-deep: #5b8dae;  /* 冰川浅蓝深一档：折线等细线 */
+  --lavender: #ddd6f0;      /* 浅薰衣草紫：侧栏当前项、切换项选中背景 */
+  --lavender-deep: #a9a2c4; /* 浅薰衣草紫深一档：折线等细线 */
+  --danger: #9c3a2f;        /* 信号色：危险操作、连接失败 */
 
-  --lib-bg: #f7f7f9;            /* 近白页面背景 */
-  --lib-paper: #ffffff;         /* 白色内容区 */
-  --lib-text: #2b2b30;          /* 深灰正文 */
-  --lib-text-soft: #6b6b74;     /* 浅灰说明文字 */
-  --lib-line: #e3e3e8;          /* 浅灰分隔线 */
+  --text: #262b44;          /* 深靛正文 */
+  --text-soft: #5e6484;     /* 灰紫说明文字 */
+
+  /* 旧接口的语义别名：组件沿用 --accent / --ink / --madder 即可继承 */
+  --accent: var(--indigo);
+  --ink: var(--indigo-deep);
+  --madder: var(--danger);
+  --sage: var(--indigo);
+
+  /* 图表数据系列：依次取靛蓝、玫瑰粉紫、灰紫，再接冰川与薰衣草的深色阶 */
+  --series-1: var(--indigo);
+  --series-2: var(--rose-deep);
+  --series-3: var(--grape);
+  --series-4: var(--glacier-deep);
+  --series-5: var(--lavender-deep);
+  --series-6: #8c8fa8;
 }
 
-/* 文献库范围（三个二级页面 + 侧栏文献库区域）：把旧变量名映射到新色板，
-   既有组件无需改动结构即可继承；--madder 保持原值，危险操作样式不变。 */
-.lib-scope {
-  /* body 的文字色在作用域外计算，这里显式覆盖为深灰正文 */
-  color: var(--lib-text);
-  --bg: var(--lib-bg);
-  --bg-sub: var(--lib-paper);
-  --paper: var(--lib-paper);
-  --text: var(--lib-text);
-  --text-soft: var(--lib-text-soft);
-  --accent: var(--lib-primary);
-  --line: var(--lib-line);
-  --grid: rgba(79, 88, 125, 0.06);
-  --ink: var(--lib-primary-hover);
-  --indigo: var(--lib-primary);
-  --blue: var(--lib-primary);
-  --purple: var(--lib-secondary);
-  --sage: var(--lib-secondary);
-}
-
-/* ── 染整色板：颜色取自纺织染整的实际材料，而非通用学术配色。
-   变量名沿用旧接口（--bg/--accent/--line 等），页面无需改动即可继承。 */
+/* ── 底色调：同一套五色下的三种底色，只改变页面、侧栏与分隔线的冷暖。
+   切换后主色、强调色与数据系列保持不变，页面之间不会出现配色断层。 */
 
 :root,
 :root[data-theme='a'] {
-  /* 靛蓝染（默认） */
-  --bg: #e9e8e1;
-  --bg-sub: #dedcd2;
-  --paper: #fbfbf6;
-  --text: #1d2c46;
-  --text-soft: #5d6874;
-  --accent: #9c3a2f;
-  --line: #c8c6b9;
-  --grid: rgba(29, 44, 70, 0.07);
-
-  --ink: #1d2c46;
-  --indigo: #3c5c86;
-  --madder: #9c3a2f;
-  --sage: #4f6b57;
-  --blue: #3c5c86;
-  --purple: #6e4a72;
-  --clay: #a87f2a;
+  /* 冰川蓝（默认） */
+  --bg: #edf3f8;
+  --bg-sub: #e1ebf3;
+  --paper: #fcfdfe;
+  --line: #d3dfea;
+  --grid: rgba(76, 87, 133, 0.08);
 }
 
 :root[data-theme='b'] {
-  /* 茜草染 */
-  --bg: #ede8e1;
-  --bg-sub: #e3dad0;
-  --paper: #fcfaf6;
-  --text: #2b211c;
-  --text-soft: #6b5b51;
-  --accent: #8f3b2a;
-  --line: #cfc2b4;
-  --grid: rgba(43, 33, 28, 0.07);
-
-  --ink: #2b211c;
-  --indigo: #3c5c86;
-  --madder: #8f3b2a;
-  --sage: #4f6b57;
-  --blue: #3c5c86;
-  --purple: #6e4a72;
-  --clay: #a87f2a;
+  /* 薰衣草 */
+  --bg: #f1eff8;
+  --bg-sub: #e8e4f3;
+  --paper: #fdfcff;
+  --line: #ddd8ec;
+  --grid: rgba(110, 102, 144, 0.08);
 }
 
 :root[data-theme='c'] {
-  /* 苏木染 */
-  --bg: #e8e4e8;
-  --bg-sub: #dcd5dd;
-  --paper: #fbf9fa;
-  --text: #241f2b;
-  --text-soft: #605a68;
-  --accent: #7a3b57;
-  --line: #cbc3cc;
-  --grid: rgba(36, 31, 43, 0.07);
-
-  --ink: #241f2b;
-  --indigo: #3c5c86;
-  --madder: #7a3b57;
-  --sage: #4f6b57;
-  --blue: #3c5c86;
-  --purple: #6e4a72;
-  --clay: #a87f2a;
+  /* 灰紫 */
+  --bg: #f0eff4;
+  --bg-sub: #e6e4ee;
+  --paper: #fcfcfd;
+  --line: #dcdae6;
+  --grid: rgba(76, 87, 133, 0.08);
 }

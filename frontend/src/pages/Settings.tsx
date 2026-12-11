@@ -3,7 +3,7 @@ import { useData } from '../hooks/useData'
 import { api } from '../services/api'
 import type { AiModel, AiStatus } from '../types'
 
-const themeNames: Record<string, string> = { a: '靛蓝染', b: '茜草染', c: '苏木染' }
+const themeNames: Record<string, string> = { a: '冰川蓝', b: '薰衣草', c: '灰紫' }
 
 export default function Settings() {
   const { mode } = useData()
@@ -38,8 +38,8 @@ export default function Settings() {
     <h1>项目设置</h1>
     <div className="grid-2">
       <div className="panel">
-        <h3>染色方案</h3>
-        <p className="small">靛蓝染 / 茜草染 / 苏木染。切换只改变设计 Token，不影响布局、筛选与数据。</p>
+        <h3>配色方案</h3>
+        <p className="small">冰川蓝 / 薰衣草 / 灰紫。全站共用灰调靛蓝、灰紫、玫瑰粉紫、冰川浅蓝、浅薰衣草紫五色，方案只改变页面底色与分隔线的冷暖。切换不影响布局、筛选与数据。</p>
         <p className="small">当前方案：{themeNames[theme] || theme}</p>
       </div>
       <div className="panel">

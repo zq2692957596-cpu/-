@@ -4,7 +4,7 @@ import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { useData } from '../../hooks/useData'
 import { isImeEnter } from '../../utils/ime'
 
-const themes: Record<string, string> = { a: '靛蓝染', b: '茜草染', c: '苏木染' }
+const themes: Record<string, string> = { a: '冰川蓝', b: '薰衣草', c: '灰紫' }
 
 export default function TopBar({ collapsed, setCollapsed }: { collapsed: boolean; setCollapsed: (v: boolean) => void }) {
   const [query, setQuery] = useState('')
@@ -28,7 +28,7 @@ export default function TopBar({ collapsed, setCollapsed }: { collapsed: boolean
     </div>
     <div className="row">
       <span className={`badge ${mode === '演示模式' ? 'demo' : ''}`}>{mode}</span>
-      <select aria-label="染色方案" value={theme} onChange={e => changeTheme(e.target.value)}>
+      <select aria-label="配色方案" value={theme} onChange={e => changeTheme(e.target.value)}>
         {Object.entries(themes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>
     </div>
