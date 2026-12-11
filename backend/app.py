@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import ai, algorithms, literature, papers, store
+from . import ai, algorithms, feed, literature, papers, store
 from .demo_data import DEMO_DOCUMENTS
 from .schemas import Document
 
@@ -120,6 +120,10 @@ class EventRequest(BaseModel):
     kind: str
     doc_id: str = ""
     amount: float = 1.0
+
+
+class FeedRefreshRequest(BaseModel):
+    topic: str = "all"
 
 
 class ChatRequest(BaseModel):
@@ -728,6 +732,32 @@ def paper_query_hints(request: PaperSearchRequest) -> Dict[str, Any]:
         return ai.suggest_keywords(request.query)
     except (ai.AIConfigError, ai.AICallError) as exc:
         raise _ai_http_error(exc) from exc
+
+
+@app.get("/api/feed")
+def feed_items(topic: str = "all") -> Dict[str, Any]:
+    """首页纺织研究动态：OpenAlex 近 90 天题录，走后端缓存；过期时后台检查更新。"""
+    try:
+        return feed.get_feed(topic)
+    except literature.LiteratureError as exc:
+        raise _literature_http_error(exc) from exc
+
+
+@app.post("/api/feed/refresh")
+def feed_refresh(request: FeedRefreshRequest) -> Dict[str, Any]:
+    """手动刷新研究动态：并发请求合并为一次抓取；没有新论文时 updated=False。"""
+    try:
+        return feed.refresh_for_request(request.topic)
+    except literature.LiteratureError as exc:
+        raise _literature_http_error(exc) from exc
+
+
+@app.get("/api/feed/takeaway")
+def feed_takeaway(topic: str = "all", key: str = "") -> Dict[str, Any]:
+    """单篇中文研究要点：DeepSeek 依据原始摘要生成并缓存，失败不抛 5xx。"""
+    if not key.strip():
+        raise HTTPException(status_code=400, detail="缺少条目标识")
+    return feed.get_takeaway(topic, key.strip())
 
 
 @app.get("/api/documents")

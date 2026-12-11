@@ -227,3 +227,45 @@ export interface PaperSearchResponse {
   provider: string
   note?: string
 }
+
+export interface FeedItem {
+  key: string
+  doi: string
+  external_id: string
+  title: string
+  journal: string
+  published_at: string
+  year: number | null
+  landing_url: string
+  abstract: string
+  authors: string[]
+  pdf_url: string
+  open_access: boolean
+  provider: string
+  image_url: string
+  image_source: string
+  in_library: boolean
+  doc_id: string
+}
+
+export interface FeedResponse {
+  topic: string
+  label: string
+  updated_at: string
+  total: number
+  items: FeedItem[]
+  refreshing: boolean
+}
+
+export interface FeedRefreshResult {
+  updated: boolean
+  added: number
+  updated_at: string
+  total: number
+}
+
+export interface FeedTakeawayResult {
+  takeaway: string
+  state: 'cached' | 'generated' | 'no_abstract' | 'ai_unconfigured' | 'ai_error' | 'not_found'
+  message?: string
+}

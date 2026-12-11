@@ -1,4 +1,4 @@
-import type { AiChatResult, AiInterpretResult, AiModel, AiReviewResult, AiStatus, AnalyticsSummary, Document, FolderListResponse, Gap, GraphLink, GraphNode, LibraryFolder, Paper, PaperList, PaperSearchResponse, PaperSearchResult, Topic, TrashResponse, TrendSeries } from '../types'
+import type { AiChatResult, AiInterpretResult, AiModel, AiReviewResult, AiStatus, AnalyticsSummary, Document, FeedRefreshResult, FeedResponse, FeedTakeawayResult, FolderListResponse, Gap, GraphLink, GraphNode, LibraryFolder, Paper, PaperList, PaperSearchResponse, PaperSearchResult, Topic, TrashResponse, TrendSeries } from '../types'
 
 const BASE = import.meta.env.VITE_API_BASE || 'http://localhost:5174'
 
@@ -142,6 +142,15 @@ export const api = {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ kind, amount, doc_id: docId }), keepalive: true,
   }),
+
+  // ---- 首页纺织研究动态 ----
+  feed: (topic: string) => request<FeedResponse>(`/api/feed?topic=${encodeURIComponent(topic)}`),
+  refreshFeed: (topic: string) => request<FeedRefreshResult>('/api/feed/refresh', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ topic }),
+  }),
+  feedTakeaway: (topic: string, key: string) =>
+    request<FeedTakeawayResult>(`/api/feed/takeaway?topic=${encodeURIComponent(topic)}&key=${encodeURIComponent(key)}`),
 
   // ---- AI 对话 ----
   aiChat: (message: string, history: { role: string; content: string }[] = [], docIds: string[] = []) =>

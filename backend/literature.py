@@ -150,12 +150,16 @@ def _crossref_to_result(item: Dict[str, Any]) -> Dict[str, Any]:
         name = " ".join(part for part in [entry.get("given"), entry.get("family")] if part)
         if name.strip():
             authors.append(name.strip())
-    year = None
-    for key in ("published-print", "published-online", "issued", "created"):
+    published_at = ""
+    for key in ("published-online", "published-print", "published", "issued", "created"):
         parts = ((item.get(key) or {}).get("date-parts") or [[None]])[0]
         if parts and parts[0]:
             year = int(parts[0])
+            month = int(parts[1]) if len(parts) > 1 and parts[1] else 1
+            day = int(parts[2]) if len(parts) > 2 and parts[2] else 1
+            published_at = f"{year:04d}-{month:02d}-{day:02d}"
             break
+    year = int(published_at[:4]) if published_at else None
     pdf_url = ""
     for link in item.get("link") or []:
         if "pdf" in str(link.get("content-type", "")).lower():
@@ -166,7 +170,7 @@ def _crossref_to_result(item: Dict[str, Any]) -> Dict[str, Any]:
         "title": _clean_text((item.get("title") or [""])[0]),
         "authors": authors,
         "year": year,
-        "published_at": "",
+        "published_at": published_at,
         "journal": _clean_text((item.get("container-title") or [""])[0]),
         "doi": normalize_doi(str(item.get("DOI") or "")),
         "abstract": _clean_text(item.get("abstract")),
