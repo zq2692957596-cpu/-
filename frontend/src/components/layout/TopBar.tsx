@@ -20,10 +20,10 @@ export default function TopBar({ collapsed, setCollapsed }: { collapsed: boolean
       <button onClick={() => setCollapsed(!collapsed)} title={collapsed ? '展开导航' : '折叠导航'} aria-label={collapsed ? '展开导航' : '折叠导航'}>
         {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
       </button>
-      <input className="search" placeholder="检索研究问题或关键词" value={query}
-        aria-label="检索研究问题"
+      <input className="search" placeholder="检索库内文献：标题、作者、DOI、关键词" value={query}
+        aria-label="检索库内文献"
         onChange={e => setQuery(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Enter' && query.trim()) navigate(`/search?q=${encodeURIComponent(query.trim())}`) }} />
+        onKeyDown={e => { if (e.key === 'Enter' && query.trim()) navigate(`/papers/manage?q=${encodeURIComponent(query.trim())}`) }} />
     </div>
     <div className="row">
       <span className={`badge ${mode === '演示模式' ? 'demo' : ''}`}>{mode}</span>

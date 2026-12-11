@@ -32,23 +32,51 @@ Base URL：`http://localhost:5174`。所有响应为 JSON，错误响应统一 `
 | GET | `/api/papers` | 文献库列表 | `?q=&category=all｜imported｜pending_parse｜parsed｜pending_ai｜analyzed｜failed&sort=year_desc｜year_asc｜created_desc｜created_asc&page=&page_size=` → `{items[], total, page, page_size, counts{}}` |
 | GET | `/api/papers/{id}` | 文献详情 | `Paper` |
 | PUT | `/api/papers/{id}` | 修改元数据 | `{title?, authors?, year?, doi?, journal?, keywords?, published_at?, abstract?, methods?, materials?, results?, source?}` → `{document, warnings[]}` |
-| DELETE | `/api/papers/{id}` | 删除单篇（含 PDF 与关联清理） | `{deleted, files_removed, gaps_flagged}` |
-| POST | `/api/papers/batch-delete` | 批量删除 | `{ids[]}` → `{deleted, files_removed, gaps_flagged}` |
+| DELETE | `/api/papers/{id}` | 移入回收站（软删除，保留附件 30 天） | `{deleted, trashed, files_removed, documents[]}` |
+| POST | `/api/papers/batch-delete` | 批量移入回收站 | `{ids[]}` → `{deleted, trashed, files_removed, documents[]}` |
 | POST | `/api/papers/{id}/reparse` | 重新解析已有 PDF | `Paper` |
 | POST | `/api/papers/{id}/attach-pdf` | 为已有题录补充本地 PDF 附件（不新建记录，只补空字段） | multipart `file` → `{document, warnings[]}`；已有附件 400、文献不存在 404 |
-| POST | `/api/papers/{id}/analyze` | 调用 DeepSeek 分析并入库 | `Paper`（`ai_status=已完成`，`analysis_basis` 标注分析依据为摘要/全文）；未配置模型 503、无摘要或 PDF 未提取到文本 400 |
-| GET | `/api/papers/{id}/pdf` | PDF 预览（`?download=1` 下载） | `application/pdf`；路径越界 400、无附件 404 |
+| POST | `/api/papers/{id}/analyze` | 调用 DeepSeek 分析并入库 | `Paper`（`ai_status=已分析`，`analysis_basis` 标注分析依据为摘要/全文）；未配置模型 503、无摘要或 PDF 未提取到文本 400 |
+| GET | `/api/papers/{id}/pdf` | PDF 预览（`?download=1` 下载）；回收站内仍可预览 | `application/pdf`；路径越界 400、无附件 404 |
 | DELETE | `/api/papers/{id}/pdf` | 删除附件（保留元数据） | `{document}` |
 | POST | `/api/papers/query-hints` | 用 DeepSeek 把自然语言需求整理成检索词 | `{query}` → `{keywords[], explanation, model}`；只生成关键词，不生成文献 |
 
-PDF 存储在 `backend/data/pdfs/<sha1>.pdf`，数据库只保存相对路径 `pdfs/xxx.pdf` 与哈希、大小、上传时间；删除文献时同步删除文件，并把主题引用剔除、给关联线索追加“来源文献已删除”备注。
+### 分组、收藏夹与回收站
+
+| 方法 | 路径 | 说明 | 请求/响应 |
+|---|---|---|---|
+| GET | `/api/library/folders?kind=group｜collection` | 列出分组或收藏夹（附有效文献数，不含回收站） | `{kind, items[{id, name, kind, created_at, count}]}` |
+| POST | `/api/library/folders` | 新建 | `{kind, name}` → `LibraryFolder`；空名 400 |
+| PATCH | `/api/library/folders/{kind}/{id}` | 重命名 | `{name}` → `LibraryFolder`；不存在 404 |
+| DELETE | `/api/library/folders/{kind}/{id}` | 删除分组/收藏夹（文献本身保留） | `{deleted}` |
+| GET | `/api/library/folders/{kind}/{id}/papers` | 该分组/收藏夹下的文献 | `{items[], total}` |
+| POST | `/api/library/folders/{kind}/{id}/papers` | 批量加入 | `{ids[]}` → `{added}` |
+| POST | `/api/library/folders/{kind}/{id}/papers/remove` | 批量移出 | `{ids[]}` → `{removed}` |
+| GET | `/api/library/trash` | 回收站列表（含剩余天数） | `{items[{...Paper, expires_at, days_left}], total, keep_days}` |
+| POST | `/api/library/trash/restore` | 恢复文献（分组/收藏关系与附件保留） | `{ids[]}` → `{restored, documents[]}` |
+| POST | `/api/library/trash/empty` | 彻底删除指定记录或清空回收站 | `{ids[]}` 或 `{all: true}` → `{purged, files_removed, gaps_flagged}`；空回收站 400 |
+| POST | `/api/library/trash/purge-expired` | 清理超过 30 天的回收站记录（启动时也会自动执行） | `{purged, files_removed, gaps_flagged}` |
+
+### 数据看板与 AI 对话
+
+| 方法 | 路径 | 说明 | 请求/响应 |
+|---|---|---|---|
+| GET | `/api/analytics/summary?days=7｜30` | 近 N 天真实使用统计 | `{days, start, end, metrics{documents_new, imports, uploads, ai_chats, ai_analyses, gaps_saved, active_seconds, active_minutes}, totals{documents, documents_with_pdf, documents_analyzed, documents_trashed, gaps, gaps_pending, groups, collections}, trend[{day, documents, imports, chats, active_seconds}]}` |
+| POST | `/api/analytics/events` | 前端埋点 | `{kind: import｜upload｜ai_chat｜ai_analysis｜gap_saved｜page_active, doc_id?, amount?}` → `{ok}`；未知类型 400，`page_active` 上限 3600 秒 |
+| POST | `/api/ai/chat` | 文献库 AI 对话，只依据所选/库内文献回答 | `{message, history[{role, content}]?, doc_ids[]?}` → `{reply, model, documents[{id, label, title}]}`；空问题 400，未配置模型 503 |
+
+PDF 存储在 `backend/data/pdfs/<sha1>.pdf`，数据库只保存相对路径 `pdfs/xxx.pdf` 与哈希、大小、上传时间。删除 = 移入回收站：期间附件保留、分组/收藏关系保留、PDF 仍可预览；恢复即可继续使用。到期或清空回收站时才删除附件、剔除主题引用、给关联线索追加“来源文献已从回收站清除”备注，且只清理应用管理的记录与附件副本。
 
 ## 统一数据模型
 
 ```ts
 Document = { id, title, abstract, year, doi, authors[], journal, keywords[], source, topic_id, missing_fields[] }
+Paper = Document & { seq, label, pdf_*, parse_status, parse_message, ai_status, ai_result{}, ai_analyzed_at, published_at, methods, materials, results, created_at, updated_at, deleted_at, source_url, analysis_basis, folders?{groups[{id,name}], collections[{id,name}]} }
 Topic = { id, label, count, keywords[], representative_docs[], outlier_docs[], trend[] }
-Gap = { id, question, type, topic_id, status, evidence_sentence, source_doc_id, source_title, doi, match_count, verification_note }
+Gap = { id, question, type, topic_id, status, evidence_sentence, source_doc_id, source_title, doi, match_count, verification_note, created_at }
+LibraryFolder = { id, name, kind: group｜collection, created_at, count }
+TrashPaper = Paper & { expires_at, days_left }
+AnalyticsSummary = { days, start, end, metrics{}, totals{}, trend[{day, documents, imports, chats, active_seconds}] }
 GraphNode = { id, label, size, frequency, topic_id, x, y }
 GraphLink = { source, target, weight }
 TrendSeries = { topic_id, label, values: [{ year, count }] }

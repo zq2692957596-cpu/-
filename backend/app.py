@@ -1,8 +1,10 @@
 """K04 Textile Research AI 后端 API。运行：uvicorn backend.app:app --port 5174"""
 from __future__ import annotations
 
+import math
 import tempfile
 import uuid
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -24,6 +26,8 @@ app.add_middleware(
 @app.on_event("startup")
 def startup() -> None:
     store.init()
+    # 启动时顺带清理超过 30 天的回收站记录，只动应用自己管理的记录与附件副本
+    papers.purge_expired()
 
 
 class ClusterRequest(BaseModel):
@@ -93,6 +97,52 @@ class BatchDeleteRequest(BaseModel):
     ids: List[str] = Field(default_factory=list)
 
 
+class FolderRequest(BaseModel):
+    kind: str = "group"
+    name: str = ""
+
+
+class FolderPaperRequest(BaseModel):
+    ids: List[str] = Field(default_factory=list)
+
+
+class TrashRequest(BaseModel):
+    ids: List[str] = Field(default_factory=list)
+    all: bool = False
+
+
+class EventRequest(BaseModel):
+    kind: str
+    doc_id: str = ""
+    amount: float = 1.0
+
+
+class ChatRequest(BaseModel):
+    message: str = ""
+    history: List[Dict[str, str]] = Field(default_factory=list)
+    doc_ids: List[str] = Field(default_factory=list)
+
+
+def _paper_payload(document: Document) -> Dict[str, Any]:
+    payload = document.model_dump()
+    payload["label"] = document.label
+    return payload
+
+
+def _folder_kind(kind: str) -> str:
+    if kind not in ("group", "collection"):
+        raise HTTPException(status_code=400, detail=f"未知分组类型：{kind}")
+    return kind
+
+
+def _with_folders(document: Document, memberships: Dict[str, Any]) -> Dict[str, Any]:
+    payload = _paper_payload(document)
+    payload["folders"] = memberships.get(
+        document.id, {"groups": [], "collections": []}
+    )
+    return payload
+
+
 def _ai_http_error(exc: Exception) -> HTTPException:
     """模型错误映射：配置 503、鉴权 502、额度 402、限流 429、超时 504、其他 502。"""
     if isinstance(exc, ai.AIConfigError):
@@ -156,6 +206,49 @@ def ai_interpret(request: InterpretRequest) -> Dict[str, Any]:
         return ai.interpret(document.model_dump())
     except (ai.AIConfigError, ai.AICallError) as exc:
         raise _ai_http_error(exc) from exc
+
+
+@app.post("/api/ai/chat")
+def ai_chat(request: ChatRequest) -> Dict[str, Any]:
+    """文献库 AI 对话：只依据库内文献信息回答，不编造文献与数据。"""
+    message = request.message.strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="请输入问题")
+    documents = store.list_documents()
+    if request.doc_ids:
+        picked = [doc for doc in documents if doc.id in set(request.doc_ids)]
+    else:
+        picked = documents[:8]
+    context_lines = []
+    for index, doc in enumerate(picked, start=1):
+        abstract = (doc.abstract or "").strip().replace("\n", " ")
+        context_lines.append(
+            f"[{index}] {doc.title}（{doc.year or '年份未知'}，{doc.journal or '期刊未知'}）"
+            f" DOI: {doc.doi or '无'}；摘要：{abstract[:500] or '未收录'}"
+        )
+    context = "\n".join(context_lines) if context_lines else "（文献库暂无可引用文献）"
+    system = (
+        "你是纺织科研文献综述助手。只能依据用户文献库中给出的条目回答，"
+        "不得编造文献、作者、DOI、数据或结论；信息不足时直接说明缺少哪些依据。"
+        "回答用简体中文，先给结论再分点说明，涉及文献时用 [序号] 标注来源。"
+        f"\n\n可用文献：\n{context}"
+    )
+    history = [
+        item for item in request.history[-6:]
+        if isinstance(item, dict) and item.get("content")
+    ]
+    prompt = message
+    if history:
+        lines = [f"{'用户' if item.get('role') == 'user' else '助手'}：{item['content']}"
+                 for item in history]
+        prompt = "对话历史：\n" + "\n".join(lines) + f"\n\n当前问题：{message}"
+    try:
+        result = ai.chat(prompt, system)
+    except (ai.AIConfigError, ai.AICallError) as exc:
+        raise _ai_http_error(exc) from exc
+    store.record_event("ai_chat")
+    return {"reply": result.content, "model": result.model,
+            "documents": [{"id": doc.id, "label": doc.label, "title": doc.title} for doc in picked]}
 
 
 @app.post("/api/documents/import")
@@ -294,6 +387,8 @@ async def upload_papers(files: List[UploadFile] = File(...),
         if isinstance(outcome.get("document"), dict):
             seq = outcome["document"].get("seq")
             outcome["document"]["label"] = f"P{seq:03d}" if seq else ""
+            if outcome["status"] in ("created", "attached"):
+                store.record_event("upload", outcome["document"].get("id", ""))
         results.append({"filename": filename, **outcome})
 
     created = sum(1 for item in results if item["status"] == "created")
@@ -321,6 +416,8 @@ def import_papers(request: PaperImportRequest) -> Dict[str, Any]:
         if isinstance(outcome.get("document"), dict):
             seq = outcome["document"].get("seq")
             outcome["document"]["label"] = f"P{seq:03d}" if seq else ""
+            if outcome["status"] in ("created", "attached"):
+                store.record_event("import", outcome["document"].get("id", ""))
         results.append(outcome)
 
     created = sum(1 for item in results if item["status"] == "created")
@@ -360,11 +457,10 @@ def list_papers(q: str = "", category: str = "all", sort: str = "year_desc",
     page = max(1, page)
     page_size = max(1, min(page_size, 100))
     start = (page - 1) * page_size
+    memberships = store.membership_map()
     items = []
     for document in filtered[start:start + page_size]:
-        payload = document.model_dump()
-        payload["label"] = document.label
-        items.append(payload)
+        items.append(_with_folders(document, memberships))
     return {"items": items, "total": len(filtered), "page": page,
             "page_size": page_size, "counts": counts}
 
@@ -374,14 +470,13 @@ def get_paper(paper_id: str) -> Dict[str, Any]:
     document = store.get_document(paper_id)
     if not document:
         raise HTTPException(status_code=404, detail="文献不存在")
-    payload = document.model_dump()
-    payload["label"] = document.label
-    return payload
+    return _with_folders(document, store.membership_map())
 
 
 @app.get("/api/papers/{paper_id}/pdf")
 def get_paper_pdf(paper_id: str, download: int = 0) -> FileResponse:
-    document = store.get_document(paper_id)
+    # 回收站中的文献仍保留附件，允许预览，恢复后可继续使用
+    document = store.get_document(paper_id, include_deleted=True)
     if not document:
         raise HTTPException(status_code=404, detail="文献不存在")
     try:
@@ -447,6 +542,7 @@ def analyze_paper(paper_id: str) -> Dict[str, Any]:
         raise _ai_http_error(exc) from exc
     payload = document.model_dump()
     payload["label"] = document.label
+    store.record_event("ai_analysis", paper_id)
     return payload
 
 
@@ -466,7 +562,8 @@ def update_paper(paper_id: str, request: PaperUpdateRequest) -> Dict[str, Any]:
 
 @app.delete("/api/papers/{paper_id}")
 def delete_paper(paper_id: str) -> Dict[str, Any]:
-    result = papers.delete([paper_id])
+    """删除即移入回收站：保留附件 30 天，可随时恢复。"""
+    result = papers.trash([paper_id])
     if not result["deleted"]:
         raise HTTPException(status_code=404, detail="文献不存在")
     return result
@@ -476,7 +573,136 @@ def delete_paper(paper_id: str) -> Dict[str, Any]:
 def batch_delete_papers(request: BatchDeleteRequest) -> Dict[str, Any]:
     if not request.ids:
         raise HTTPException(status_code=400, detail="请先选择要删除的文献")
-    return papers.delete(request.ids)
+    return papers.trash(request.ids)
+
+
+# ---------------------------------------------------------------------------
+# 文献库：分组 / 收藏夹 / 回收站
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/library/folders")
+def list_library_folders(kind: str = "group") -> Dict[str, Any]:
+    _folder_kind(kind)
+    return {"kind": kind, "items": [folder.model_dump() for folder in store.list_folders(kind)]}
+
+
+@app.post("/api/library/folders")
+def create_library_folder(request: FolderRequest) -> Dict[str, Any]:
+    _folder_kind(request.kind)
+    try:
+        folder = store.create_folder(request.kind, request.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return folder.model_dump()
+
+
+@app.patch("/api/library/folders/{kind}/{folder_id}")
+def rename_library_folder(kind: str, folder_id: str, request: FolderRequest) -> Dict[str, Any]:
+    _folder_kind(kind)
+    try:
+        folder = store.rename_folder(kind, folder_id, request.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not folder:
+        raise HTTPException(status_code=404, detail="分组不存在")
+    return folder.model_dump()
+
+
+@app.delete("/api/library/folders/{kind}/{folder_id}")
+def delete_library_folder(kind: str, folder_id: str) -> Dict[str, Any]:
+    _folder_kind(kind)
+    if not store.delete_folder(kind, folder_id):
+        raise HTTPException(status_code=404, detail="分组不存在")
+    return {"deleted": 1}
+
+
+@app.get("/api/library/folders/{kind}/{folder_id}/papers")
+def list_folder_papers(kind: str, folder_id: str) -> Dict[str, Any]:
+    _folder_kind(kind)
+    ids = set(store.list_folder_doc_ids(kind, folder_id))
+    memberships = store.membership_map()
+    items = [_with_folders(doc, memberships) for doc in store.list_documents() if doc.id in ids]
+    return {"items": items, "total": len(items)}
+
+
+@app.post("/api/library/folders/{kind}/{folder_id}/papers")
+def add_folder_papers(kind: str, folder_id: str, request: FolderPaperRequest) -> Dict[str, Any]:
+    _folder_kind(kind)
+    if not request.ids:
+        raise HTTPException(status_code=400, detail="请先选择文献")
+    added = store.add_folder_docs(kind, folder_id, request.ids)
+    return {"added": added}
+
+
+@app.post("/api/library/folders/{kind}/{folder_id}/papers/remove")
+def remove_folder_papers(kind: str, folder_id: str, request: FolderPaperRequest) -> Dict[str, Any]:
+    _folder_kind(kind)
+    if not request.ids:
+        raise HTTPException(status_code=400, detail="请先选择文献")
+    return {"removed": store.remove_folder_docs(kind, folder_id, request.ids)}
+
+
+@app.get("/api/library/trash")
+def list_trash() -> Dict[str, Any]:
+    """回收站：返回剩余天数，到期只清理应用管理的记录与附件副本。"""
+    now = datetime.now().astimezone()
+    items = []
+    for document in store.list_deleted():
+        try:
+            deleted = datetime.fromisoformat(document.deleted_at)
+        except ValueError:
+            deleted = now
+        expires = deleted + timedelta(days=store.TRASH_DAYS)
+        days_left = max(0, math.ceil((expires - now).total_seconds() / 86400))
+        payload = _paper_payload(document)
+        payload.update({"expires_at": expires.isoformat(timespec="seconds"),
+                        "days_left": days_left})
+        items.append(payload)
+    return {"items": items, "total": len(items), "keep_days": store.TRASH_DAYS}
+
+
+@app.post("/api/library/trash/restore")
+def restore_trash(request: TrashRequest) -> Dict[str, Any]:
+    if not request.ids:
+        raise HTTPException(status_code=400, detail="请先选择要恢复的文献")
+    return papers.restore(request.ids)
+
+
+@app.post("/api/library/trash/empty")
+def empty_trash(request: TrashRequest) -> Dict[str, Any]:
+    ids = [document.id for document in store.list_deleted()] if request.all else request.ids
+    if not ids:
+        raise HTTPException(status_code=400, detail="回收站已经是空的")
+    return papers.purge(ids)
+
+
+@app.post("/api/library/trash/purge-expired")
+def purge_expired_trash() -> Dict[str, Any]:
+    return papers.purge_expired()
+
+
+# ---------------------------------------------------------------------------
+# 数据看板：真实使用事件，不编造指标
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/analytics/summary")
+def analytics(days: int = 7) -> Dict[str, Any]:
+    return store.analytics_summary(days)
+
+
+@app.post("/api/analytics/events")
+def record_event(request: EventRequest) -> Dict[str, Any]:
+    if request.kind not in store.EVENT_KINDS:
+        raise HTTPException(status_code=400, detail=f"未知事件类型：{request.kind}")
+    amount = request.amount
+    if request.kind == "page_active":
+        amount = max(0.0, min(float(amount or 0), 3600.0))
+    else:
+        amount = 1.0
+    store.record_event(request.kind, request.doc_id, amount)
+    return {"ok": True}
 
 
 @app.post("/api/papers/query-hints")
@@ -542,9 +768,13 @@ def analyze_gaps() -> Dict[str, Any]:
         raise HTTPException(status_code=400, detail="请先导入文献")
     topics = [topic.model_dump() for topic in store.list_topics()]
     gaps = algorithms.find_gaps([doc.model_dump() for doc in docs], topics)
+    existing = {gap.id for gap in store.list_gaps()}
     from .schemas import GapCandidate
     store.save_gaps([GapCandidate(**gap) for gap in gaps])
-    return {"count": len(gaps), "gaps": store.list_gaps()}
+    fresh = len({gap["id"] for gap in gaps} - existing)
+    if fresh:
+        store.record_event("gap_saved", amount=float(fresh))
+    return {"count": len(gaps), "new_count": fresh, "gaps": store.list_gaps()}
 
 
 @app.get("/api/gaps")

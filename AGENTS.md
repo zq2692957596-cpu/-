@@ -35,7 +35,10 @@ ui/
 $git = 'D:\Software\git\Git\cmd\git.exe'
 $p = 'D:\5、实习\专业实习\ui'
 
-# 运行测试（用 py 启动器，不要用 python）
+# 运行当前应用测试（根目录 backend/tests，用 py 启动器，不要用 python）
+Push-Location $p; py -m unittest discover -s backend/tests -t . -v; Pop-Location
+
+# 运行历史版本 v1.0 的测试
 Push-Location "$p\v1.0"; py -m unittest discover -s tests -v; Pop-Location
 
 # 查看状态
@@ -54,15 +57,16 @@ Push-Location "$p\v1.0"; py -m unittest discover -s tests -v; Pop-Location
 
 - Git：`D:\Software\git\Git\cmd\git.exe`；GitHub CLI：`C:\Program Files\GitHub CLI\gh.exe`；Python：`py` 启动器。
 - Node.js：本机未全局安装。项目内便携版在 `tools/node/node-v26.15.0-win-x64/`（已被 `.gitignore` 忽略），运行前端命令前把该目录临时加入 PATH：`$env:Path="$nodeDir;$env:Path"`，再用 `npm.cmd`。全局安装 Node LTS 后可忽略此条。
-- 前端开发：`cd frontend` → `npm install`（已装可跳过）→ `npm run dev`（`0.0.0.0:5173`）；构建 `npm run build`（`tsc -b && vite build`）。前端默认访问 `http://localhost:5174`。
+- 前端开发：`cd frontend` → `npm install`（已装可跳过）→ `npm run dev`（`0.0.0.0:5173`）；构建 `npm run build`（`tsc -b && vite build`）。前端访问 `http://localhost:5173`，默认请求后端 `http://localhost:5174`（可用 `VITE_API_BASE` 覆盖）。
 
-## 文献库模块（v1.1 起）
+## 文献库模块（v1.2 起）
 
 - 数据：`documents` 表通过 `store._migrate()` 增量加列（pdf/状态/编号/时间），**不改原有列与 id**；`seq` 仅新文献分配，展示为 `P001`。
-- PDF：落在 `backend/data/pdfs/<sha1>.pdf`（已 gitignore），库中只存相对路径；删除文献会同步删文件、剔除主题引用、给关联 gap 追加备注。
-- 服务：`backend/papers.py`（上传/解析/去重/补附件/删除/AI 分析）、`backend/literature.py`（OpenAlex→Crossref 公开检索、标题等值置顶、OA PDF 下载前校验公网地址）。
-- 接口：`/api/papers/*`，旧 `/api/documents/import` 保留（PDF 已改走文献库服务）。
-- 前端：`/papers`（三栏文献库）、`/papers/search`（在线检索导入）。
+- PDF：落在 `backend/data/pdfs/<sha1>.pdf`（已 gitignore），库中只存相对路径；删除文献只移入回收站（`deleted_at`），附件与分组/收藏关系保留 30 天，恢复后 PDF 仍可打开；到期或清空回收站时才删文件、剔除主题引用、给关联 gap 追加备注。
+- 服务：`backend/papers.py`（上传/解析/去重/补附件/回收站/恢复/清理/AI 分析）、`backend/literature.py`（OpenAlex→Crossref 公开检索、标题等值置顶、OA PDF 下载前校验公网地址）、`backend/store.py`（分组/收藏夹/事件/看板统计）。
+- 接口：`/api/papers/*`、`/api/library/folders*`、`/api/library/trash*`、`/api/analytics/*`、`/api/ai/chat`；旧 `/api/documents/import` 保留（PDF 已改走文献库服务）。旧 `/api/papers/{id}` 删除语义已改为软删除。
+- 前端：文献库合并为三个二级页面：`/papers`（文献导入，含在线检索、PDF 上传、本次导入、AI 对话）、`/papers/manage`（文献管理，含库内搜索、表格/列表视图、分组、收藏夹、回收站、详情编辑）、`/papers/dashboard`（数据看板，近 7/30 天真实事件与 AI 对话趋势）。侧栏「文献库」可展开/收起，深链自动展开并高亮；旧的 `Papers.tsx`、`PaperSearch.tsx`、`Library.tsx`、`Search.tsx` 已删除，旧 URL 不再有路由。
+- 使用事件：`import`、`upload`、`ai_chat`、`ai_analysis`、`gap_saved`、`page_active`（浏览器可见时计时，每 30 秒上报）。看板不补造数字。
 - 远程仓库：`https://github.com/zq2692957596-cpu/-.git`（私有，分支 `main`）。
 - 访问 GitHub 需经环境变量 `HTTP_PROXY` / `HTTPS_PROXY` 指定的代理（端口会变化，每次读取当前值）。
 - 大模型配置放仓库根目录 `.env`（模板 `.env.example`），由 `backend/ai.py` 读取；只对接 DeepSeek（变量前缀 `DEEPSEEK_*`，默认模型 `deepseek-flash`，综述可用 `DEEPSEEK_MODEL_HIGH` 指定 `deepseek-v4-pro`）。不接入 OpenAI：不引入 OpenAI SDK、不读取 `OPENAI_*`、不请求 `api.openai.com`。`DEEPSEEK_API_KEY` 不得提交，也不得出现在前端；缺失时依赖模型的操作提示「请先配置 DeepSeek」，文献库基础功能不受影响。

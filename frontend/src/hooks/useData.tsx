@@ -14,7 +14,6 @@ interface DataState {
   error: string
   refresh: () => Promise<void>
   loadDemo: () => Promise<void>
-  importFiles: (files: FileList) => Promise<string[]>
   runCluster: (n?: number) => Promise<void>
   runGaps: () => Promise<void>
 }
@@ -52,12 +51,6 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     try { await api.loadDemo(); await refresh() } finally { setLoading(false) }
   }, [refresh])
 
-  const importFiles = useCallback(async (files: FileList) => {
-    const result = await api.importFiles(files)
-    await refresh()
-    return result.errors as string[]
-  }, [refresh])
-
   const runCluster = useCallback(async (n = 8) => {
     setLoading(true)
     try { await api.cluster(n); await refresh() } finally { setLoading(false) }
@@ -68,7 +61,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     try { await api.analyzeGaps(); await refresh() } finally { setLoading(false) }
   }, [refresh])
 
-  return <Ctx.Provider value={{ documents, topics, gaps, nodes, links, trends, mode, loading, error, refresh, loadDemo, importFiles, runCluster, runGaps }}>
+  return <Ctx.Provider value={{ documents, topics, gaps, nodes, links, trends, mode, loading, error, refresh, loadDemo, runCluster, runGaps }}>
     {children}
   </Ctx.Provider>
 }

@@ -34,6 +34,7 @@ export interface Gap {
   doi: string
   match_count: number
   verification_note: string
+  created_at?: string
 }
 
 export interface GraphNode {
@@ -94,6 +95,16 @@ export interface AiInterpretResult {
   generated_at: string
 }
 
+export interface FolderRef {
+  id: string
+  name: string
+}
+
+export interface PaperFolders {
+  groups: FolderRef[]
+  collections: FolderRef[]
+}
+
 export interface Paper extends Document {
   seq: number | null
   label?: string
@@ -116,6 +127,72 @@ export interface Paper extends Document {
   deleted_at: string
   source_url: string
   analysis_basis: string
+  folders?: PaperFolders
+}
+
+export interface LibraryFolder {
+  id: string
+  name: string
+  kind: 'group' | 'collection'
+  created_at: string
+  count: number
+}
+
+export interface FolderListResponse {
+  kind: string
+  items: LibraryFolder[]
+}
+
+export interface TrashPaper extends Paper {
+  expires_at: string
+  days_left: number
+}
+
+export interface TrashResponse {
+  items: TrashPaper[]
+  total: number
+  keep_days: number
+}
+
+export interface AnalyticsDay {
+  day: string
+  documents: number
+  imports: number
+  chats: number
+  active_seconds: number
+}
+
+export interface AnalyticsSummary {
+  days: number
+  start: string
+  end: string
+  metrics: {
+    documents_new: number
+    imports: number
+    uploads: number
+    ai_chats: number
+    ai_analyses: number
+    gaps_saved: number
+    active_seconds: number
+    active_minutes: number
+  }
+  totals: {
+    documents: number
+    documents_with_pdf: number
+    documents_analyzed: number
+    documents_trashed: number
+    gaps: number
+    gaps_pending: number
+    groups: number
+    collections: number
+  }
+  trend: AnalyticsDay[]
+}
+
+export interface AiChatResult {
+  reply: string
+  model: string
+  documents: { id: string; label: string; title: string }[]
 }
 
 export interface PaperList {

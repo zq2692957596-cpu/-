@@ -55,7 +55,7 @@ th { font-weight: 600; color: var(--text-soft); font-size: 12px; letter-spacing:
 th:first-child, td:first-child { padding-left: 0; }
 
 /* ── 外壳：左侧经纱轨 ───────────────────────────── */
-.shell { display: grid; grid-template-columns: 232px 1fr; grid-template-rows: 56px 1fr; min-height: 100vh; }
+.shell { display: grid; grid-template-columns: 232px 1fr; grid-template-rows: 56px 1fr; height: 100vh; overflow: hidden; }
 .shell.collapsed { grid-template-columns: 68px 1fr; }
 
 .sidebar {
@@ -119,7 +119,7 @@ th:first-child, td:first-child { padding-left: 0; }
 .topbar .search { flex: 1 1 auto; width: auto; max-width: 520px; min-width: 0; }
 .topbar select { width: 132px; }
 
-.main { padding: 30px 34px 72px; overflow: auto; max-width: 1440px; width: 100%; }
+.main { padding: 30px 34px 72px; overflow: auto; max-width: 1440px; width: 100%; min-height: 0; }
 
 /* ── 版式原子 ─────────────────────────────────── */
 .eyebrow {
@@ -282,12 +282,12 @@ th:first-child, td:first-child { padding-left: 0; }
   .main { padding: 22px 18px 56px; }
 }
 @media (max-width: 760px) {
-  .shell, .shell.collapsed { display: flex; flex-direction: column; min-height: 100vh; }
+  .shell, .shell.collapsed { display: flex; flex-direction: column; height: auto; overflow: visible; min-height: 100vh; }
   .topbar { order: 1; flex-wrap: wrap; height: auto; padding: 10px 14px; gap: 8px; }
   .topbar .search { max-width: none; }
   .topbar select { width: 104px; }
   .sidebar { order: 2; border-right: none; border-bottom: 1px solid var(--line); }
-  .main { order: 3; }
+  .main { order: 3; overflow: visible; }
   .shell.collapsed .sidebar { display: none; }
   .draft h1, .hero h1 { font-size: 26px; }
 }
@@ -313,8 +313,8 @@ th:first-child, td:first-child { padding-left: 0; }
 .library-table td:nth-child(11) { white-space: nowrap; max-width: none; }
 .library-table th { color: var(--text-soft); font-weight: 600; font-size: 11.5px; letter-spacing: .04em; }
 .library-table tbody tr:hover { background: color-mix(in srgb, var(--paper) 60%, transparent); }
-.library-table .link-title { cursor: pointer; border: 0; background: none; padding: 0; text-align: left; color: var(--text); font: inherit; }
-.library-table .link-title:hover { border-bottom: 1px solid var(--accent); }
+.library-table .link-title, .paper-card .link-title { cursor: pointer; border: 0; background: none; padding: 0; text-align: left; color: var(--text); font: inherit; }
+.library-table .link-title:hover, .paper-card .link-title:hover { border-bottom: 1px solid var(--accent); }
 .status-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 6px; background: var(--line); }
 .status-dot.ok { background: var(--sage); }
 .status-dot.warn { background: var(--accent); }
@@ -342,4 +342,93 @@ th:first-child, td:first-child { padding-left: 0; }
   .library-cats { flex-direction: row; overflow-x: auto; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
   .library-cats button { border-left: 0; border-bottom: 2px solid transparent; white-space: nowrap; }
   .library-cats button.active { border-left: 0; border-bottom-color: var(--accent); background: transparent; }
+}
+
+/* ── 文献库二级导航 ───────────────────────────── */
+.nav-parent { display: flex; align-items: center; }
+.nav-parent > a { flex: 1 1 auto; min-width: 0; }
+.nav-parent.in-section > a { font-weight: 600; }
+.nav-toggle { border: 0; background: transparent; padding: 2px 6px; font-size: 10px; color: var(--text-soft); line-height: 1.4; }
+.nav-toggle:hover { color: var(--text); }
+.nav-sub { display: flex; flex-direction: column; }
+.nav-sub a.sub { padding: 5px 10px 5px 22px; font-size: 13px; color: var(--text-soft); }
+.nav-sub a.sub:hover { color: var(--text); }
+.nav-sub a.sub.active { color: var(--text); font-weight: 600; border-left-color: var(--accent); background: var(--paper); }
+.shell.collapsed .nav-sub { display: none; }
+
+/* 复选框保持原生尺寸，不被全局 input 宽度拉满 */
+input[type="checkbox"], input[type="radio"] { width: auto; padding: 0; margin: 0; accent-color: var(--accent); }
+
+/* ── 文献导入 ─────────────────────────────────── */
+.lit-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; align-items: start; }
+.session-list { display: flex; flex-direction: column; }
+.session-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1.3fr);
+  gap: 10px; align-items: baseline;
+  padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 12.8px;
+}
+.session-row:last-child { border-bottom: none; }
+.session-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* AI 对话 */
+.chat { display: flex; flex-direction: column; }
+.chat-log {
+  max-height: 360px; overflow-y: auto; padding: 8px 0;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.chat-msg { font-size: 13px; line-height: 1.75; white-space: pre-wrap; padding: 8px 10px; }
+.chat-msg.user { background: color-mix(in srgb, var(--accent) 8%, var(--paper)); border-left: 2px solid var(--accent); }
+.chat-msg.assistant { background: color-mix(in srgb, var(--paper) 70%, transparent); border-left: 2px solid var(--line); }
+.chat-suggest {
+  display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line);
+  background: transparent; padding: 6px 0; font-size: 12.5px; color: var(--text-soft);
+}
+.chat-suggest:hover { color: var(--text); }
+.chat-input { display: flex; gap: 8px; align-items: flex-end; margin-top: 10px; }
+.chat-input textarea { flex: 1 1 auto; min-width: 0; }
+
+/* ── 文献管理：视图、分组、详情 ─────────────────── */
+.view-switch { display: inline-flex; border: 1px solid var(--line); }
+.view-switch button { border: 0; border-right: 1px solid var(--line); padding: 5px 12px; background: var(--paper); font-size: 12.5px; }
+.view-switch button:last-child { border-right: 0; }
+.view-switch button.active { background: var(--accent); color: var(--paper); }
+.folder-list { display: flex; flex-direction: column; gap: 2px; }
+.folder-row { display: flex; align-items: center; gap: 4px; padding: 3px 4px 3px 8px; border-left: 2px solid transparent; }
+.folder-row.active { border-left-color: var(--accent); background: color-mix(in srgb, var(--paper) 70%, transparent); }
+.folder-name {
+  flex: 1 1 auto; min-width: 0; text-align: left; border: 0; background: none; padding: 2px 0;
+  font: inherit; font-size: 12.8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.folder-op { border: 0; background: none; padding: 0 3px; font-size: 11px; color: var(--text-soft); }
+.folder-op:hover { color: var(--madder); }
+.folder-checks { display: flex; flex-direction: column; gap: 4px; }
+.folder-checks label { display: flex; gap: 6px; align-items: center; }
+.paper-cards { display: flex; flex-direction: column; }
+.paper-card {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px; align-items: start; padding: 12px 0; border-bottom: 1px solid var(--line);
+}
+.paper-card.active { background: color-mix(in srgb, var(--paper) 70%, transparent); }
+.paper-card-main { min-width: 0; }
+.batch-groups { flex: 1 1 100%; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 6px; }
+.batch-groups select { width: auto; flex: 0 1 auto; min-width: 96px; }
+
+/* ── 数据看板 ─────────────────────────────────── */
+.metric-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px;
+  background: var(--line); border: 1px solid var(--line); margin-bottom: 8px;
+}
+.metric { background: var(--paper); padding: 16px 18px; display: flex; flex-direction: column; gap: 2px; }
+.metric strong { font-size: 24px; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.metric-label { font-size: 11.5px; letter-spacing: 0.06em; color: var(--text-soft); }
+
+@media (max-width: 1100px) {
+  .lit-grid { grid-template-columns: 1fr; }
+  .metric-grid { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 860px) {
+  .metric-grid { grid-template-columns: 1fr; }
+  .session-row { grid-template-columns: auto minmax(0, 1fr); }
 }

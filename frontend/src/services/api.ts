@@ -1,4 +1,4 @@
-import type { AiInterpretResult, AiModel, AiReviewResult, AiStatus, Document, Gap, GraphLink, GraphNode, Paper, PaperList, PaperSearchResponse, PaperSearchResult, Topic, TrendSeries } from '../types'
+import type { AiChatResult, AiInterpretResult, AiModel, AiReviewResult, AiStatus, AnalyticsSummary, Document, FolderListResponse, Gap, GraphLink, GraphNode, LibraryFolder, Paper, PaperList, PaperSearchResponse, PaperSearchResult, Topic, TrashResponse, TrendSeries } from '../types'
 
 const BASE = import.meta.env.VITE_API_BASE || 'http://localhost:5174'
 
@@ -40,11 +40,6 @@ export const api = {
     method: 'PATCH', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ status, note }),
   }),
-  importFiles: async (files: FileList) => {
-    const form = new FormData()
-    Array.from(files).forEach(file => form.append('files', file))
-    return request<any>('/api/documents/import', { method: 'POST', body: form })
-  },
 
   // ---- 文献库 ----
   papers: (params: { q?: string; category?: string; sort?: string; page?: number; page_size?: number } = {}) => {
@@ -98,4 +93,49 @@ export const api = {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ query_type: 'natural', query }),
   }),
+
+  // ---- 分组 / 收藏夹 / 回收站 ----
+  folders: (kind: 'group' | 'collection') => request<FolderListResponse>(`/api/library/folders?kind=${kind}`),
+  createFolder: (kind: 'group' | 'collection', name: string) => request<LibraryFolder>('/api/library/folders', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind, name }),
+  }),
+  renameFolder: (kind: 'group' | 'collection', id: string, name: string) => request<LibraryFolder>(`/api/library/folders/${kind}/${id}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  }),
+  deleteFolder: (kind: 'group' | 'collection', id: string) => request<any>(`/api/library/folders/${kind}/${id}`, { method: 'DELETE' }),
+  folderPapers: (kind: 'group' | 'collection', id: string) => request<{ items: Paper[]; total: number }>(`/api/library/folders/${kind}/${id}/papers`),
+  addFolderPapers: (kind: 'group' | 'collection', id: string, ids: string[]) => request<any>(`/api/library/folders/${kind}/${id}/papers`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  }),
+  removeFolderPapers: (kind: 'group' | 'collection', id: string, ids: string[]) => request<any>(`/api/library/folders/${kind}/${id}/papers/remove`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  }),
+  trash: () => request<TrashResponse>('/api/library/trash'),
+  restoreTrash: (ids: string[]) => request<{ restored: number; documents: Paper[] }>('/api/library/trash/restore', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  }),
+  emptyTrash: (all = false, ids: string[] = []) => request<any>('/api/library/trash/empty', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ all, ids }),
+  }),
+  purgeExpiredTrash: () => request<any>('/api/library/trash/purge-expired', { method: 'POST' }),
+
+  // ---- 数据看板 ----
+  analytics: (days: number) => request<AnalyticsSummary>(`/api/analytics/summary?days=${days}`),
+  recordEvent: (kind: string, amount = 1, docId = '') => request<{ ok: boolean }>('/api/analytics/events', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind, amount, doc_id: docId }), keepalive: true,
+  }),
+
+  // ---- AI 对话 ----
+  aiChat: (message: string, history: { role: string; content: string }[] = [], docIds: string[] = []) =>
+    request<AiChatResult>('/api/ai/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, history, doc_ids: docIds }),
+    }),
 }

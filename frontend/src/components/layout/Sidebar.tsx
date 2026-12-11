@@ -1,25 +1,67 @@
-import { NavLink } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { NavLink, useLocation, useNavigate } from 'react-router-dom'
+
+const libraryItems: [string, string][] = [
+  ['/papers', '文献导入'],
+  ['/papers/manage', '文献管理'],
+  ['/papers/dashboard', '数据看板'],
+]
 
 const groups = [
-  { name: '研究空间', items: [['/', '研究工作台'], ['/papers', '文献库'], ['/papers/search', '在线文献检索'], ['/search', '智能文献检索'], ['/library', '文献管理']] },
   { name: '分析与发现', items: [['/clustering', '文献主题聚类'], ['/graph', '知识图谱'], ['/trends', '文献发表趋势'], ['/gaps', '研究空白发现']] },
   { name: '科研写作', items: [['/review', '文献综述生成'], ['/citations', '引用核验']] },
   { name: '其他', items: [['/settings', '项目设置'], ['/help', '帮助与分析方法说明']] },
 ]
 
 export default function Sidebar({ collapsed }: { collapsed: boolean }) {
+  const location = useLocation()
+  const navigate = useNavigate()
+  const inLibrary = location.pathname.startsWith('/papers')
+  const [open, setOpen] = useState(inLibrary)
+
+  useEffect(() => {
+    if (inLibrary) setOpen(true)
+  }, [inLibrary])
+
   return <aside className="sidebar">
     <div className="brand">
       K04
       <span className="brand-mark">纺织文献研究台</span>
     </div>
+
+    <div className="group">研究空间</div>
+    <nav>
+      <NavLink to="/" end title="研究工作台" className={({ isActive }) => isActive ? 'active' : ''}>
+        <span className="label">研究工作台</span>{collapsed ? '·' : ''}
+      </NavLink>
+
+      <div className={`nav-parent${inLibrary ? ' in-section' : ''}`}>
+        <NavLink to="/papers" end title="文献库" className={({ isActive }) => isActive ? 'active' : ''}>
+          <span className="label">文献库</span>{collapsed ? '·' : ''}
+        </NavLink>
+        {!collapsed && <button className="nav-toggle" aria-label={open ? '收起文献库' : '展开文献库'}
+          aria-expanded={open}
+          onClick={() => { if (inLibrary) setOpen(!open); else { setOpen(true); navigate('/papers') } }}>
+          {open ? '▾' : '▸'}
+        </button>}
+      </div>
+
+      {open && !collapsed && <div className="nav-sub">
+        {libraryItems.map(([path, label]) => <NavLink key={path} to={path} end={path === '/papers'}
+          title={label} className={({ isActive }) => isActive ? 'active sub' : 'sub'}>
+          <span className="label">{label}</span>
+        </NavLink>)}
+      </div>}
+    </nav>
+
     {groups.map(group => <div key={group.name}>
       <div className="group">{group.name}</div>
-      <nav>{group.items.map(([path, label]) => <NavLink key={path} to={path} end={path === '/' || path === '/papers'} title={label}
+      <nav>{group.items.map(([path, label]) => <NavLink key={path} to={path} title={label}
         className={({ isActive }) => isActive ? 'active' : ''}>
         <span className="label">{label}</span>{collapsed ? '·' : ''}
       </NavLink>)}</nav>
     </div>)}
+
     <div className="rail-foot">所有引用与线索均需人工核验后才可写入综述。</div>
   </aside>
 }

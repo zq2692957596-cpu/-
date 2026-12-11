@@ -264,15 +264,27 @@ class DeleteTest(PaperTestBase):
         self.second_id = second["document"]["id"]
         self.first_file = store.DATA_DIR / first["document"]["pdf_path"]
 
-    def test_single_delete_removes_row_and_file(self) -> None:
+    def test_single_delete_moves_to_trash_and_keeps_file(self) -> None:
         response = self.client.delete(f"/api/papers/{self.first_id}")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["files_removed"], 1)
+        self.assertEqual(response.json()["deleted"], 1)
+        # 软删除：库里查不到，但回收站能查到，附件仍在
         self.assertIsNone(store.get_document(self.first_id))
-        self.assertFalse(self.first_file.exists())
+        self.assertIsNotNone(store.find_deleted(self.first_id))
+        self.assertTrue(self.first_file.exists())
         self.assertIsNotNone(store.get_document(self.second_id))
 
-    def test_batch_delete_cleans_topics_and_gaps(self) -> None:
+    def test_restore_from_trash_keeps_pdf_readable(self) -> None:
+        self.client.delete(f"/api/papers/{self.first_id}")
+        # 回收站期间附件仍可预览
+        self.assertEqual(self.client.get(f"/api/papers/{self.first_id}/pdf").status_code, 200)
+        response = self.client.post("/api/library/trash/restore", json={"ids": [self.first_id]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["restored"], 1)
+        self.assertIsNotNone(store.get_document(self.first_id))
+        self.assertEqual(self.client.get(f"/api/papers/{self.first_id}/pdf").status_code, 200)
+
+    def test_batch_delete_keeps_refs_until_purge(self) -> None:
         from backend.schemas import GapCandidate, Topic
 
         store.save_topics([Topic(id="t1", label="主题", count=2, keywords=[],
@@ -281,12 +293,21 @@ class DeleteTest(PaperTestBase):
                                       source_doc_id=self.first_id, source_title="Delete me")])
         response = self.client.post("/api/papers/batch-delete", json={"ids": [self.first_id, self.second_id]})
         self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertEqual(payload["deleted"], 2)
+        self.assertEqual(response.json()["deleted"], 2)
         self.assertEqual(len(store.list_documents()), 0)
-        topic = store.list_topics()[0]
-        self.assertEqual(topic.representative_docs, [])
-        self.assertIn("来源文献已删除", store.list_gaps()[0].verification_note)
+        self.assertEqual(len(store.list_deleted()), 2)
+        # 回收站期间保留主题引用与线索备注，恢复后仍然一致
+        self.assertEqual(store.list_topics()[0].representative_docs, [self.first_id])
+        self.assertNotIn("来源文献已删除", store.list_gaps()[0].verification_note)
+
+        # 清空回收站后才真正删文件并清理引用
+        emptied = self.client.post("/api/library/trash/empty", json={"all": True})
+        self.assertEqual(emptied.status_code, 200)
+        self.assertEqual(emptied.json()["purged"], 2)
+        self.assertEqual(emptied.json()["files_removed"], 2)
+        self.assertEqual(store.list_topics()[0].representative_docs, [])
+        self.assertIn("回收站", store.list_gaps()[0].verification_note)
+        self.assertEqual(store.list_deleted(), [])
 
     def test_batch_delete_requires_ids(self) -> None:
         self.assertEqual(self.client.post("/api/papers/batch-delete", json={"ids": []}).status_code, 400)

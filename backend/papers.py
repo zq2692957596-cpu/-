@@ -3,7 +3,7 @@
 约定：
 - PDF 只存文件系统（backend/data/pdfs/），数据库只存相对路径与哈希；
 - 元数据以解析结果和真实检索结果为准，缺项留空并记入 missing_fields，由用户补录；
-- 删除文献时同步删除 PDF 文件，并清理主题引用、标注关联线索。
+- 删除文献先移入回收站（保留 30 天），到期或清空时才删除附件并清理主题引用、标注关联线索。
 """
 from __future__ import annotations
 
@@ -523,28 +523,50 @@ def update_metadata(doc_id: str, changes: Dict[str, Any]) -> Dict[str, Any]:
     return {"document": updated.model_dump() if updated else None, "warnings": warnings}
 
 
-def delete(ids: Iterable[str]) -> Dict[str, Any]:
-    """删除文献：先记录文件路径，再删库，最后删文件并清理关联，保证不产生孤儿文件。"""
-    targets = [store.get_document(doc_id) for doc_id in ids]
-    targets = [doc for doc in targets if doc]
-    if not targets:
-        return {"deleted": 0, "files_removed": 0, "gaps_flagged": 0}
+def _document_payload(document: Document) -> Dict[str, Any]:
+    payload = document.model_dump()
+    payload["label"] = document.label
+    return payload
 
+
+def _collect_pdfs(documents: Iterable[Document]) -> List[Path]:
     files: List[Path] = []
-    for document in targets:
+    for document in documents:
         try:
             path = pdf_abs_path(document)
         except PaperError:
             path = None
         if path:
             files.append(path)
+    return files
 
-    removed = store.delete_papers([doc.id for doc in targets])
-    store.detach_topic_refs([doc.id for doc in targets])
-    flagged = store.flag_gaps_for_deleted_docs(
-        [doc.id for doc in targets], "来源文献已删除，线索需重新核验"
-    )
 
+def trash(ids: Iterable[str]) -> Dict[str, Any]:
+    """移入回收站：只打删除标记，PDF 与分组/收藏关系原样保留，恢复后仍可打开。"""
+    moved = store.trash_papers(ids)
+    return {
+        "deleted": len(moved),
+        "trashed": len(moved),
+        "files_removed": 0,
+        "documents": [_document_payload(doc) for doc in moved],
+    }
+
+
+def restore(ids: Iterable[str]) -> Dict[str, Any]:
+    restored = store.restore_papers(ids)
+    return {
+        "restored": len(restored),
+        "documents": [_document_payload(doc) for doc in restored],
+    }
+
+
+def _cleanup_removed(documents: List[Document], note: str) -> Dict[str, Any]:
+    """彻底删除后的收尾：删附件、清主题引用、给关联线索补备注。"""
+    files = _collect_pdfs(documents)
+    ids = [doc.id for doc in documents]
+    store.delete_papers(ids)
+    store.detach_topic_refs(ids)
+    flagged = store.flag_gaps_for_deleted_docs(ids, note)
     files_removed = 0
     for path in files:
         try:
@@ -552,7 +574,26 @@ def delete(ids: Iterable[str]) -> Dict[str, Any]:
             files_removed += 1
         except OSError:
             pass
-    return {"deleted": len(removed), "files_removed": files_removed, "gaps_flagged": flagged}
+    return {"files_removed": files_removed, "gaps_flagged": flagged}
+
+
+def purge(ids: Iterable[str]) -> Dict[str, Any]:
+    """彻底删除回收站中的指定记录（清空回收站）。"""
+    targets = [store.find_deleted(doc_id) for doc_id in ids]
+    targets = [doc for doc in targets if doc]
+    if not targets:
+        return {"purged": 0, "files_removed": 0, "gaps_flagged": 0}
+    outcome = _cleanup_removed(targets, "来源文献已从回收站清除，线索需重新核验")
+    return {"purged": len(targets), **outcome}
+
+
+def purge_expired(days: int = store.TRASH_DAYS) -> Dict[str, Any]:
+    """清理超过保留期的回收站记录，只动应用管理的记录与附件副本。"""
+    expired = store.purge_expired(days)
+    if not expired:
+        return {"purged": 0, "files_removed": 0, "gaps_flagged": 0}
+    outcome = _cleanup_removed(expired, "来源文献已超出回收站保留期，线索需重新核验")
+    return {"purged": len(expired), **outcome}
 
 
 def remove_pdf(doc_id: str) -> Document:

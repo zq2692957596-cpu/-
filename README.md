@@ -29,7 +29,7 @@ Python 3.10+ · FastAPI · React · SQLite · scikit-learn · PyMuPDF/pdfplumber
 
 | 路径 | 说明 |
 |---|---|
-| `frontend/` | React + TypeScript + Vite 前端，11 个独立路由、三套莫兰迪主题、学术编辑式布局 |
+| `frontend/` | React + TypeScript + Vite 前端，12 个独立路由、三套莫兰迪主题、学术编辑式布局；文献库含「文献导入 / 文献管理 / 数据看板」三个二级页面 |
 | `backend/` | FastAPI 后端，统一数据模型与 SQLite 持久化，提供文献导入、聚类、图谱、趋势、空白候选、综述素材、人工核验接口 |
 | `docs/DESIGN_SYSTEM.md` | 设计 Token、排版、图表与图谱规范 |
 | `docs/DEVELOPMENT_PLAN.md` | 分阶段开发计划与当前状态 |
@@ -54,7 +54,7 @@ cd frontend && npm install && npm run dev
 
 大模型默认使用 DeepSeek：复制 `.env.example` 为仓库根目录 `.env`，填写 `DEEPSEEK_API_KEY` 后重启后端；可用 `DEEPSEEK_MODEL`（默认 `deepseek-flash`）与 `DEEPSEEK_MODEL_HIGH`（如 `deepseek-v4-pro`，综述初稿优先使用）调整模型。密钥只在后端读取，不出现在前端。
 
-**已实现**：CSV/PDF 真实解析、统一数据模型、TF-IDF+KMeans 摘要聚类（可复现）、关键词共现二维图谱、年度趋势、候选研究线索提取与人工核验、综述素材 Markdown 生成与下载、大模型综述初稿与单篇摘要解读（DeepSeek，需自填密钥）、文献库（PDF 拖拽/按钮批量导入、自动解析、DOI/标题/内容哈希去重、仅题录与未提取文本状态、补附件、三栏管理、批量分析与删除、PDF 预览与下载、AI 分析入库）、在线检索导入（OpenAlex/Crossref，DeepSeek 辅助扩展检索词）、演示/真实模式区分、三主题切换、空状态与错误反馈。
+**已实现**：CSV/PDF 真实解析、统一数据模型、TF-IDF+KMeans 摘要聚类（可复现）、关键词共现二维图谱、年度趋势、候选研究线索提取与人工核验、综述素材 Markdown 生成与下载、大模型综述初稿与单篇摘要解读（DeepSeek，需自填密钥）、文献库（PDF 拖拽/按钮批量导入、自动解析、DOI/标题/内容哈希去重、仅题录与未提取文本状态、补附件、表格/列表两种视图、分组与收藏夹、回收站 30 天可恢复、批量分析与删除、PDF 预览与下载、AI 分析入库）、在线检索导入合并进「文献导入」（OpenAlex/Crossref，DeepSeek 辅助扩展检索词）、文献库 AI 对话（只依据库内文献回答）、数据看板（近 7/30 天新增文献、导入、AI 分析、首次保存的研究空白、AI 对话趋势与页面活跃时长，全部来自真实事件）、演示/真实模式区分、三主题切换、空状态与错误反馈。
 
 **未实现**：Semantic Scholar 检索、DOI 引文核验流程、BERTopic 接入、Obsidian 同步；相关页面明确标注，不使用虚构结果冒充。
 

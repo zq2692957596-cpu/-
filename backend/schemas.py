@@ -69,6 +69,17 @@ class GapCandidate(BaseModel):
     doi: str = ""
     match_count: int = 0
     verification_note: str = ""
+    created_at: str = ""
+
+
+class LibraryFolder(BaseModel):
+    """文献分组与收藏夹共用结构，kind 区分来源表。"""
+
+    id: str
+    name: str
+    kind: str = "group"
+    created_at: str = ""
+    count: int = 0
 
 
 class GraphNode(BaseModel):

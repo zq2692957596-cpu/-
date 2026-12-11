@@ -15,7 +15,7 @@ export default function Dashboard() {
 
   const startSearch = () => {
     const query = question.trim()
-    navigate(query ? `/search?q=${encodeURIComponent(query)}` : '/search')
+    navigate(query ? `/papers/manage?q=${encodeURIComponent(query)}` : '/papers/manage')
   }
 
   return <div>
@@ -109,14 +109,14 @@ export default function Dashboard() {
           <p className="small">{documents.length
             ? `${incomplete} 篇缺少 DOI、年份或作者。引用前需要补全，否则核验无法定位原文。`
             : '文献库为空，先导入 PDF 或从 OpenAlex 检索。'}</p>
-          <Link className="small" to="/library">打开文献库</Link>
+          <Link className="small" to="/papers/manage">打开文献库</Link>
         </section>
 
         <section className="section">
           <div className="section-head"><h2>最新导入</h2></div>
           {documents.length ? documents.slice(0, 5).map(doc => <div className="doc-line" key={doc.id}>
             <span className="doc-year">{doc.year ?? '待补'}</span>
-            <Link className="doc-title" to={`/library?doc=${doc.id}`}>{doc.title}</Link>
+            <Link className="doc-title" to={`/papers/manage?doc=${doc.id}`}>{doc.title}</Link>
           </div>) : <div className="empty">导入第一篇文献后会显示在这里。</div>}
         </section>
       </aside>
