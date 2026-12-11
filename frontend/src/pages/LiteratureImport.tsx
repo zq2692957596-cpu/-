@@ -59,6 +59,16 @@ export default function LiteratureImport() {
   }, [])
 
   useEffect(() => {
+    if (params.get('focus') !== 'search') return
+    // 首页「文献检索」卡片进入后定位到现有检索区
+    const timer = window.setTimeout(() => {
+      inputRef.current?.focus()
+      inputRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }, 80)
+    return () => window.clearTimeout(timer)
+  }, [params])
+
+  useEffect(() => {
     const initial = params.get('q')
     if (initial) {
       const requested = params.get('type') || ''

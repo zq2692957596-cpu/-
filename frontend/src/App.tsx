@@ -5,6 +5,7 @@ import Clustering from './pages/Clustering'
 import Graph from './pages/Graph'
 import Trends from './pages/Trends'
 import Gaps from './pages/Gaps'
+import Knowledge from './pages/Knowledge'
 import Review from './pages/Review'
 import LiteratureImport from './pages/LiteratureImport'
 import LiteratureManage from './pages/LiteratureManage'
@@ -24,6 +25,7 @@ export default function App() {
       <Route path="/graph" element={<Graph />} />
       <Route path="/trends" element={<Trends />} />
       <Route path="/gaps" element={<Gaps />} />
+      <Route path="/knowledge" element={<Knowledge />} />
       <Route path="/review" element={<Review />} />
       <Route path="/citations" element={<Citations />} />
       <Route path="/settings" element={<Settings />} />

@@ -256,7 +256,7 @@ export default function Dashboard() {
 
   const openQuickEntry = (id: 'search' | 'compare' | 'gaps') => {
     if (id === 'search') {
-      navigate('/papers')
+      navigate('/papers?focus=search')
     } else if (id === 'compare') {
       navigate('/papers/manage?guide=compare')
     } else {

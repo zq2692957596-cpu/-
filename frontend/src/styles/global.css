@@ -404,7 +404,9 @@ th:first-child, td:first-child { padding-left: 0; }
 
 /* ── 文献库二级导航 ───────────────────────────── */
 .nav-parent { display: flex; align-items: center; }
-.nav-parent > a { flex: 1 1 auto; min-width: 0; }
+.nav-parent > a { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.nav-chevron { margin-left: auto; flex: 0 0 auto; color: var(--grape); }
+.nav-parent > a[aria-expanded] { font-weight: 600; }
 /* 子菜单可见时只高亮具体页面；子菜单收起或外壳折叠时，由「文献库」父项代表当前所在位置 */
 .nav-parent.in-section > a { font-weight: 600; }
 .sidebar nav:has(.nav-sub) .nav-parent.in-section > a.active { background: transparent; border-left-color: transparent; }
