@@ -525,6 +525,12 @@ th:first-child, td:first-child { padding-left: 0; }
   .home-quick { grid-template-columns: minmax(0, 1fr); margin-top: 18px; }
   .feed-grid { grid-template-columns: minmax(0, 1fr); }
   .home { max-width: none; }
+  /* 分类检索：字段下拉与输入框换行，工具栏按钮保持完整可见 */
+  .lib-search-top { flex-wrap: wrap; }
+  .lib-search-top .search-field { flex: 1 1 100%; }
+  .lib-search-tools .search-submit { margin-left: auto; }
+  /* 文献管理：筛选栏折叠后列表占满宽度 */
+  .library-layout.filters-collapsed { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
   /* 手机上优先保留“真实分析/演示模式”标识，配色方案切换让位 */
@@ -532,6 +538,15 @@ th:first-child, td:first-child { padding-left: 0; }
   .home-ask { padding: 8px 10px 8px 12px; border-radius: var(--radius-input); }
   .home-tools { gap: 4px; }
   .home-plus-btn, .home-search-btn { width: 34px; height: 34px; }
+  /* 分类检索：字段与关键词各占一行，工具栏按钮完整可见 */
+  .lib-search-top { flex-direction: column; align-items: stretch; }
+  .lib-search-top .search-field { flex: 1 1 auto; }
+  .lib-search-top .year-field { flex: 1 1 0; width: auto; }
+  .lib-search-tools { gap: 2px; }
+  .lib-search-tools .search-submit { margin-left: auto; }
+  /* 动态卡片操作区与详情面板在窄屏下不溢出 */
+  .feed-actions { gap: 6px; }
+  .feed-detail { width: 100vw; }
 }
 
 /* 文献库：左侧分类 + 中间列表 + 右侧详情 */
