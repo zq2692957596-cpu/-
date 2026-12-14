@@ -271,8 +271,14 @@ def build_graph(documents: List[Dict[str, Any]], topics: List[Dict[str, Any]]) -
                             for a in top_words], dtype=float)
         distance = 1.0 / (1.0 + weights)
         np.fill_diagonal(distance, 0.0)
-        coords = MDS(n_components=2, dissimilarity="precomputed", random_state=42,
-                     normalized_stress=False).fit_transform(distance)
+        # sklearn >= 1.4 移除 dissimilarity，改用 metric；旧版本回退到 dissimilarity
+        kwargs = dict(n_components=2, random_state=42, normalized_stress=False)
+        try:
+            coords = MDS(metric="precomputed", **kwargs).fit_transform(distance)
+        except TypeError:
+            coords = MDS(dissimilarity="precomputed", **{
+                k: v for k, v in kwargs.items() if k != "normalized_stress"
+            }).fit_transform(distance)
     else:
         coords = np.array([[i * 2.0, 0.0] for i in range(n)])
 
