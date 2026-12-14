@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from . import ai, algorithms, feed, literature, papers, store
@@ -761,6 +761,17 @@ def feed_refresh(request: FeedRefreshRequest) -> Dict[str, Any]:
         return feed.refresh_for_request(request.topic)
     except literature.LiteratureError as exc:
         raise _literature_http_error(exc) from exc
+
+
+@app.get("/api/feed/graphical-abstract")
+def feed_graphical_abstract(doi: str = "") -> Response:
+    """同源交付已核验的图文摘要图片，避免来源站禁止外链或浏览器拦截。"""
+    try:
+        data, content_type = feed.fetch_graphical_image(doi)
+    except feed.FeedError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(content=data, media_type=content_type,
+                    headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/api/feed/takeaway")

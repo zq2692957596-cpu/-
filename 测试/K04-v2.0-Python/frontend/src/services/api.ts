@@ -1,7 +1,8 @@
 import type { AnalysisAction, Entry, EntryInput, EntryKind, Finding, PdfPage } from '../types/workspace'
 import type { AiChatResult, AiInterpretResult, AiModel, AiReviewResult, AiStatus, AnalyticsSummary, Document, FeedRefreshResult, FeedResponse, FeedTakeawayResult, FolderListResponse, Gap, GraphLink, GraphNode, LibraryFolder, Paper, PaperList, PaperSearchResponse, PaperSearchResult, Topic, TrashResponse, TrendSeries } from '../types'
 
-const BASE = import.meta.env.VITE_API_BASE || 'http://localhost:5174'
+// 开发模式仍请求独立的 5174 后端；单端口打包后走同源 5187，避免写死端口
+const BASE = import.meta.env.VITE_API_BASE || (import.meta.env.DEV ? 'http://localhost:5174' : '')
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
@@ -81,6 +82,10 @@ export const api = {
   },
   paper: (id: string) => request<Paper>(`/api/papers/${id}`),
   paperPdfUrl: (id: string, download = false) => `${BASE}/api/papers/${id}/pdf${download ? '?download=1' : ''}`,
+  // 同源资源（如图文摘要代理接口）由后端返回根相对路径，需拼上 API 基址后再交给浏览器加载
+  assetUrl: (path: string) => /^(?:https?:|data:|blob:)/i.test(path)
+    ? path
+    : `${BASE}${path.startsWith('/') ? '' : '/'}${path}`,
   uploadPapers: async (files: File[], keepDuplicate = false) => {
     const form = new FormData()
     files.forEach(file => form.append('files', file))

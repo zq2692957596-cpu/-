@@ -13,7 +13,7 @@ export default function Sidebar({ collapsed, expand }: { collapsed: boolean; exp
   }, [pathname, current])
 
   return <aside className="sidebar">
-    <div className="brand">K04<span className="brand-mark">纺织文献研究台</span></div>
+    <div className="brand"><span className="brand-name">Light</span><span className="brand-tagline">Illuminate the Unknown.</span></div>
     <nav aria-label="研究空间">
       <NavLink to={home.path} end title={home.label} aria-label={home.label} className="workspace-menu">
         <HomeIcon size={17} /><span className="label">{home.label}</span>
@@ -32,7 +32,12 @@ export default function Sidebar({ collapsed, expand }: { collapsed: boolean; exp
             {!collapsed && <ChevronDown size={15} className={visible ? 'expanded' : ''} />}
           </button>
           {visible && <div className="nav-sub">
-            {group.pages.map(page => <NavLink key={page.path} to={page.path} end className="sub">{page.label}</NavLink>)}
+            {group.pages.map(page => {
+              const PageIcon = page.icon
+              return <NavLink key={page.path} to={page.path} end className="sub">
+                {PageIcon && <PageIcon size={14} />}{page.label}
+              </NavLink>
+            })}
           </div>}
         </div>
       })}

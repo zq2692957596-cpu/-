@@ -49,7 +49,7 @@ export default function AiChatPanel({ docIds = [] }: { docIds?: string[] }) {
 
   return <div className="panel chat">
     <div className="row" style={{ marginBottom: 8 }}>
-      <h3 style={{ margin: 0, border: 0, padding: 0 }}>AI 对话</h3>
+      <h3 style={{ margin: 0, border: 0, padding: 0 }}>问问 Light</h3>
       <span className="spacer" />
       <span className={`status-dot ${configured ? 'ok' : 'warn'}`} />
       <span className="small muted">{configured === null ? '检查中' : configured ? 'DeepSeek 已连接' : '未配置'}</span>

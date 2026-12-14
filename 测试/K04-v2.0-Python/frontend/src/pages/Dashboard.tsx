@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, Columns2, Compass, FileUp, FolderInput, Plus, RefreshCw, ScanSearch, Search } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Columns2, Compass, ExternalLink, FileUp, FolderInput, Plus, RefreshCw, ScanSearch, Search, X } from 'lucide-react'
 import { api } from '../services/api'
 import { useData } from '../hooks/useData'
 import { isImeEnter } from '../utils/ime'
@@ -76,6 +76,10 @@ export default function Dashboard() {
   const [refreshNote, setRefreshNote] = useState('')
   const [takeaways, setTakeaways] = useState<Record<string, { text: string; state: 'loading' | 'ready' | 'error' }>>({})
   const [addedKeys, setAddedKeys] = useState<Record<string, { status: 'working' | 'in' | 'error'; docId?: string }>>({})
+  // 接口已返回图片但浏览器加载失败的条目：主题、翻页或数据更新后重置，允许重试
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({})
+  // 点击图文摘要后查看大图；只在用户主动点击时出现
+  const [lightbox, setLightbox] = useState<{ src: string; title: string; sourceUrl: string; source: string } | null>(null)
 
   const submitSearch = () => {
     const query = question.trim()
@@ -168,6 +172,9 @@ export default function Dashboard() {
 
   useEffect(() => { setPage(1); void loadFeed(feedTopic, true) }, [feedTopic])
 
+  // 切换主题、翻页或研究动态更新后清空图片失败态，让新条目重新尝试加载
+  useEffect(() => { setFailedImages({}) }, [feedTopic, page, feed?.updated_at])
+
   // 缓存超过 24 小时：后端已开始后台检查更新，前端延时取回新结果（最多 3 轮）
   const pollRound = useRef(0)
   useEffect(() => {
@@ -256,19 +263,21 @@ export default function Dashboard() {
 
   const openQuickEntry = (id: 'search' | 'compare' | 'gaps') => {
     if (id === 'search') {
-      navigate('/papers')
+      navigate('/papers?focus=search')
     } else if (id === 'compare') {
-      navigate('/analysis/compare')
+      navigate('/papers/manage?guide=compare')
     } else {
       navigate('/gaps')
     }
   }
 
+  // 摘要以来源为准：优先原文摘要，其次 AI 中文要点；两者都没有时返回空串（极简题录卡片）
   const takeawayText = (item: FeedItem) => {
+    const source = (item.abstract || '').trim()
+    if (source) return source
     const entry = takeaways[item.key]
-    if (!entry || entry.state === 'loading') return '要点生成中…'
-    if (entry.state === 'error' || !entry.text) return '暂无摘要'
-    return entry.text
+    if (entry?.state === 'ready' && entry.text) return entry.text
+    return ''
   }
 
   return <div className="home">
@@ -356,21 +365,36 @@ export default function Dashboard() {
             {pageItems.map(item => {
               const added = addedKeys[item.key]?.status === 'in' || item.in_library
               const working = addedKeys[item.key]?.status === 'working'
-              return <article className="feed-card" key={item.key}>
-                <div className="feed-figure">
-                  {item.image_url
-                    ? <img src={item.image_url} alt={`《${item.title}》图文摘要`} loading="lazy" />
-                    : <div className="feed-noimg">暂无图文摘要</div>}
-                </div>
+              const summary = takeawayText(item)
+              // 三态：有图且未失败→显示图；图失败→收起图片区；无图→紧凑题录（不渲染图片区）
+              const showImage = Boolean(item.image_url) && !failedImages[item.key]
+              return <article className={`feed-card${showImage ? ' has-image' : ''}${summary ? '' : ' compact'}`} key={item.key}>
+                {showImage && <div className="feed-figure">
+                  <button type="button" className="feed-figure-btn" title="查看大图"
+                    aria-label={`查看《${item.title}》图文摘要大图`}
+                    onClick={() => setLightbox({
+                      src: api.assetUrl(item.image_url),
+                      title: item.title,
+                      sourceUrl: item.image_source_url || item.landing_url || '',
+                      source: item.image_source || '',
+                    })}>
+                    <img src={api.assetUrl(item.image_url)} alt={`《${item.title}》图文摘要`} loading="lazy"
+                      onError={() => setFailedImages(current => ({ ...current, [item.key]: true }))} />
+                  </button>
+                  {item.image_source && <span className="feed-figure-source" title={item.image_license || undefined}>{item.image_source}</span>}
+                </div>}
                 <h3 className="feed-title" title={item.title}>{item.title}</h3>
                 <p className="feed-meta">
                   {item.journal || '期刊未知'}
                   {item.published_at && ` · ${item.published_at}`}
                 </p>
-                <p className="feed-takeaway">{takeawayText(item)}</p>
+                {summary && <p className="feed-takeaway">{summary}</p>}
                 <div className="feed-actions">
                   <a href={item.landing_url || undefined} target="_blank" rel="noreferrer"
                     aria-label={`查看原文：${item.title}`}>查看原文</a>
+                  {showImage && item.image_source_url && <a href={item.image_source_url} target="_blank" rel="noreferrer"
+                    title={item.image_license ? `${item.image_source || '图文摘要来源'} · ${item.image_license}` : (item.image_source || '图文摘要来源')}
+                    aria-label={`图文摘要来源：${item.title}`}>摘要来源</a>}
                   {added
                     ? <Link className="feed-inlib" to={`/papers/manage?doc=${item.doc_id || addedKeys[item.key]?.docId || ''}`}
                         title="打开文献库记录">已在文献库</Link>
@@ -420,5 +444,23 @@ export default function Dashboard() {
     {documents.length === 0 && <p className="home-note">
       文献库还没有文献，比较多篇文献与发现研究空白需要先有文献。<Link to="/papers/manage">去文献库选择</Link>
     </p>}
+
+    {lightbox && <div className="feed-lightbox" role="dialog" aria-modal="true" aria-label={`《${lightbox.title}》图文摘要大图`}
+      onClick={() => setLightbox(null)}
+      onKeyDown={event => { if (event.key === 'Escape') setLightbox(null) }}>
+      <div className="feed-lightbox-inner" onClick={event => event.stopPropagation()}>
+        <div className="feed-lightbox-head">
+          <span className="feed-lightbox-title" title={lightbox.title}>{lightbox.title}</span>
+          <button type="button" aria-label="关闭大图" onClick={() => setLightbox(null)}><X size={18} /></button>
+        </div>
+        <img src={lightbox.src} alt={`《${lightbox.title}》图文摘要大图`} />
+        <div className="feed-lightbox-foot">
+          {lightbox.source && <span className="small muted">来源：{lightbox.source}</span>}
+          {lightbox.sourceUrl && <a href={lightbox.sourceUrl} target="_blank" rel="noreferrer">
+            访问原文 <ExternalLink size={13} />
+          </a>}
+        </div>
+      </div>
+    </div>}
   </div>
 }

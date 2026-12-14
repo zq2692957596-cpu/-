@@ -244,6 +244,8 @@ export interface FeedItem {
   provider: string
   image_url: string
   image_source: string
+  image_source_url: string
+  image_license: string
   in_library: boolean
   doc_id: string
 }

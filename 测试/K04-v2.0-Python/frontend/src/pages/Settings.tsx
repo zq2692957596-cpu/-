@@ -75,7 +75,7 @@ export default function Settings() {
       </div>
       <div className="panel">
         <h3>后端服务</h3>
-        <p className="small">API Base：{import.meta.env.VITE_API_BASE || 'http://localhost:5174'}</p>
+        <p className="small">API Base：{import.meta.env.VITE_API_BASE || (import.meta.env.DEV ? 'http://localhost:5174' : '同源 /api')}</p>
         <p className="small muted">API 密钥只保存在后端 .env；前端不读取、不存储、不展示密钥。</p>
       </div>
       <div className="panel">

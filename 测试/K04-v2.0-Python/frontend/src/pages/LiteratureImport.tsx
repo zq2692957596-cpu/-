@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { Plus } from 'lucide-react'
 import AiChatPanel from '../components/library/AiChatPanel'
 import { api } from '../services/api'
 import { isImeEnter } from '../utils/ime'
@@ -203,7 +204,6 @@ export default function LiteratureImport() {
       <span className="spacer" />
       <span className="small muted">库内共 {total ?? '—'} 篇</span>
       <Link className="badge" to="/papers/manage">文献管理</Link>
-      <Link className="badge" to="/papers/dashboard">数据看板</Link>
     </div>
     <p className="small muted" style={{ marginTop: 0 }}>
       在线检索与本地 PDF 上传合并在这一页；导入成功的文献可直接到「文献管理」分组、收藏或补充信息。
@@ -288,14 +288,23 @@ export default function LiteratureImport() {
             <span className="small muted">PDF 只存本地，不进数据库；同篇自动去重</span>
           </div>
           <div className={`dropzone${dragOver ? ' over' : ''}`}
+            role="button" tabIndex={0}
+            aria-label="拖入 PDF 或点击选择文件（支持多篇）"
             onDragOver={event => { event.preventDefault(); setDragOver(true) }}
             onDragLeave={() => setDragOver(false)}
             onDrop={event => {
               event.preventDefault(); setDragOver(false)
               void handleFiles(Array.from(event.dataTransfer.files).filter(file => file.name.toLowerCase().endsWith('.pdf')))
             }}
-            onClick={() => inputRef.current?.click()}>
-            <p style={{ margin: 0 }}>把 PDF 拖到这里，或点击选择文件（支持多篇）</p>
+            onClick={() => inputRef.current?.click()}
+            onKeyDown={event => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                inputRef.current?.click()
+              }
+            }}>
+            <span className="dropzone-plus" aria-hidden><Plus size={28} strokeWidth={1.6} /></span>
+            <p className="dropzone-lead">拖入 PDF 或点击选择文件（支持多篇）</p>
             <p className="small" style={{ margin: '4px 0 0' }}>上传后自动解析标题、作者、年份、DOI、摘要与关键词；解析不到的字段标为待核验，可到文献管理补录</p>
             <input ref={inputRef} type="file" accept=".pdf" multiple style={{ display: 'none' }}
               onChange={event => {
