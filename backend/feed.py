@@ -2,12 +2,12 @@
 
 原则：
 - 题录数据只来自检索接口的真实返回，缺字段就留空，不补造；
-- 图文摘要（Graphical Abstract）需要明确的展示授权：OpenAlex / Crossref
-  均不提供可确认授权的摘要图，因此 image_url 一律为空，由前端显示占位图；
-  后续若接入带授权的图源，只需在这里填充 image_url / image_source；
+- 图文摘要（Graphical Abstract）只认明确标注且可核验来源的图片；
+  OpenAlex / Crossref 题录成功不等于拿到摘要图，正文配图也不能冒充图文摘要。
+  已核验条目在 GRAPHICAL_ABSTRACTS 白名单中登记，图片经同源接口交付，避免外链拦截；
 - 中文要点由 DeepSeek 根据原始摘要生成并缓存，生成失败不阻塞查看原文与入库；
 - 缓存与刷新都在后端完成：GET 走缓存（超过 24 小时触发一次后台刷新），
-  手动刷新合并同时发生的请求。
+  手动刷新合并同时发生的请求；图片元数据在刷新时一并写入缓存。
 """
 from __future__ import annotations
 
@@ -15,7 +15,9 @@ import json
 import re
 import threading
 from datetime import date, datetime, timedelta
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 
 from . import ai, literature, store
 
@@ -54,9 +56,25 @@ CACHE_KEY_PREFIX = "feed_cache_v1_"
 UPDATED_KEY_PREFIX = "feed_updated_v1_"
 TAKEAWAYS_KEY = "feed_takeaways_v1"
 
+# 已人工核验的图文摘要：MDPI Textiles 6(4):137，页面明确标注 Graphical Abstract，
+# 文章 CC BY 4.0，原图为 mdpi-res.com 上的 -ag-550.jpg。只登记核验过的 DOI，
+# 不把题录接口里的 pdf_url / 正文图当作摘要图。
+GRAPHICAL_ABSTRACTS: Dict[str, Dict[str, str]] = {
+    "10.3390/textiles6040137": {
+        "origin_url": "https://mdpi-res.com/textiles/textiles-06-00137/article_deploy/html/images/textiles-06-00137-ag-550.jpg",
+        "image_source": "MDPI · Graphical Abstract",
+        "image_source_url": "https://www.mdpi.com/2673-7248/6/4/137",
+        "image_license": "CC BY 4.0",
+    }
+}
+IMAGE_MAX_BYTES = 5 * 1024 * 1024
+IMAGE_CACHE_MAX = 32
+
 # 刷新合并：同一主题同时只有一个真实请求，其余调用等待共享结果
 _refresh_state: Dict[str, Dict[str, Any]] = {}
 _state_guard = threading.Lock()
+_image_cache: Dict[str, Tuple[bytes, str]] = {}
+_image_guard = threading.Lock()
 
 
 class FeedError(RuntimeError):
@@ -91,6 +109,58 @@ def _cache_key(topic: str) -> str:
 
 def _updated_key(topic: str) -> str:
     return f"{UPDATED_KEY_PREFIX}{topic}"
+
+
+def graphical_abstract_meta(doi: str) -> Optional[Dict[str, str]]:
+    """只返回已核验图文摘要；返回值为新字典，避免调用方改到白名单。"""
+    normalized = literature.normalize_doi(str(doi or ""))
+    source = GRAPHICAL_ABSTRACTS.get(normalized)
+    if not source:
+        return None
+    return {
+        "image_url": f"/api/feed/graphical-abstract?doi={quote(normalized, safe='')}",
+        **source,
+    }
+
+
+def _with_graphical_abstract(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """把已核验图片元数据写入抓取结果，随研究动态缓存一起保存。"""
+    for item in items:
+        meta = graphical_abstract_meta(str(item.get("doi") or ""))
+        item.update(meta or {
+            "image_url": "", "image_source": "", "image_source_url": "", "image_license": ""
+        })
+    return items
+
+
+def fetch_graphical_image(doi: str) -> Tuple[bytes, str]:
+    """按 DOI 白名单取回图片字节；同源接口交付，禁止任意 URL 代理。"""
+    normalized = literature.normalize_doi(str(doi or ""))
+    meta = GRAPHICAL_ABSTRACTS.get(normalized)
+    if not meta:
+        raise FeedError("该论文没有已核验的图文摘要")
+    with _image_guard:
+        cached = _image_cache.get(normalized)
+    if cached:
+        return cached
+    request = Request(meta["origin_url"], headers={"User-Agent": "K04-Research-Workbench/2.0"})
+    try:
+        with urlopen(request, timeout=25) as response:
+            content_type = str(response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if content_type not in {"image/jpeg", "image/png", "image/webp"}:
+                raise FeedError(f"来源返回的不是图片：{content_type or '未知类型'}")
+            data = response.read(IMAGE_MAX_BYTES + 1)
+    except FeedError:
+        raise
+    except Exception as exc:
+        raise FeedError(f"图文摘要图片获取失败：{exc}") from exc
+    if len(data) > IMAGE_MAX_BYTES:
+        raise FeedError("图文摘要图片超过允许大小")
+    with _image_guard:
+        if len(_image_cache) >= IMAGE_CACHE_MAX:
+            _image_cache.clear()
+        _image_cache[normalized] = (data, content_type)
+    return data, content_type
 
 
 def _fetch_openalex_list(query: str, since: str) -> List[Dict[str, Any]]:
@@ -157,7 +227,7 @@ def _fetch_topic_items(topic: str) -> List[Dict[str, Any]]:
                     continue
             merged.append({**result, "provider": provider})
     merged.sort(key=lambda item: str(item.get("published_at") or ""), reverse=True)
-    return merged[:FEED_ITEM_LIMIT]
+    return _with_graphical_abstract(merged[:FEED_ITEM_LIMIT])
 
 
 def _with_library_status(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -166,6 +236,8 @@ def _with_library_status(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     for item in items:
         doi = literature.normalize_doi(str(item.get("doi") or ""))
         document = store.find_by_doi(doi) if doi else None
+        # 老缓存可能没有图片字段：读取时按白名单补齐；新缓存则保留刷新时写入的值
+        meta = graphical_abstract_meta(doi) or {}
         enriched.append({
             "key": _item_key(doi, str(item.get("external_id") or "")),
             "doi": doi,
@@ -180,9 +252,10 @@ def _with_library_status(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             "pdf_url": str(item.get("pdf_url") or ""),
             "open_access": bool(item.get("open_access")),
             "provider": str(item.get("provider") or "OpenAlex"),
-            # 当前题录源没有可确认授权的图文摘要，统一为空，由前端显示占位图
-            "image_url": "",
-            "image_source": "",
+            "image_url": str(item.get("image_url") or meta.get("image_url") or ""),
+            "image_source": str(item.get("image_source") or meta.get("image_source") or ""),
+            "image_source_url": str(item.get("image_source_url") or meta.get("image_source_url") or ""),
+            "image_license": str(item.get("image_license") or meta.get("image_license") or ""),
             "in_library": bool(document),
             "doc_id": document.id if document else "",
         })
@@ -243,7 +316,7 @@ def _start_background_refresh(topic: str) -> bool:
 
 def refresh_topic(topic: str) -> Dict[str, Any]:
     """真实执行一次抓取并写入缓存（调用方负责合并并发）。"""
-    fetched = _fetch_topic_items(topic)
+    fetched = _with_graphical_abstract(_fetch_topic_items(topic))
     old_items = _meta_json(_cache_key(topic), [])
     old_keys = {_item_key(str(item.get("doi") or ""), str(item.get("external_id") or ""))
                 for item in old_items}

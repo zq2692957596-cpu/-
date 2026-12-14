@@ -76,6 +76,8 @@ export default function Dashboard() {
   const [refreshNote, setRefreshNote] = useState('')
   const [takeaways, setTakeaways] = useState<Record<string, { text: string; state: 'loading' | 'ready' | 'error' }>>({})
   const [addedKeys, setAddedKeys] = useState<Record<string, { status: 'working' | 'in' | 'error'; docId?: string }>>({})
+  // 接口已返回图片但浏览器加载失败的条目：主题、翻页或数据更新后重置，允许重试
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({})
 
   const submitSearch = () => {
     const query = question.trim()
@@ -167,6 +169,9 @@ export default function Dashboard() {
   }
 
   useEffect(() => { setPage(1); void loadFeed(feedTopic, true) }, [feedTopic])
+
+  // 切换主题、翻页或研究动态更新后清空图片失败态，让新条目重新尝试加载
+  useEffect(() => { setFailedImages({}) }, [feedTopic, page, feed?.updated_at])
 
   // 缓存超过 24 小时：后端已开始后台检查更新，前端延时取回新结果（最多 3 轮）
   const pollRound = useRef(0)
@@ -358,9 +363,12 @@ export default function Dashboard() {
               const working = addedKeys[item.key]?.status === 'working'
               return <article className="feed-card" key={item.key}>
                 <div className="feed-figure">
-                  {item.image_url
-                    ? <img src={item.image_url} alt={`《${item.title}》图文摘要`} loading="lazy" />
-                    : <div className="feed-noimg">暂无图文摘要</div>}
+                  {!item.image_url
+                    ? <div className="feed-noimg">暂无图文摘要</div>
+                    : failedImages[item.key]
+                      ? <div className="feed-noimg feed-img-failed">图片加载失败</div>
+                      : <img src={api.assetUrl(item.image_url)} alt={`《${item.title}》图文摘要`} loading="lazy"
+                          onError={() => setFailedImages(current => ({ ...current, [item.key]: true }))} />}
                 </div>
                 <h3 className="feed-title" title={item.title}>{item.title}</h3>
                 <p className="feed-meta">
@@ -371,6 +379,9 @@ export default function Dashboard() {
                 <div className="feed-actions">
                   <a href={item.landing_url || undefined} target="_blank" rel="noreferrer"
                     aria-label={`查看原文：${item.title}`}>查看原文</a>
+                  {item.image_source_url && <a href={item.image_source_url} target="_blank" rel="noreferrer"
+                    title={item.image_license ? `${item.image_source || '图文摘要来源'} · ${item.image_license}` : (item.image_source || '图文摘要来源')}
+                    aria-label={`图文摘要来源：${item.title}`}>摘要来源</a>}
                   {added
                     ? <Link className="feed-inlib" to={`/papers/manage?doc=${item.doc_id || addedKeys[item.key]?.docId || ''}`}
                         title="打开文献库记录">已在文献库</Link>

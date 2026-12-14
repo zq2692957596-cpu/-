@@ -163,6 +163,44 @@ class RefreshMergeTest(FeedTestBase):
         self.assertEqual(joined["added"], 1)
 
 
+class GraphicalAbstractTest(FeedTestBase):
+    def test_verified_doi_enters_feed_cache_and_api(self) -> None:
+        rows = [_result("w1", "10.3390/textiles6040137",
+                        "Functionalization of aramid fibers and fabrics", "2026-11-01")]
+        with patch.object(feed, "_fetch_openalex_list", return_value=rows):
+            payload = feed.get_feed("smart")
+        item = payload["items"][0]
+        self.assertIn("/api/feed/graphical-abstract?doi=10.3390%2Ftextiles6040137", item["image_url"])
+        self.assertEqual(item["image_source"], "MDPI · Graphical Abstract")
+        self.assertEqual(item["image_source_url"], "https://www.mdpi.com/2673-7248/6/4/137")
+        self.assertEqual(item["image_license"], "CC BY 4.0")
+        cached = feed._meta_json(feed._cache_key("smart"), [])
+        self.assertTrue(cached[0]["image_url"])
+        self.assertTrue(cached[0]["image_source_url"])
+
+    def test_unverified_doi_stays_placeholder(self) -> None:
+        rows = [_result("w1", "10.1007/s12221-026-01639-7", "Sport fabrics", "2026-12-10")]
+        with patch.object(feed, "_fetch_openalex_list", return_value=rows):
+            payload = feed.get_feed("smart")
+        item = payload["items"][0]
+        self.assertEqual(item["image_url"], "")
+        self.assertEqual(item["image_source"], "")
+
+    def test_image_endpoint_serves_allowlisted_bytes(self) -> None:
+        image = (b"\xff\xd8\xff\xe0" + b"graphic-abstract-bytes")
+        with patch.object(feed, "fetch_graphical_image", return_value=(image, "image/jpeg")):
+            response = self.client.get("/api/feed/graphical-abstract",
+                                       params={"doi": "10.3390/textiles6040137"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "image/jpeg")
+        self.assertEqual(response.content, image)
+
+    def test_image_endpoint_rejects_unknown_doi(self) -> None:
+        response = self.client.get("/api/feed/graphical-abstract", params={"doi": "10.1/unknown"})
+        self.assertEqual(response.status_code, 404)
+        self.assertIn("没有已核验", response.json()["detail"])
+
+
 class TakeawayTest(FeedTestBase):
     def _seed(self, abstract: str = "") -> None:
         rows = [_result("w1", "10.1/aaa", "智能纺织传感器论文", "2026-09-01", abstract=abstract)]

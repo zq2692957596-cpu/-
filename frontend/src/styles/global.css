@@ -276,6 +276,7 @@ th:first-child, td:first-child { padding-left: 0; }
 }
 .feed-figure img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .feed-noimg { font-size: 12px; color: var(--text-soft); }
+.feed-img-failed { color: var(--danger); }
 .feed-title {
   font-size: 13px; font-weight: 600; line-height: 1.5; margin: 0; color: var(--text);
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;

@@ -66,6 +66,10 @@ export const api = {
   },
   paper: (id: string) => request<Paper>(`/api/papers/${id}`),
   paperPdfUrl: (id: string, download = false) => `${BASE}/api/papers/${id}/pdf${download ? '?download=1' : ''}`,
+  // 同源资源（如图文摘要代理接口）由后端返回根相对路径，需拼上 API 基址后再交给浏览器加载
+  assetUrl: (path: string) => /^(?:https?:|data:|blob:)/i.test(path)
+    ? path
+    : `${BASE}${path.startsWith('/') ? '' : '/'}${path}`,
   uploadPapers: async (files: File[], keepDuplicate = false) => {
     const form = new FormData()
     files.forEach(file => form.append('files', file))
