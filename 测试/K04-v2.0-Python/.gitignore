@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Node.js 依赖与构建产物（不上传）
+node_modules/
+dist/
+build/
+.vite/
+*.tsbuildinfo
+
+# 本地便携版 Node 运行时（免安装工具，不上传）
+tools/node/
+tools/node-download/
+
+# 敏感信息与运行时数据
+.env
+*.db
+*.sqlite
+*.sqlite3
+data/*
+!data/.gitkeep
+*.log
+
+# 论文原件与导出物
+*.pdf
+!v1.0/tests/fixtures/*.pdf
+exports/
+
+# 本地技能（第三方资源，按 docs/ANTHROPICS_SKILLS.md 安装，不随仓库提交）
+.codebuddy/skills/
+
+# 编辑器与本地快捷方式（含内网地址，不上传）
+.vscode/
+.idea/
+.DS_Store
+*.url

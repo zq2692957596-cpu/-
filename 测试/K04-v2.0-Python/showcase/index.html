@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="a">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="K04 Textile Research AI — 面向纺织科研人员的文献综述与研究空白发现工作台">
+<title>K04 / Textile Research AI</title>
+<style>
+  :root,[data-theme="a"]{
+    --bg:#f8f7f3;--bg-sub:#eceae4;--paper:#fffefa;--text:#303330;--muted:#6b6f69;
+    --accent:#795961;--line:#d8d5cd;--sage:#899b89;--blue:#8b9daf;--purple:#a99ab4;--clay:#bda58e;
+  }
+  [data-theme="b"]{
+    --bg:#f5f6f7;--bg-sub:#e8ebee;--paper:#fff;--text:#2b3036;--muted:#65707b;
+    --accent:#8b9daf;--line:#d5dae0;--sage:#899b89;--blue:#8b9daf;--purple:#a99ab4;--clay:#bda58e;
+  }
+  [data-theme="c"]{
+    --bg:#faf6f0;--bg-sub:#eee6da;--paper:#fffaf3;--text:#3b332f;--muted:#776961;
+    --accent:#6d3f47;--line:#ddd2c3;--sage:#899b89;--blue:#8b9daf;--purple:#a99ab4;--clay:#bda58e;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--text);font:15px/1.7 "Noto Sans SC","Source Han Sans SC","Microsoft YaHei",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  h1,h2,h3,h4{font-family:"Noto Serif SC","Source Han Serif SC",Georgia,serif;font-weight:600;line-height:1.3;margin:0 0 12px}
+  h1{font-size:clamp(32px,5.2vw,58px);letter-spacing:-.01em}
+  h2{font-size:clamp(23px,3vw,32px)}
+  h3{font-size:18px}
+  p{margin:0 0 12px}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  button,input,select{font:inherit;color:inherit}
+  button{cursor:pointer;border:1px solid var(--line);background:var(--paper);padding:9px 16px;border-radius:2px}
+  button:hover{border-color:var(--accent)}
+  button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  input,select{border:1px solid var(--line);background:var(--paper);padding:11px 14px;border-radius:2px;width:100%}
+  .skip{position:absolute;left:-9999px}
+  .skip:focus{left:12px;top:12px;background:var(--paper);padding:8px 12px;z-index:99}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 clamp(16px,4vw,40px)}
+  .eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin-bottom:10px}
+  .muted{color:var(--muted)}
+  .small{font-size:13px}
+
+  .site-header{position:sticky;top:0;z-index:20;background:var(--paper);border-bottom:1px solid var(--line)}
+  .nav{display:flex;align-items:center;justify-content:space-between;min-height:62px;gap:16px}
+  .brand{font-family:"Noto Serif SC",Georgia,serif;font-size:18px;font-weight:600;white-space:nowrap}
+  .brand small{font-family:inherit;font-weight:400;color:var(--muted)}
+  .nav-links{display:flex;align-items:center;gap:22px}
+  .nav-links a{color:var(--text);font-size:14px}
+  .nav-tools{display:flex;align-items:center;gap:10px}
+  .nav-tools select{width:auto;padding:7px 10px}
+  .menu-btn{display:none}
+
+  .hero{position:relative;overflow:hidden;padding:clamp(56px,9vw,104px) 0 52px;border-bottom:1px solid var(--line)}
+  .hero::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.5;
+    background:repeating-linear-gradient(90deg,transparent 0 46px,rgba(121,89,97,.055) 47px 48px),
+               repeating-linear-gradient(0deg,transparent 0 46px,rgba(121,89,97,.045) 47px 48px)}
+  .hero .wrap{position:relative}
+  .hero h1{max-width:760px}
+  .hero p.lead{font-size:clamp(15px,1.6vw,18px);max-width:640px;color:var(--muted)}
+  .searchrow{display:flex;gap:10px;max-width:680px;margin-top:24px}
+  .searchrow input{flex:1}
+  .btn-primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .facts{display:flex;flex-wrap:wrap;gap:0;margin-top:26px;font-size:13px;color:var(--muted)}
+  .facts span+span::before{content:"·";margin:0 12px;color:var(--line)}
+  .facts strong{color:var(--text);font-weight:600}
+
+  section{padding:clamp(44px,6vw,72px) 0}
+  .section-head{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;margin-bottom:26px}
+  .section-head p{margin:0;max-width:520px;color:var(--muted);font-size:14px}
+
+  .flow{display:grid;grid-template-columns:repeat(5,1fr);gap:0;border:1px solid var(--line);background:var(--paper)}
+  .flow li{list-style:none;padding:20px 18px;position:relative;min-height:130px}
+  .flow li+li{border-left:1px solid var(--line)}
+  .flow .num{font-family:Georgia,serif;font-size:13px;color:var(--accent)}
+  .flow h3{font-size:15px;margin:8px 0 4px}
+  .flow p{font-size:12px;color:var(--muted);margin:0}
+
+  .features{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1px;background:var(--line);border:1px solid var(--line)}
+  .feature{background:var(--paper);padding:24px}
+  .feature svg{width:26px;height:26px;stroke:var(--accent);fill:none;stroke-width:1.6;margin-bottom:12px}
+  .feature p{font-size:13px;color:var(--muted);margin:0}
+
+  .demo-grid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:24px}
+  .panel{background:var(--paper);border:1px solid var(--line);padding:20px}
+  .tabs{display:flex;gap:0;border-bottom:1px solid var(--line);margin-bottom:16px;overflow-x:auto}
+  .tabs button{border:0;border-bottom:2px solid transparent;background:none;padding:10px 16px;white-space:nowrap}
+  .tabs button[aria-selected="true"]{border-bottom-color:var(--accent);color:var(--accent);font-weight:600}
+  [hidden]{display:none!important}
+  .bar-row{display:grid;grid-template-columns:150px 1fr 46px;align-items:center;gap:12px;margin:12px 0;font-size:13px}
+  .bar{height:9px;background:var(--bg-sub)}
+  .bar i{display:block;height:9px;background:var(--accent)}
+  .graph{width:100%;height:auto;background:var(--paper);border:1px solid var(--line)}
+  .graph .link{stroke:var(--line);stroke-width:2}
+  .graph .node circle{fill:var(--sage);stroke:var(--paper);stroke-width:2;transition:opacity .15s}
+  .graph .node text{font-size:11px;fill:var(--text)}
+  .graph .dim{opacity:.12}
+  .graph .node[data-c="1"] circle{fill:var(--accent)}
+  .graph .node[data-c="2"] circle{fill:var(--blue)}
+  .graph .node[data-c="3"] circle{fill:var(--clay)}
+  .graph .node.active circle{stroke:var(--accent);stroke-width:3}
+  .caption{font-size:12px;color:var(--muted);margin-top:10px}
+  .gap-item{border-top:1px solid var(--line);padding:12px 0;font-size:13px}
+  .gap-item:first-of-type{border-top:0}
+  .badge{display:inline-block;font-size:11px;border:1px solid var(--line);padding:1px 7px;border-radius:20px;color:var(--muted)}
+
+  .review-box{border-left:3px solid var(--accent);padding-left:22px;max-width:760px}
+  .review-box blockquote{margin:0 0 16px;font-family:"Noto Serif SC",Georgia,serif;font-size:clamp(16px,2vw,20px)}
+  .review-actions{display:flex;gap:10px;flex-wrap:wrap}
+
+  footer{border-top:1px solid var(--line);padding:26px 0;color:var(--muted);font-size:12px}
+  .footer-row{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+
+  @media(max-width:960px){
+    .nav-links{display:none;position:absolute;top:62px;left:0;right:0;background:var(--paper);border-bottom:1px solid var(--line);flex-direction:column;align-items:stretch;gap:0;padding:8px 20px 16px}
+    .nav-links.open{display:flex}
+    .nav-links a{padding:10px 0;border-bottom:1px solid var(--line)}
+    .menu-btn{display:inline-flex;align-items:center;justify-content:center}
+    .flow{grid-template-columns:repeat(2,1fr)}
+    .flow li:nth-child(3){border-left:0}
+    .flow li:nth-child(n+4){border-top:1px solid var(--line)}
+    .demo-grid{grid-template-columns:1fr}
+  }
+  @media(max-width:600px){
+    .searchrow{flex-direction:column}
+    .flow{grid-template-columns:1fr}
+    .flow li+li{border-left:0;border-top:1px solid var(--line)}
+    .bar-row{grid-template-columns:96px 1fr 38px;font-size:12px}
+    .section-head{display:block}
+    .section-head p{margin-top:8px}
+    .brand small{display:none}
+  }
+  @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">跳转到主要内容</a>
+<header class="site-header">
+  <div class="wrap nav">
+    <div class="brand">K04 <small>/ Textile Research AI</small></div>
+    <nav class="nav-links" id="navLinks" aria-label="主导航">
+      <a href="#workbench">研究工作台</a><a href="#method">分析方法</a>
+      <a href="#discover">发现与图谱</a><a href="#writing">综述写作</a>
+    </nav>
+    <div class="nav-tools">
+      <select id="themeSelect" aria-label="切换主题色">
+        <option value="a">自然学术风</option><option value="b">冷静研究风</option><option value="c">人文编辑风</option>
+      </select>
+      <button class="menu-btn" id="menuBtn" aria-expanded="false" aria-controls="navLinks">菜单</button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="wrap">
+      <div class="eyebrow">Academic Editorial Workspace · 可穿戴智能纺织品</div>
+      <h1>让文献综述，<br>更接近研究空白。</h1>
+      <p class="lead">从分散的科研文献中理解知识结构，发现研究联系，探索尚待验证的研究方向。所有结果均保留原文证据与人工核验状态。</p>
+      <form class="searchrow" id="searchForm" onsubmit="return false">
+        <input id="question" aria-label="研究问题" placeholder="输入研究问题，例如：可穿戴智能纺织品的水洗耐久性如何提升？">
+        <button class="btn-primary" type="submit">开始检索</button>
+      </form>
+      <div class="facts">
+        <span><strong>8</strong> 篇文献</span><span><strong>2</strong> 个主题</span>
+        <span><strong>15</strong> 条候选线索</span><span>当前方向：可穿戴智能纺织品</span>
+      </div>
+    </div>
+  </section>
+
+  <section id="workbench">
+    <div class="wrap">
+      <div class="section-head">
+        <div><div class="eyebrow">Research Workflow</div><h2>一体化科研流程</h2></div>
+        <p>从检索到核验，每一步都可追溯；演示数据与真实分析模式严格区分。</p>
+      </div>
+      <ol class="flow">
+        <li><span class="num">01</span><h3>文献检索</h3><p>自然语言与高级筛选，预留 OpenAlex 接口</p></li>
+        <li><span class="num">02</span><h3>解析导入</h3><p>CSV / PDF 真实解析，缺失字段显式提示</p></li>
+        <li><span class="num">03</span><h3>主题聚类</h3><p>摘要级聚类，主题词与代表文献可解释</p></li>
+        <li><span class="num">04</span><h3>空白发现</h3><p>候选线索保留证据句，不生成置信度</p></li>
+        <li><span class="num">05</span><h3>综述与核验</h3><p>素材包导出，引用与线索人工核验</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section id="method">
+    <div class="wrap">
+      <div class="section-head">
+        <div><div class="eyebrow">Capabilities</div><h2>面向科研探索的模块</h2></div>
+        <p>三套莫兰迪主题共享同一套布局与字体；切换主题不改变页面状态。</p>
+      </div>
+      <div class="features">
+        <article class="feature">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+          <h3>智能检索与管理</h3><p>关键词、年份、DOI 筛选；文献详情、标签与分组；真实导入结果优先展示。</p>
+        </article>
+        <article class="feature">
+          <svg viewBox="0 0 24 24"><path d="M4 19V5M4 19h16M8 15l4-6 4 4 4-7"/></svg>
+          <h3>趋势与主题分析</h3><p>按真实年份统计趋势，条形面积与文献数一致；缺失年份不补造增长。</p>
+        </article>
+        <article class="feature">
+          <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="12" cy="18" r="2"/><path d="M8 7l8 1M7 8l4 8M17 10l-4 6"/></svg>
+          <h3>二维知识图谱</h3><p>共现矩阵决定节点位置，可复现且静态；仅支持画布整体拖动与按钮缩放。</p>
+        </article>
+        <article class="feature">
+          <svg viewBox="0 0 24 24"><path d="M12 3v18M5 8h14M5 16h14M8 5l-3 3 3 3M16 13l3 3-3 3"/></svg>
+          <h3>研究空白发现</h3><p>从局限、挑战与未来工作中提取候选线索，逐条保留来源文献与 DOI。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section id="discover">
+    <div class="wrap">
+      <div class="section-head">
+        <div><div class="eyebrow">Analysis Preview</div><h2>分析结果预览</h2></div>
+        <p>以下为集中管理的演示数据，仅用于展示交互与视觉；真实分析需导入文献后运行。</p>
+      </div>
+      <div class="demo-grid">
+        <div class="panel">
+          <div class="tabs" role="tablist">
+            <button role="tab" aria-selected="true" data-tab="topics">主题聚类</button>
+            <button role="tab" aria-selected="false" data-tab="graph">知识图谱</button>
+            <button role="tab" aria-selected="false" data-tab="gaps">研究空白</button>
+          </div>
+          <div id="panel-topics" role="tabpanel">
+            <div class="bar-row"><span>生物信号监测</span><div class="bar"><i style="width:88%"></i></div><span>7</span></div>
+            <div class="bar-row"><span>能量采集</span><div class="bar"><i style="width:75%"></i></div><span>6</span></div>
+            <div class="bar-row"><span>热管理</span><div class="bar"><i style="width:63%"></i></div><span>5</span></div>
+            <div class="bar-row"><span>耐久性</span><div class="bar"><i style="width:50%"></i></div><span>4</span></div>
+            <p class="caption">图 1　主题文献数量。条形长度与真实统计值成正比。</p>
+          </div>
+          <div id="panel-graph" role="tabpanel" hidden>
+            <svg class="graph" viewBox="0 0 600 320" role="img" aria-label="关键词共现网络">
+              <line class="link" x1="300" y1="160" x2="180" y2="100"/>
+              <line class="link" x1="300" y1="160" x2="420" y2="110"/>
+              <line class="link" x1="300" y1="160" x2="150" y2="230"/>
+              <line class="link" x1="300" y1="160" x2="450" y2="230"/>
+              <line class="link" x1="300" y1="160" x2="300" y2="270"/>
+              <line class="link" x1="180" y1="100" x2="300" y2="60"/>
+              <g class="node" data-label="智能纺织" data-freq="18" data-c="1" tabindex="0" transform="translate(300,160)">
+                <circle r="20"/><text y="-26" text-anchor="middle">智能纺织</text>
+              </g>
+              <g class="node" data-label="导电纤维" data-freq="12" data-c="2" tabindex="0" transform="translate(180,100)">
+                <circle r="15"/><text y="-20" text-anchor="middle">导电纤维</text>
+              </g>
+              <g class="node" data-label="柔性传感" data-freq="11" data-c="2" tabindex="0" transform="translate(420,110)">
+                <circle r="14"/><text y="-19" text-anchor="middle">柔性传感</text>
+              </g>
+              <g class="node" data-label="热管理" data-freq="9" data-c="3" tabindex="0" transform="translate(150,230)">
+                <circle r="12"/><text y="-17" text-anchor="middle">热管理</text>
+              </g>
+              <g class="node" data-label="自供能" data-freq="8" data-c="3" tabindex="0" transform="translate(450,230)">
+                <circle r="11"/><text y="-16" text-anchor="middle">自供能</text>
+              </g>
+              <g class="node" data-label="耐久性" data-freq="7" data-c="1" tabindex="0" transform="translate(300,270)">
+                <circle r="10"/><text y="-15" text-anchor="middle">耐久性</text>
+              </g>
+              <g class="node" data-label="生物信号" data-freq="6" data-c="2" tabindex="0" transform="translate(300,60)">
+                <circle r="9"/><text y="-14" text-anchor="middle">生物信号</text>
+              </g>
+            </svg>
+            <p class="caption">图 2　二维关键词共现网络。节点大小=出现频率，颜色=主题，连线=共现关系。</p>
+          </div>
+          <div id="panel-gaps" role="tabpanel" hidden>
+            <div class="gap-item"><span class="badge">limitation</span>　洗涤-形变耦合条件下纺织传感器的失效机制尚未明确 <span class="muted small">（匹配 7 次）</span></div>
+            <div class="gap-item"><span class="badge">future work</span>　不同湿度响应纤维热管理性能缺乏统一测试条件 <span class="muted small">（匹配 5 次）</span></div>
+            <div class="gap-item"><span class="badge">challenge</span>　自供电纺织系统与传感模块的集成稳定性不足 <span class="muted small">（匹配 4 次）</span></div>
+            <p class="caption">所有条目均为候选研究线索，需人工核验；系统不生成空白度百分比。</p>
+          </div>
+        </div>
+        <aside class="panel">
+          <h3>关键词详情</h3>
+          <p id="nodeDetail" class="small muted">在「知识图谱」标签中点击节点，查看出现频率、主题与关联说明。</p>
+          <div style="border-top:1px solid var(--line);margin-top:18px;padding-top:14px">
+            <h3>核验状态说明</h3>
+            <p class="small">候选线索默认“待核验”，仅用户主动确认后变为“已核验”；引用核验未接入来源服务时不会显示成功。</p>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <section id="writing">
+    <div class="wrap">
+      <div class="section-head">
+        <div><div class="eyebrow">Writing Desk</div><h2>综述素材，保留证据</h2></div>
+        <p>左侧章节、中间正文、右侧引用来源，三者共享同一数据源。</p>
+      </div>
+      <div class="review-box">
+        <blockquote id="reviewText">可穿戴智能纺织品研究集中于导电纤维、纺织电极与柔性传感结构。现有器件在单一性能指标上表现良好，但跨研究可比性有限；水洗耐久性与长期人体验证仍不充分。</blockquote>
+        <div class="review-actions">
+          <button id="copyBtn">复制这段素材</button>
+          <a class="btn-primary" href="mailto:?subject=K04%20%E7%BB%BC%E8%BF%B0%E7%B4%A0%E6%9D%90" style="padding:9px 16px;border:1px solid var(--accent)">发送审阅</a>
+        </div>
+        <p class="caption small">由真实导入数据生成的 Markdown 素材包可下载；未接入付费大模型时不标注为 AI 生成。</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap footer-row"><span>K04 / Textile Research AI · Academic Editorial Workspace</span><span>演示页面 · 数据与接口状态以 README 为准</span></div>
+</footer>
+
+<script>
+(function(){
+  var root=document.documentElement;
+  var saved=localStorage.getItem('k04-theme');
+  if(saved){root.dataset.theme=saved;document.getElementById('themeSelect').value=saved}
+  document.getElementById('themeSelect').addEventListener('change',function(e){
+    root.dataset.theme=e.target.value;localStorage.setItem('k04-theme',e.target.value)
+  });
+
+  var btn=document.getElementById('menuBtn'),links=document.getElementById('navLinks');
+  btn.addEventListener('click',function(){
+    var open=links.classList.toggle('open');btn.setAttribute('aria-expanded',String(open))
+  });
+  links.addEventListener('click',function(e){if(e.target.tagName==='A'){links.classList.remove('open');btn.setAttribute('aria-expanded','false')}});
+
+  var tabs=Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
+  tabs.forEach(function(tab){
+    tab.addEventListener('click',function(){
+      tabs.forEach(function(t){t.setAttribute('aria-selected',String(t===tab))});
+      ['topics','graph','gaps'].forEach(function(name){
+        document.getElementById('panel-'+name).hidden=(name!==tab.dataset.tab)
+      });
+    })
+  });
+
+  var nodes=Array.prototype.slice.call(document.querySelectorAll('.graph .node'));
+  var detail=document.getElementById('nodeDetail');
+  function clear(){nodes.forEach(function(n){n.classList.remove('dim','active')})}
+  nodes.forEach(function(node){
+    var show=function(){
+      nodes.forEach(function(n){n.classList.toggle('dim',n!==node)});node.classList.add('active')
+    };
+    node.addEventListener('mouseenter',show);
+    node.addEventListener('mouseleave',clear);
+    node.addEventListener('focus',show);
+    node.addEventListener('blur',clear);
+    node.addEventListener('click',function(){
+      clear();node.classList.add('active');
+      detail.innerHTML='<strong>'+node.dataset.label+'</strong><br>出现频率：'+node.dataset.freq+
+        '<br>所属主题：'+({'1':'智能纺织主体','2':'传感与信号','3':'功能集成'}[node.dataset.c])+
+        '<br>关联说明：与中心关键词存在共现文献，具体证据请在完整工作台查看。';
+    });
+    node.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();node.click()}})
+  });
+
+  document.getElementById('copyBtn').addEventListener('click',function(){
+    var text=document.getElementById('reviewText').textContent;
+    navigator.clipboard.writeText(text).then(function(){
+      var self=document.getElementById('copyBtn');self.textContent='已复制';setTimeout(function(){self.textContent='复制这段素材'},1600)
+    })
+  });
+
+  document.getElementById('searchForm').addEventListener('submit',function(){
+    var q=document.getElementById('question').value.trim();
+    if(q){location.hash='#discover'}
+  });
+})();
+</script>
+</body>
+</html>

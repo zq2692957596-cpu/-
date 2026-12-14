@@ -1,0 +1,65 @@
+:root {
+  /* ── 五色主色板 ─────────────────────────────────────────────
+     全站共用一套颜色：主按钮、侧栏、复选框、图表、首页与各分析页取同一组变量。
+     -indigo / -grape 为文字与实心按钮色；
+     -glacier / -lavender 为大面积浅底，浅底上一律使用深色文字保证对比度；
+     -danger 是色板之外唯一的信号色，只用于删除、连接失败等需要人处理的状态。 */
+  --indigo: #4a4e56;        /* 灰调靛蓝：主按钮、链接、聚焦描边、页面标题 */
+  --indigo-deep: #30343b;   /* 灰调靛蓝深一档：主按钮悬停、提问框上边线 */
+  --grape: #5b6069;         /* 灰紫：区块标题、次级操作、数据系列 */
+  --rose: #b07d45;          /* 玫瑰粉紫：收藏星标填充、看板局部强调 */
+  --rose-deep: #865b32;     /* 玫瑰粉紫深一档：描边、折线、浅底上的文字 */
+  --glacier: #f4ede3;       /* 冰川浅蓝：输入框聚焦、已勾选行、详情信息区 */
+  --glacier-deep: #826d53;  /* 冰川浅蓝深一档：折线等细线 */
+  --lavender: #f4ede3;      /* 浅薰衣草紫：侧栏当前项、切换项选中背景 */
+  --lavender-deep: #b8a691; /* 浅薰衣草紫深一档：折线等细线 */
+  --danger: #9c3a2f;        /* 信号色：危险操作、连接失败 */
+
+  --text: #2e3136;          /* 深靛正文 */
+  --text-soft: #64676e;     /* 灰紫说明文字 */
+
+  /* 旧接口的语义别名：组件沿用 --accent / --ink / --madder 即可继承 */
+  --accent: var(--indigo);
+  --ink: var(--indigo-deep);
+  --madder: var(--danger);
+  --sage: var(--indigo);
+
+  /* 图表数据系列：依次取靛蓝、玫瑰粉紫、灰紫，再接冰川与薰衣草的深色阶 */
+  --series-1: var(--indigo);
+  --series-2: var(--rose-deep);
+  --series-3: var(--grape);
+  --series-4: var(--glacier-deep);
+  --series-5: var(--lavender-deep);
+  --series-6: #8c8fa8;
+}
+
+/* ── 底色调：同一套五色下的三种底色，只改变页面、侧栏与分隔线的冷暖。
+   切换后主色、强调色与数据系列保持不变，页面之间不会出现配色断层。 */
+
+:root,
+:root[data-theme='a'] {
+  /* 冰川蓝（默认） */
+  --bg: #faf8f4;
+  --bg-sub: #f4ede3;
+  --paper: #ffffff;
+  --line: #e5ded3;
+  --grid: rgba(76, 87, 133, 0.08);
+}
+
+:root[data-theme='b'] {
+  /* 薰衣草 */
+  --bg: #f1eff8;
+  --bg-sub: #e8e4f3;
+  --paper: #fdfcff;
+  --line: #ddd8ec;
+  --grid: rgba(110, 102, 144, 0.08);
+}
+
+:root[data-theme='c'] {
+  /* 灰紫 */
+  --bg: #f0eff4;
+  --bg-sub: #e6e4ee;
+  --paper: #fcfcfd;
+  --line: #dcdae6;
+  --grid: rgba(76, 87, 133, 0.08);
+}

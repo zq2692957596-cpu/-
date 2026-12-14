@@ -1,0 +1,781 @@
+"""SQLite 持久化：文献、主题、空白候选与核验状态。
+
+文献库扩展字段通过增量迁移加入，不改动原有列与 id 规则：
+- 旧接口（聚类、演示数据、文档列表）仍然只读写原有 11 个字段；
+- 新增的 PDF、解析状态、AI 分析、编号、时间戳只在新接口中使用。
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional
+from uuid import uuid4
+
+from .schemas import Document, GapCandidate, LibraryFolder, Topic
+
+DATA_DIR = Path(__file__).resolve().parent / "data"
+DB_PATH = DATA_DIR / "k04.db"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS documents (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, abstract TEXT, year INTEGER,
+    doi TEXT, authors TEXT, journal TEXT, keywords TEXT, source TEXT,
+    topic_id TEXT, missing_fields TEXT
+);
+CREATE TABLE IF NOT EXISTS topics (
+    id TEXT PRIMARY KEY, label TEXT, count INTEGER, keywords TEXT,
+    representative_docs TEXT, outlier_docs TEXT, trend TEXT
+);
+CREATE TABLE IF NOT EXISTS gaps (
+    id TEXT PRIMARY KEY, question TEXT, type TEXT, topic_id TEXT, status TEXT,
+    evidence_sentence TEXT, source_doc_id TEXT, source_title TEXT, doi TEXT,
+    match_count INTEGER, verification_note TEXT, created_at TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS research_entries (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_research_entries_kind ON research_entries(kind, updated_at);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS groups (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS group_members (
+    group_id TEXT NOT NULL, doc_id TEXT NOT NULL, added_at TEXT DEFAULT '',
+    PRIMARY KEY (group_id, doc_id)
+);
+CREATE TABLE IF NOT EXISTS collections (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS collection_members (
+    collection_id TEXT NOT NULL, doc_id TEXT NOT NULL, added_at TEXT DEFAULT '',
+    PRIMARY KEY (collection_id, doc_id)
+);
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, doc_id TEXT DEFAULT '',
+    amount REAL DEFAULT 0, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_events_kind_time ON events(kind, created_at);
+"""
+
+BASE_COLUMNS = (
+    "id", "title", "abstract", "year", "doi", "authors", "journal", "keywords",
+    "source", "topic_id", "missing_fields",
+)
+
+# 文献库扩展列：加列不会修改历史数据，旧数据取默认值
+EXTRA_COLUMNS: Dict[str, str] = {
+    "seq": "INTEGER",
+    "pdf_name": "TEXT DEFAULT ''",
+    "pdf_path": "TEXT DEFAULT ''",
+    "pdf_size": "INTEGER DEFAULT 0",
+    "pdf_sha1": "TEXT DEFAULT ''",
+    "pdf_uploaded_at": "TEXT DEFAULT ''",
+    "parse_status": "TEXT DEFAULT '未上传'",
+    "parse_message": "TEXT DEFAULT ''",
+    "ai_status": "TEXT DEFAULT '未分析'",
+    "ai_result": "TEXT DEFAULT ''",
+    "ai_analyzed_at": "TEXT DEFAULT ''",
+    "published_at": "TEXT DEFAULT ''",
+    "methods": "TEXT DEFAULT ''",
+    "materials": "TEXT DEFAULT ''",
+    "results": "TEXT DEFAULT ''",
+    "created_at": "TEXT DEFAULT ''",
+    "updated_at": "TEXT DEFAULT ''",
+    "deleted_at": "TEXT DEFAULT ''",
+    "source_url": "TEXT DEFAULT ''",
+    "analysis_basis": "TEXT DEFAULT ''",
+    "starred": "INTEGER DEFAULT 0",
+}
+
+JSON_COLUMNS = ("authors", "keywords", "missing_fields")
+
+
+def now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def connect() -> sqlite3.Connection:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(DB_PATH, timeout=10)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def _migrate(connection: sqlite3.Connection) -> None:
+    existing = {row["name"] for row in connection.execute("PRAGMA table_info(documents)")}
+    for name, column_type in EXTRA_COLUMNS.items():
+        if name not in existing:
+            connection.execute(f"ALTER TABLE documents ADD COLUMN {name} {column_type}")
+    gap_columns = {row["name"] for row in connection.execute("PRAGMA table_info(gaps)")}
+    if "created_at" not in gap_columns:
+        connection.execute("ALTER TABLE gaps ADD COLUMN created_at TEXT DEFAULT ''")
+
+
+def init() -> None:
+    with connect() as connection:
+        connection.executescript(SCHEMA)
+        _migrate(connection)
+
+
+def _dump(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _load(value: Optional[str], default: Any) -> Any:
+    if not value:
+        return default
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError:
+        return default
+
+
+def _row_to_document(row: sqlite3.Row) -> Document:
+    item = dict(row)
+    for key in JSON_COLUMNS:
+        item[key] = _load(item.get(key), [])
+    item["ai_result"] = _load(item.get("ai_result"), {})
+    allowed = set(Document.model_fields)
+    return Document(**{key: value for key, value in item.items() if key in allowed})
+
+
+def clear_all() -> None:
+    with connect() as connection:
+        connection.execute("DELETE FROM documents")
+        connection.execute("DELETE FROM topics")
+        connection.execute("DELETE FROM gaps")
+
+
+def save_documents(documents: List[Document]) -> None:
+    """只更新原有 11 个字段，避免覆盖 PDF、状态等文献库扩展字段。"""
+    with connect() as connection:
+        for doc in documents:
+            connection.execute(
+                """INSERT INTO documents (id, title, abstract, year, doi, authors, journal,
+                        keywords, source, topic_id, missing_fields)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(id) DO UPDATE SET
+                        title=excluded.title, abstract=excluded.abstract, year=excluded.year,
+                        doi=excluded.doi, authors=excluded.authors, journal=excluded.journal,
+                        keywords=excluded.keywords, source=excluded.source,
+                        topic_id=excluded.topic_id, missing_fields=excluded.missing_fields""",
+                (doc.id, doc.title, doc.abstract, doc.year, doc.doi, _dump(doc.authors),
+                 doc.journal, _dump(doc.keywords), doc.source, doc.topic_id,
+                 _dump(doc.missing_fields)),
+            )
+
+
+def save_paper(document: Document) -> None:
+    """完整写入一篇文献（含文献库扩展字段）。"""
+    stamp = now_iso()
+    document.updated_at = stamp
+    if not document.created_at:
+        document.created_at = stamp
+    columns = BASE_COLUMNS + tuple(EXTRA_COLUMNS)
+    values: List[Any] = [
+        document.id, document.title, document.abstract, document.year, document.doi,
+        _dump(document.authors), document.journal, _dump(document.keywords),
+        document.source, document.topic_id, _dump(document.missing_fields),
+    ]
+    values += [
+        document.seq, document.pdf_name, document.pdf_path, document.pdf_size,
+        document.pdf_sha1, document.pdf_uploaded_at, document.parse_status,
+        document.parse_message, document.ai_status, _dump(document.ai_result),
+        document.ai_analyzed_at, document.published_at, document.methods,
+        document.materials, document.results, document.created_at,
+        document.updated_at, document.deleted_at, document.source_url,
+        document.analysis_basis, int(bool(document.starred)),
+    ]
+    placeholders = ",".join("?" * len(columns))
+    updates = ",".join(f"{column}=excluded.{column}" for column in columns if column != "id")
+    with connect() as connection:
+        connection.execute(
+            f"INSERT INTO documents ({','.join(columns)}) VALUES ({placeholders}) "
+            f"ON CONFLICT(id) DO UPDATE SET {updates}",
+            tuple(values),
+        )
+
+
+def list_documents(include_deleted: bool = False) -> List[Document]:
+    query = "SELECT * FROM documents"
+    if not include_deleted:
+        query += " WHERE COALESCE(deleted_at,'')=''"
+    query += " ORDER BY year DESC"
+    with connect() as connection:
+        rows = connection.execute(query).fetchall()
+    return [_row_to_document(row) for row in rows]
+
+
+def get_document(doc_id: str, include_deleted: bool = False) -> Optional[Document]:
+    query = "SELECT * FROM documents WHERE id=?"
+    params: List[Any] = [doc_id]
+    if not include_deleted:
+        query += " AND COALESCE(deleted_at,'')=''"
+    with connect() as connection:
+        row = connection.execute(query, params).fetchone()
+    return _row_to_document(row) if row else None
+
+
+def find_by_doi(doi: str) -> Optional[Document]:
+    if not doi:
+        return None
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT * FROM documents WHERE lower(doi)=? AND COALESCE(deleted_at,'')='' LIMIT 1",
+            (doi.strip().lower(),),
+        ).fetchone()
+    return _row_to_document(row) if row else None
+
+
+def find_by_sha1(sha1: str) -> Optional[Document]:
+    """按 PDF 内容哈希查找已入库文献，用于无 DOI 时的同一文件去重。"""
+    if not sha1:
+        return None
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT * FROM documents WHERE pdf_sha1=? AND COALESCE(deleted_at,'')='' LIMIT 1",
+            (sha1.strip().lower(),),
+        ).fetchone()
+    return _row_to_document(row) if row else None
+
+
+def next_seq() -> int:
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT COALESCE(MAX(seq),0)+1 AS next FROM documents"
+        ).fetchone()
+    return int(row["next"] or 1)
+
+
+def update_paper(doc_id: str, fields: Dict[str, Any]) -> Optional[Document]:
+    """更新文献字段（白名单由调用方控制）。"""
+    if not fields:
+        return get_document(doc_id)
+    fields = dict(fields)
+    fields["updated_at"] = now_iso()
+    assignments = ",".join(f"{column}=?" for column in fields)
+    values = list(fields.values()) + [doc_id]
+    with connect() as connection:
+        connection.execute(f"UPDATE documents SET {assignments} WHERE id=?", tuple(values))
+    return get_document(doc_id)
+
+
+def set_starred(ids: Iterable[str], starred: bool) -> int:
+    """批量设置收藏星标，返回实际更新的文献数（不含回收站中的记录）。"""
+    ids = [doc_id for doc_id in ids if doc_id]
+    if not ids:
+        return 0
+    marks = ",".join("?" * len(ids))
+    with connect() as connection:
+        cursor = connection.execute(
+            f"UPDATE documents SET starred=?, updated_at=? WHERE id IN ({marks}) "
+            "AND COALESCE(deleted_at,'')=''",
+            (1 if starred else 0, now_iso(), *ids),
+        )
+    return max(0, cursor.rowcount)
+
+
+def delete_papers(ids: Iterable[str]) -> List[Document]:
+    """硬删除文献行，返回被删除的记录（供调用方清理 PDF 与关联数据）。"""
+    ids = [doc_id for doc_id in ids if doc_id]
+    if not ids:
+        return []
+    marks = ",".join("?" * len(ids))
+    with connect() as connection:
+        rows = connection.execute(
+            f"SELECT * FROM documents WHERE id IN ({marks})", tuple(ids)
+        ).fetchall()
+        connection.execute(f"DELETE FROM documents WHERE id IN ({marks})", tuple(ids))
+        connection.execute(f"DELETE FROM group_members WHERE doc_id IN ({marks})", tuple(ids))
+        connection.execute(f"DELETE FROM collection_members WHERE doc_id IN ({marks})", tuple(ids))
+    return [_row_to_document(row) for row in rows]
+
+
+def detach_topic_refs(ids: Iterable[str]) -> None:
+    """把已删除文献从主题的代表/离群列表中移除，避免统计出现悬空引用。"""
+    removed = set(ids)
+    if not removed:
+        return
+    with connect() as connection:
+        rows = connection.execute("SELECT * FROM topics").fetchall()
+        for row in rows:
+            representative = _load(row["representative_docs"], [])
+            outliers = _load(row["outlier_docs"], [])
+            touched = sum(1 for item in representative + outliers if item in removed)
+            remaining = [item for item in representative if item not in removed]
+            remaining_outliers = [item for item in outliers if item not in removed]
+            connection.execute(
+                "UPDATE topics SET representative_docs=?, outlier_docs=?, count=? WHERE id=?",
+                (_dump(remaining), _dump(remaining_outliers),
+                 max(0, int(row["count"] or 0) - touched), row["id"]),
+            )
+
+
+def flag_gaps_for_deleted_docs(ids: Iterable[str], note: str) -> int:
+    """来源文献被删除时给候选线索补备注，不删除核验记录。"""
+    removed = set(ids)
+    if not removed:
+        return 0
+    changed = 0
+    with connect() as connection:
+        rows = connection.execute("SELECT id, source_doc_id, verification_note FROM gaps").fetchall()
+        for row in rows:
+            if row["source_doc_id"] in removed:
+                merged = "；".join(part for part in [row["verification_note"] or "", note] if part)
+                connection.execute(
+                    "UPDATE gaps SET verification_note=? WHERE id=?", (merged, row["id"])
+                )
+                changed += 1
+    return changed
+
+
+def save_topics(topics: List[Topic]) -> None:
+    with connect() as connection:
+        connection.execute("DELETE FROM topics")
+        for topic in topics:
+            connection.execute(
+                "INSERT INTO topics VALUES (?,?,?,?,?,?,?)",
+                (topic.id, topic.label, topic.count, _dump(topic.keywords),
+                 _dump(topic.representative_docs), _dump(topic.outlier_docs), _dump(topic.trend)),
+            )
+
+
+def list_topics() -> List[Topic]:
+    with connect() as connection:
+        rows = connection.execute("SELECT * FROM topics ORDER BY count DESC").fetchall()
+    return [Topic(
+        id=row["id"], label=row["label"], count=row["count"],
+        keywords=_load(row["keywords"], []),
+        representative_docs=_load(row["representative_docs"], []),
+        outlier_docs=_load(row["outlier_docs"], []),
+        trend=_load(row["trend"], []),
+    ) for row in rows]
+
+
+GAP_COLUMNS = (
+    "id", "question", "type", "topic_id", "status", "evidence_sentence",
+    "source_doc_id", "source_title", "doi", "match_count", "verification_note",
+    "created_at",
+)
+
+
+def _row_to_gap(row: sqlite3.Row) -> GapCandidate:
+    item = dict(row)
+    allowed = set(GapCandidate.model_fields)
+    return GapCandidate(**{key: value for key, value in item.items() if key in allowed})
+
+
+def save_gaps(gaps: List[GapCandidate]) -> None:
+    placeholders = ",".join("?" * len(GAP_COLUMNS))
+    # 首次记录时间只在插入时写入，重复保存不覆盖，便于看板统计"首次保存"。
+    updates = ",".join(
+        f"{column}=excluded.{column}" for column in GAP_COLUMNS
+        if column not in ("id", "created_at")
+    )
+    with connect() as connection:
+        for gap in gaps:
+            if not gap.created_at:
+                gap.created_at = now_iso()
+            connection.execute(
+                f"INSERT INTO gaps ({','.join(GAP_COLUMNS)}) VALUES ({placeholders}) "
+                f"ON CONFLICT(id) DO UPDATE SET {updates}",
+                (gap.id, gap.question, gap.type, gap.topic_id, gap.status,
+                 gap.evidence_sentence, gap.source_doc_id, gap.source_title, gap.doi,
+                 gap.match_count, gap.verification_note, gap.created_at),
+            )
+
+
+def list_gaps() -> List[GapCandidate]:
+    with connect() as connection:
+        rows = connection.execute("SELECT * FROM gaps ORDER BY match_count DESC").fetchall()
+    return [_row_to_gap(row) for row in rows]
+
+
+def set_gap_status(gap_id: str, status: str, note: str = "") -> Optional[GapCandidate]:
+    with connect() as connection:
+        row = connection.execute("SELECT * FROM gaps WHERE id=?", (gap_id,)).fetchone()
+        if not row:
+            return None
+        connection.execute(
+            "UPDATE gaps SET status=?, verification_note=? WHERE id=?", (status, note, gap_id)
+        )
+        updated = connection.execute("SELECT * FROM gaps WHERE id=?", (gap_id,)).fetchone()
+    return _row_to_gap(updated) if updated else None
+
+
+def set_meta(key: str, value: str) -> None:
+    with connect() as connection:
+        connection.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (key, value))
+
+
+def get_meta(key: str, default: str = "") -> str:
+    with connect() as connection:
+        row = connection.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+# ---------------------------------------------------------------------------
+# 回收站：删除只打删除标记，附件保留 TRASH_DAYS 天，恢复后 PDF 仍可打开
+# ---------------------------------------------------------------------------
+
+TRASH_DAYS = 30
+
+
+def trash_papers(ids: Iterable[str]) -> List[Document]:
+    """把文献移入回收站（软删除），返回本次实际移动的记录。"""
+    ids = [doc_id for doc_id in ids if doc_id]
+    if not ids:
+        return []
+    marks = ",".join("?" * len(ids))
+    stamp = now_iso()
+    with connect() as connection:
+        rows = connection.execute(
+            f"SELECT * FROM documents WHERE id IN ({marks}) AND COALESCE(deleted_at,'')=''",
+            tuple(ids),
+        ).fetchall()
+        if rows:
+            connection.execute(
+                f"UPDATE documents SET deleted_at=?, updated_at=? WHERE id IN ({marks})",
+                (stamp, stamp, *ids),
+            )
+    return [_row_to_document(row) for row in rows]
+
+
+def restore_papers(ids: Iterable[str]) -> List[Document]:
+    """从回收站恢复文献；分组/收藏关系未删除，恢复后自动生效。"""
+    ids = [doc_id for doc_id in ids if doc_id]
+    if not ids:
+        return []
+    marks = ",".join("?" * len(ids))
+    stamp = now_iso()
+    with connect() as connection:
+        rows = connection.execute(
+            f"SELECT * FROM documents WHERE id IN ({marks}) AND COALESCE(deleted_at,'')<>''",
+            tuple(ids),
+        ).fetchall()
+        if rows:
+            connection.execute(
+                f"UPDATE documents SET deleted_at='', updated_at=? WHERE id IN ({marks})",
+                (stamp, *ids),
+            )
+            rows = connection.execute(
+                f"SELECT * FROM documents WHERE id IN ({marks})", tuple(ids)
+            ).fetchall()
+    return [_row_to_document(row) for row in rows]
+
+
+def list_deleted() -> List[Document]:
+    """回收站列表，最近删除的排在前面。"""
+    with connect() as connection:
+        rows = connection.execute(
+            "SELECT * FROM documents WHERE COALESCE(deleted_at,'')<>'' "
+            "ORDER BY deleted_at DESC"
+        ).fetchall()
+    return [_row_to_document(row) for row in rows]
+
+
+def find_deleted(doc_id: str) -> Optional[Document]:
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT * FROM documents WHERE id=? AND COALESCE(deleted_at,'')<>''", (doc_id,)
+        ).fetchone()
+    return _row_to_document(row) if row else None
+
+
+def purge_expired(days: int = TRASH_DAYS) -> List[Document]:
+    """清理超过保留期的回收站记录，返回被物理删除的记录（供删除附件）。"""
+    cutoff = (datetime.now().astimezone() - timedelta(days=days)).isoformat(timespec="seconds")
+    with connect() as connection:
+        rows = connection.execute(
+            "SELECT * FROM documents WHERE COALESCE(deleted_at,'')<>'' AND deleted_at<?",
+            (cutoff,),
+        ).fetchall()
+        if rows:
+            marks = ",".join("?" * len(rows))
+            connection.execute(
+                f"DELETE FROM documents WHERE id IN ({marks})",
+                tuple(row["id"] for row in rows),
+            )
+            connection.execute(
+                f"DELETE FROM group_members WHERE doc_id IN ({marks})",
+                tuple(row["id"] for row in rows),
+            )
+            connection.execute(
+                f"DELETE FROM collection_members WHERE doc_id IN ({marks})",
+                tuple(row["id"] for row in rows),
+            )
+    return [_row_to_document(row) for row in rows]
+
+
+# ---------------------------------------------------------------------------
+# 分组与收藏夹：结构相同，用表名参数复用实现
+# ---------------------------------------------------------------------------
+
+FOLDER_TABLES = {
+    "group": ("groups", "group_members", "group_id"),
+    "collection": ("collections", "collection_members", "collection_id"),
+}
+
+
+def _folder_tables(kind: str) -> tuple:
+    if kind not in FOLDER_TABLES:
+        raise ValueError(f"未知的分组类型: {kind}")
+    return FOLDER_TABLES[kind]
+
+
+def create_folder(kind: str, name: str) -> LibraryFolder:
+    table, _, _ = _folder_tables(kind)
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("名称不能为空")
+    folder_id = f"{'g' if kind == 'group' else 'c'}_{uuid4().hex[:10]}"
+    stamp = now_iso()
+    with connect() as connection:
+        connection.execute(
+            f"INSERT INTO {table} (id, name, created_at) VALUES (?,?,?)",
+            (folder_id, name, stamp),
+        )
+    return LibraryFolder(id=folder_id, name=name, kind=kind, created_at=stamp, count=0)
+
+
+def list_folders(kind: str) -> List[LibraryFolder]:
+    table, members, doc_column = _folder_tables(kind)
+    with connect() as connection:
+        rows = connection.execute(
+            f"""SELECT f.id, f.name, f.created_at,
+                       (SELECT COUNT(*) FROM {members} m
+                          JOIN documents d ON d.id = m.doc_id
+                         WHERE m.{doc_column} = f.id AND COALESCE(d.deleted_at,'')='') AS count
+                  FROM {table} f ORDER BY f.created_at ASC"""
+        ).fetchall()
+    return [LibraryFolder(id=row["id"], name=row["name"], kind=kind,
+                          created_at=row["created_at"] or "", count=int(row["count"] or 0))
+            for row in rows]
+
+
+def rename_folder(kind: str, folder_id: str, name: str) -> Optional[LibraryFolder]:
+    table, _, _ = _folder_tables(kind)
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("名称不能为空")
+    with connect() as connection:
+        connection.execute(f"UPDATE {table} SET name=? WHERE id=?", (name, folder_id))
+        row = connection.execute(
+            f"SELECT id, name, created_at FROM {table} WHERE id=?", (folder_id,)
+        ).fetchone()
+    if not row:
+        return None
+    return LibraryFolder(id=row["id"], name=row["name"], kind=kind,
+                         created_at=row["created_at"] or "")
+
+
+def delete_folder(kind: str, folder_id: str) -> bool:
+    table, members, doc_column = _folder_tables(kind)
+    with connect() as connection:
+        row = connection.execute(f"SELECT id FROM {table} WHERE id=?", (folder_id,)).fetchone()
+        if not row:
+            return False
+        connection.execute(f"DELETE FROM {members} WHERE {doc_column}=?", (folder_id,))
+        connection.execute(f"DELETE FROM {table} WHERE id=?", (folder_id,))
+    return True
+
+
+def add_folder_docs(kind: str, folder_id: str, ids: Iterable[str]) -> int:
+    _, members, doc_column = _folder_tables(kind)
+    ids = [doc_id for doc_id in ids if doc_id]
+    if not ids:
+        return 0
+    stamp = now_iso()
+    added = 0
+    with connect() as connection:
+        exists = connection.execute(
+            f"SELECT id FROM {FOLDER_TABLES[kind][0]} WHERE id=?", (folder_id,)
+        ).fetchone()
+        if not exists:
+            return 0
+        for doc_id in ids:
+            cursor = connection.execute(
+                f"INSERT OR IGNORE INTO {members} ({doc_column}, doc_id, added_at) VALUES (?,?,?)",
+                (folder_id, doc_id, stamp),
+            )
+            added += cursor.rowcount
+    return added
+
+
+def remove_folder_docs(kind: str, folder_id: str, ids: Iterable[str]) -> int:
+    _, members, doc_column = _folder_tables(kind)
+    ids = [doc_id for doc_id in ids if doc_id]
+    if not ids:
+        return 0
+    marks = ",".join("?" * len(ids))
+    with connect() as connection:
+        cursor = connection.execute(
+            f"DELETE FROM {members} WHERE {doc_column}=? AND doc_id IN ({marks})",
+            (folder_id, *ids),
+        )
+        removed = cursor.rowcount
+    return removed
+
+
+def list_folder_doc_ids(kind: str, folder_id: str) -> List[str]:
+    _, members, doc_column = _folder_tables(kind)
+    with connect() as connection:
+        rows = connection.execute(
+            f"SELECT doc_id FROM {members} WHERE {doc_column}=? ORDER BY added_at ASC",
+            (folder_id,),
+        ).fetchall()
+    return [row["doc_id"] for row in rows]
+
+
+def membership_map() -> Dict[str, Dict[str, List[Dict[str, str]]]]:
+    """一次取出全部归属关系，避免列表接口逐条查询。"""
+    result: Dict[str, Dict[str, List[Dict[str, str]]]] = {}
+    with connect() as connection:
+        rows = connection.execute(
+            "SELECT m.doc_id, g.id, g.name FROM group_members m "
+            "JOIN groups g ON g.id = m.group_id"
+        ).fetchall()
+        for row in rows:
+            item = result.setdefault(row["doc_id"], {"groups": [], "collections": []})
+            item["groups"].append({"id": row["id"], "name": row["name"]})
+        rows = connection.execute(
+            "SELECT m.doc_id, c.id, c.name FROM collection_members m "
+            "JOIN collections c ON c.id = m.collection_id"
+        ).fetchall()
+        for row in rows:
+            item = result.setdefault(row["doc_id"], {"groups": [], "collections": []})
+            item["collections"].append({"id": row["id"], "name": row["name"]})
+    return result
+
+
+# ---------------------------------------------------------------------------
+# 使用事件与数据看板
+# ---------------------------------------------------------------------------
+
+EVENT_KINDS = ("import", "upload", "ai_chat", "ai_analysis", "gap_saved", "page_active")
+
+
+def record_event(kind: str, doc_id: str = "", amount: float = 1.0) -> None:
+    """记录一次使用事件；未知类型直接忽略，避免脏数据。"""
+    if kind not in EVENT_KINDS:
+        return
+    with connect() as connection:
+        connection.execute(
+            "INSERT INTO events (kind, doc_id, amount, created_at) VALUES (?,?,?,?)",
+            (kind, doc_id or "", float(amount or 0), now_iso()),
+        )
+
+
+def count_events(kind: str, since: str = "") -> int:
+    query = "SELECT COUNT(*) AS n FROM events WHERE kind=?"
+    params: List[Any] = [kind]
+    if since:
+        query += " AND created_at>=?"
+        params.append(since)
+    with connect() as connection:
+        row = connection.execute(query, tuple(params)).fetchone()
+    return int(row["n"] or 0)
+
+
+def sum_events(kind: str, since: str = "") -> float:
+    query = "SELECT COALESCE(SUM(amount),0) AS total FROM events WHERE kind=?"
+    params: List[Any] = [kind]
+    if since:
+        query += " AND created_at>=?"
+        params.append(since)
+    with connect() as connection:
+        row = connection.execute(query, tuple(params)).fetchone()
+    return float(row["total"] or 0)
+
+
+def _count_documents(query: str, params: tuple = ()) -> int:
+    with connect() as connection:
+        row = connection.execute(query, params).fetchone()
+    return int(row["n"] or 0)
+
+
+def analytics_summary(days: int = 7) -> Dict[str, Any]:
+    """按自然日生成近 N 天指标，缺少数据的日期补 0，便于前端直接画图。"""
+    days = max(1, min(int(days or 7), 90))
+    today = date.today()
+    start_day = today - timedelta(days=days - 1)
+    since = start_day.isoformat()
+
+    trend_map: Dict[str, Dict[str, float]] = {
+        (start_day + timedelta(days=offset)).isoformat(): {
+            "documents": 0, "imports": 0, "chats": 0, "active_seconds": 0.0,
+        }
+        for offset in range(days)
+    }
+
+    with connect() as connection:
+        doc_rows = connection.execute(
+            "SELECT substr(created_at,1,10) AS day, COUNT(*) AS n FROM documents "
+            "WHERE COALESCE(deleted_at,'')='' AND created_at>=? GROUP BY day",
+            (since,),
+        ).fetchall()
+        event_rows = connection.execute(
+            "SELECT substr(created_at,1,10) AS day, kind, COUNT(*) AS n, "
+            "COALESCE(SUM(amount),0) AS total FROM events "
+            "WHERE created_at>=? GROUP BY day, kind",
+            (since,),
+        ).fetchall()
+
+    for row in doc_rows:
+        if row["day"] in trend_map:
+            trend_map[row["day"]]["documents"] = int(row["n"] or 0)
+    for row in event_rows:
+        bucket = trend_map.get(row["day"])
+        if bucket is None:
+            continue
+        if row["kind"] == "import":
+            bucket["imports"] = int(row["n"] or 0)
+        elif row["kind"] == "ai_chat":
+            bucket["chats"] = int(row["n"] or 0)
+        elif row["kind"] == "page_active":
+            bucket["active_seconds"] = round(float(row["total"] or 0), 1)
+
+    trend = [dict(day=key, **value) for key, value in sorted(trend_map.items())]
+    active_seconds = round(sum(item["active_seconds"] for item in trend), 1)
+
+    totals = {
+        "documents": _count_documents(
+            "SELECT COUNT(*) AS n FROM documents WHERE COALESCE(deleted_at,'')=''"),
+        "documents_with_pdf": _count_documents(
+            "SELECT COUNT(*) AS n FROM documents WHERE COALESCE(deleted_at,'')='' "
+            "AND COALESCE(pdf_path,'')<>''"),
+        "documents_analyzed": _count_documents(
+            "SELECT COUNT(*) AS n FROM documents WHERE COALESCE(deleted_at,'')='' "
+            "AND COALESCE(ai_status,'')='已完成'"),
+        "documents_trashed": _count_documents(
+            "SELECT COUNT(*) AS n FROM documents WHERE COALESCE(deleted_at,'')<>''"),
+        "documents_starred": _count_documents(
+            "SELECT COUNT(*) AS n FROM documents WHERE COALESCE(deleted_at,'')='' AND starred=1"),
+        "gaps": _count_documents("SELECT COUNT(*) AS n FROM gaps"),
+        "gaps_pending": _count_documents(
+            "SELECT COUNT(*) AS n FROM gaps WHERE status='待核验'"),
+        "groups": _count_documents("SELECT COUNT(*) AS n FROM groups"),
+        "collections": _count_documents("SELECT COUNT(*) AS n FROM collections"),
+    }
+
+    metrics = {
+        "documents_new": sum(item["documents"] for item in trend),
+        "imports": count_events("import", since),
+        "uploads": count_events("upload", since),
+        "ai_chats": count_events("ai_chat", since),
+        "ai_analyses": count_events("ai_analysis", since),
+        "gaps_saved": count_events("gap_saved", since),
+        "active_seconds": active_seconds,
+        "active_minutes": round(active_seconds / 60, 1),
+    }
+
+    return {
+        "days": days,
+        "start": since,
+        "end": today.isoformat(),
+        "metrics": metrics,
+        "totals": totals,
+        "trend": trend,
+    }
