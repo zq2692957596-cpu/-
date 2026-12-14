@@ -61,8 +61,11 @@ Push-Location "$p\v1.0"; py -m unittest discover -s tests -v; Pop-Location
 
 ## 首页（`/`）
 
-- 组件 `frontend/src/pages/Dashboard.tsx`：标题「今天想研究什么？」+ 多行提问框 + 三个快捷入口，只放科研任务入口。
-- 检索：提交后跳到 `/papers?q=<内容>&type=<doi|natural>&run=<编号>`，由文献导入页按 `run` 编号自动检索一次并在结果区显示「本次检索」。DOI（`10.xxxx/…`）走 `doi`，研究主题与论文标题都走 `natural`。Enter 提交、Shift+Enter 换行，输入法组词时的回车不提交（`frontend/src/utils/ime.ts`）。
+- 组件 `frontend/src/pages/Dashboard.tsx`：胶囊「对话 / 工作」模式切换（默认对话），两种草稿各自保留。对话模式标题「有什么我能帮你的吗？」、提示「问问 Light」、右侧 `ArrowUp` 发送，调用 `POST /api/ai/chat`；来源胶囊只取后端返回的 `documents`，链接到 `/papers/manage?doc=<id>`，失败时消息标红并出现「重试」。工作模式标题「Light」+ 斜体副标题「照亮未知」、右侧放大镜提交检索；标题下另有三个快捷入口。
+- 检索：工作模式提交后跳到 `/papers?q=<内容>&type=<doi|natural>&run=<编号>`，由文献导入页按 `run` 编号自动检索一次并在结果区显示「本次检索」。DOI（`10.xxxx/…`）走 `doi`，研究主题与论文标题都走 `natural`。Enter 提交、Shift+Enter 换行，输入法组词时的回车不提交（`frontend/src/utils/ime.ts`）。
+- 侧栏：展开态「收起侧栏」小图标在品牌区 `Light` 同行右侧；收起态「展开侧栏」小图标在顶栏检索框左侧（顶栏不随内容滚动，任何时候都能恢复侧栏）。旧的顶栏大方框折叠按钮已移除。
+- 研究动态：主题筛选 + 搜索框（放大镜展开、自动聚焦、Esc 关闭并清空；匹配标题/期刊/DOI/摘要/作者，作用于当前主题全部条目）+ 数字分页（页码、上一页/下一页、到第几页跳转与范围校验），搜索后回到第 1 页，翻页后自动定位到「纺织研究动态」标题。
+- 圆角：全部集中在 `frontend/src/styles/tokens.css` 的 `--radius-*`（input/panel/card/modal/control/tag/pill/table）；表格只圆外层 `.table-scroll` 容器，单元格与分隔线保持原样。
 - 上传：调用 `POST /api/papers/upload`，结果区提供「查看文献」（跳 `/papers/manage?doc=<id>`），失败可重试，非 PDF 文件直接拒绝。
 - 快捷入口：填入主题词「织物基柔性应变传感器」；比较多篇文献（跳 `/papers/manage?guide=compare`，当前版本没有多篇比较功能，页面会如实说明并引导用「分析所选」）；发现研究空白（跳 `/gaps`）。文献库为空时显示「去文献库选择」。
 

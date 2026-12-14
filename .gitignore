@@ -30,10 +30,11 @@ data/*
 !v1.0/tests/fixtures/*.pdf
 exports/
 
-# 本地打包产物：体积大且含历史版本，不随仓库提交（GitHub 单文件上限 100MB）
+# 本地打包产物与暂存目录：体积大且含历史版本，不随仓库提交（GitHub 单文件上限 100MB）
 *.zip
 压缩包/
 v2.0/
+.build/
 
 # 本地技能（第三方资源，按 docs/ANTHROPICS_SKILLS.md 安装，不随仓库提交）
 .codebuddy/skills/
