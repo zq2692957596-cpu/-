@@ -1,0 +1,187 @@
+import type { AnalysisAction, Entry, EntryInput, EntryKind, Finding, PdfPage } from '../types/workspace'
+import type { AiChatResult, AiInterpretResult, AiModel, AiReviewResult, AiStatus, AnalyticsSummary, Document, FeedRefreshResult, FeedResponse, FeedTakeawayResult, FolderListResponse, Gap, GraphLink, GraphNode, LibraryFolder, Paper, PaperList, PaperSearchResponse, PaperSearchResult, Topic, TrashResponse, TrendSeries } from '../types'
+
+// 开发模式仍请求独立的 5174 后端；单端口打包后走同源 5187，避免写死端口
+const BASE = import.meta.env.VITE_API_BASE || (import.meta.env.DEV ? 'http://localhost:5174' : '')
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(`${BASE}${path}`, init)
+  } catch {
+    // fetch 只在网络中断或后端未启动时抛错，原样抛出会是浏览器自带的英文提示
+    throw new Error('无法连接后端服务，请确认服务已启动后重试')
+  }
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({}))
+    throw new Error(detail.detail || detail.error || `请求失败 ${response.status}`)
+  }
+  return response.json()
+}
+
+const workspace = '/api/workspace'
+function write(method: string, value: unknown): RequestInit {
+  return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) }
+}
+
+export const api = {
+  workspacePdf: (id: string) => request<{ pages: number; title: string; readable: number }>(`${workspace}/pdf/${encodeURIComponent(id)}`),
+  workspaceSearchPdf: (id: string, query: string) =>
+    request<{ page: number; text: string }[]>(`${workspace}/pdf/${encodeURIComponent(id)}/search?q=${encodeURIComponent(query)}`),
+  workspacePage: (id: string, page: number) => request<PdfPage>(`${workspace}/pdf/${encodeURIComponent(id)}/${page}`),
+  workspaceAnalysis: (action: AnalysisAction, ids: string[]) =>
+    request<{ items: Finding[] }>(`${workspace}/analyze/${action}`, write('POST', { ids })),
+  entries: (kind: EntryKind) => request<Entry[]>(`${workspace}/entries/${kind}`),
+  saveEntry: (kind: EntryKind, entry: EntryInput, id?: string) =>
+    request<Entry>(`${workspace}/entries/${kind}${id ? '/' + encodeURIComponent(id) : ''}`,
+      write(id ? 'PUT' : 'POST', entry)),
+  deleteEntry: (kind: EntryKind, id: string) =>
+    request<{ deleted: boolean }>(`${workspace}/entries/${kind}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  exportEntry: (kind: EntryKind, id: string, format: 'md' | 'docx') =>
+    `${BASE}${workspace}/export/${kind}/${encodeURIComponent(id)}/${format}`,
+
+  health: () => request<any>('/api/health'),
+  mode: () => request<{ mode: string }>('/api/mode'),
+  documents: () => request<(Document & { pdf_name: string })[]>("/api/documents"),
+  topics: () => request<Topic[]>('/api/analysis/topics'),
+  gaps: () => request<Gap[]>('/api/gaps'),
+  graph: () => request<{ nodes: GraphNode[]; links: GraphLink[] }>('/api/graph'),
+  trends: () => request<TrendSeries[]>('/api/trends'),
+  loadDemo: () => request<any>('/api/demo/load', { method: 'POST' }),
+  cluster: (nr_topics = 8) => request<any>('/api/analysis/cluster', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nr_topics }),
+  }),
+  analyzeGaps: () => request<any>('/api/gaps/analyze', { method: 'POST' }),
+  review: () => request<{ markdown: string }>('/api/review/package', { method: 'POST' }),
+  aiStatus: () => request<AiStatus>('/api/ai/status'),
+  aiModels: () => request<{ models: AiModel[] }>('/api/ai/models'),
+  aiReview: (question: string) => request<AiReviewResult>('/api/ai/review', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question }),
+  }),
+  aiInterpret: (doc_id: string) => request<AiInterpretResult>('/api/ai/interpret', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ doc_id }),
+  }),
+  verifyGap: (id: string, status: string, note = '') => request<Gap>(`/api/gaps/${id}/verify`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status, note }),
+  }),
+
+  // ---- 文献库 ----
+  papers: (params: { q?: string; category?: string; sort?: string; page?: number; page_size?: number; starred?: boolean } = {}) => {
+    const query = new URLSearchParams()
+    if (params.q) query.set('q', params.q)
+    if (params.starred) query.set('starred', '1')
+    query.set('category', params.category || 'all')
+    query.set('sort', params.sort || 'year_desc')
+    query.set('page', String(params.page || 1))
+    query.set('page_size', String(params.page_size || 20))
+    return request<PaperList>(`/api/papers?${query.toString()}`)
+  },
+  paper: (id: string) => request<Paper>(`/api/papers/${id}`),
+  paperPdfUrl: (id: string, download = false) => `${BASE}/api/papers/${id}/pdf${download ? '?download=1' : ''}`,
+  // 同源资源（如图文摘要代理接口）由后端返回根相对路径，需拼上 API 基址后再交给浏览器加载
+  assetUrl: (path: string) => /^(?:https?:|data:|blob:)/i.test(path)
+    ? path
+    : `${BASE}${path.startsWith('/') ? '' : '/'}${path}`,
+  uploadPapers: async (files: File[], keepDuplicate = false) => {
+    const form = new FormData()
+    files.forEach(file => form.append('files', file))
+    if (keepDuplicate) form.append('keep_duplicate', 'true')
+    return request<any>(`/api/papers/upload${keepDuplicate ? '?keep_duplicate=true' : ''}`, { method: 'POST', body: form })
+  },
+  searchPapers: (payload: {
+    query_type: string; query: string; page?: number; page_size?: number
+    year_from?: number | null; year_to?: number | null; allow_ai_expand?: boolean
+  }) => request<PaperSearchResponse>('/api/papers/search', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }),
+  importPapers: (papers: PaperSearchResult[], downloadPdf = true) => request<any>('/api/papers/import', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ papers, download_pdf: downloadPdf }),
+  }),
+  updatePaper: (id: string, body: Record<string, unknown>) => request<{ document: Paper; warnings: string[] }>(`/api/papers/${id}`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }),
+  deletePaper: (id: string) => request<any>(`/api/papers/${id}`, { method: 'DELETE' }),
+  starPapers: (ids: string[], starred: boolean) => request<{ updated: number; starred: boolean }>('/api/papers/star', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids, starred }),
+  }),
+  batchDeletePapers: (ids: string[]) => request<any>('/api/papers/batch-delete', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  }),
+  analyzePaper: (id: string) => request<Paper>(`/api/papers/${id}/analyze`, { method: 'POST' }),
+  reparsePaper: (id: string) => request<Paper>(`/api/papers/${id}/reparse`, { method: 'POST' }),
+  deletePaperPdf: (id: string) => request<any>(`/api/papers/${id}/pdf`, { method: 'DELETE' }),
+  attachPaperPdf: async (id: string, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<{ document: Paper; warnings: string[] }>(`/api/papers/${id}/attach-pdf`, {
+      method: 'POST', body: form,
+    })
+  },
+  queryHints: (query: string) => request<{ keywords: string[]; explanation: string; model: string }>('/api/papers/query-hints', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query_type: 'natural', query }),
+  }),
+
+  // ---- 分组 / 收藏夹 / 回收站 ----
+  folders: (kind: 'group' | 'collection') => request<FolderListResponse>(`/api/library/folders?kind=${kind}`),
+  createFolder: (kind: 'group' | 'collection', name: string) => request<LibraryFolder>('/api/library/folders', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind, name }),
+  }),
+  renameFolder: (kind: 'group' | 'collection', id: string, name: string) => request<LibraryFolder>(`/api/library/folders/${kind}/${id}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  }),
+  deleteFolder: (kind: 'group' | 'collection', id: string) => request<any>(`/api/library/folders/${kind}/${id}`, { method: 'DELETE' }),
+  folderPapers: (kind: 'group' | 'collection', id: string) => request<{ items: Paper[]; total: number }>(`/api/library/folders/${kind}/${id}/papers`),
+  addFolderPapers: (kind: 'group' | 'collection', id: string, ids: string[]) => request<any>(`/api/library/folders/${kind}/${id}/papers`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  }),
+  removeFolderPapers: (kind: 'group' | 'collection', id: string, ids: string[]) => request<any>(`/api/library/folders/${kind}/${id}/papers/remove`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  }),
+  trash: () => request<TrashResponse>('/api/library/trash'),
+  restoreTrash: (ids: string[]) => request<{ restored: number; documents: Paper[] }>('/api/library/trash/restore', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  }),
+  emptyTrash: (all = false, ids: string[] = []) => request<any>('/api/library/trash/empty', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ all, ids }),
+  }),
+  purgeExpiredTrash: () => request<any>('/api/library/trash/purge-expired', { method: 'POST' }),
+
+  // ---- 数据看板 ----
+  analytics: (days: number) => request<AnalyticsSummary>(`/api/analytics/summary?days=${days}`),
+  recordEvent: (kind: string, amount = 1, docId = '') => request<{ ok: boolean }>('/api/analytics/events', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind, amount, doc_id: docId }), keepalive: true,
+  }),
+
+  // ---- 首页纺织研究动态 ----
+  feed: (topic: string) => request<FeedResponse>(`/api/feed?topic=${encodeURIComponent(topic)}`),
+  refreshFeed: (topic: string) => request<FeedRefreshResult>('/api/feed/refresh', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ topic }),
+  }),
+  feedTakeaway: (topic: string, key: string) =>
+    request<FeedTakeawayResult>(`/api/feed/takeaway?topic=${encodeURIComponent(topic)}&key=${encodeURIComponent(key)}`),
+
+  // ---- AI 对话 ----
+  aiChat: (message: string, history: { role: string; content: string }[] = [], docIds: string[] = []) =>
+    request<AiChatResult>('/api/ai/chat', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, history, doc_ids: docIds }),
+    }),
+}

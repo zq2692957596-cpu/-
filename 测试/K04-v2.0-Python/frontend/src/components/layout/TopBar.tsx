@@ -1,12 +1,15 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { PanelLeftOpen } from 'lucide-react'
 import { useData } from '../../hooks/useData'
 import { isImeEnter } from '../../utils/ime'
 
 const themes: Record<string, string> = { a: '暖灰', b: '薰衣草', c: '灰紫' }
 
-export default function TopBar({ collapsed, setCollapsed }: { collapsed: boolean; setCollapsed: (v: boolean) => void }) {
+export default function TopBar({ collapsed, expand }: {
+  collapsed: boolean
+  expand: () => void
+}) {
   const [query, setQuery] = useState('')
   const { mode } = useData()
   const navigate = useNavigate()
@@ -18,9 +21,9 @@ export default function TopBar({ collapsed, setCollapsed }: { collapsed: boolean
   }
   return <header className="topbar">
     <div className="row">
-      <button onClick={() => setCollapsed(!collapsed)} title={collapsed ? '展开导航' : '折叠导航'} aria-label={collapsed ? '展开导航' : '折叠导航'}>
-        {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-      </button>
+      {collapsed && <button type="button" className="icon-btn expand-toggle"
+        data-tip="展开侧栏" aria-label="展开侧栏" title="展开侧栏"
+        onClick={expand}><PanelLeftOpen size={16} /></button>}
       <input className="search" placeholder="检索库内文献：标题、作者、DOI、关键词" value={query}
         aria-label="检索库内文献"
         onChange={e => setQuery(e.target.value)}

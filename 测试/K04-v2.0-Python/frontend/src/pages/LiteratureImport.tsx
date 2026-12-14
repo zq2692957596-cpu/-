@@ -252,7 +252,7 @@ export default function LiteratureImport() {
             </button>
           </div>}
 
-          {results.length > 0 ? <div style={{ overflowX: 'auto' }}>
+          {results.length > 0 ? <div className="table-scroll">
             <table className="library-table">
               <thead><tr><th>选择</th><th>标题</th><th>作者</th><th>年份</th><th>期刊</th><th>DOI</th><th>全文</th><th>来源</th></tr></thead>
               <tbody>{results.map(item => {

@@ -170,8 +170,8 @@ export default function AppShell() {
   }, [])
 
   return <div className={`shell${collapsed ? ' collapsed' : ''}`}>
-    <Sidebar collapsed={collapsed} expand={() => setCollapsed(false)} />
-    <TopBar collapsed={collapsed} setCollapsed={setCollapsed} />
+    <Sidebar collapsed={collapsed} expand={() => setCollapsed(false)} collapse={() => setCollapsed(true)} />
+    <TopBar collapsed={collapsed} expand={() => setCollapsed(false)} />
     <main className="main" ref={main}>
       {error && <div className="panel notice">后端连接失败：{error}</div>}
       <Outlet />

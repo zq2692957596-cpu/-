@@ -645,7 +645,7 @@ export default function LiteratureManage() {
         {trashMode
           ? (trash.length === 0
             ? <div className="empty">回收站是空的。删除的文献会在这里保留 30 天，可随时恢复。</div>
-            : <div style={{ overflowX: 'auto' }}>
+            : <div className="table-scroll">
               <table className="library-table">
                 <thead><tr>
                   <th><input type="checkbox" checked={allSelected} onChange={toggleAll} /></th>
@@ -674,7 +674,7 @@ export default function LiteratureManage() {
                   : '文献库还没有记录。去「文献导入」上传 PDF 或在线导入真实文献。'}
             </div>
             : view === 'table'
-              ? <div style={{ overflowX: 'auto' }}>
+              ? <div className="table-scroll">
                 <table className="library-table">
                   <thead><tr>
                     <th><input type="checkbox" checked={allSelected} onChange={toggleAll} /></th>
