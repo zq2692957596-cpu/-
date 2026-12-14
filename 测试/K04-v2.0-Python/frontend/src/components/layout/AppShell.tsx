@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { workflow } from './navigation'
+import LibrarySearch from './LibrarySearch'
 import Sidebar from './Sidebar'
 import TopBar from './TopBar'
 import { api } from '../../services/api'
@@ -8,6 +9,7 @@ import { useData } from '../../hooks/useData'
 
 export default function AppShell() {
   const [collapsed, setCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth < 760)
+  const [librarySearchOpen, setLibrarySearchOpen] = useState(false)
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const main = useRef<HTMLElement>(null)
@@ -170,11 +172,13 @@ export default function AppShell() {
   }, [])
 
   return <div className={`shell${collapsed ? ' collapsed' : ''}`}>
-    <Sidebar collapsed={collapsed} expand={() => setCollapsed(false)} collapse={() => setCollapsed(true)} />
-    <TopBar collapsed={collapsed} expand={() => setCollapsed(false)} />
+    <Sidebar collapsed={collapsed} expand={() => setCollapsed(false)} collapse={() => setCollapsed(true)}
+      onSearch={() => setLibrarySearchOpen(true)} />
+    <TopBar collapsed={collapsed} expand={() => setCollapsed(false)} onSearch={() => setLibrarySearchOpen(true)} />
     <main className="main" ref={main}>
       {error && <div className="panel notice">后端连接失败：{error}</div>}
       <Outlet />
     </main>
+    {librarySearchOpen && <LibrarySearch onClose={() => setLibrarySearchOpen(false)} />}
   </div>
 }

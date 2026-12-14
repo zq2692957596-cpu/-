@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  ArrowUp, ChevronLeft, ChevronRight, Columns2, Compass, ExternalLink, FileUp,
-  FolderInput, Plus, RefreshCw, ScanSearch, Search, X,
+  ArrowUp, BookOpen, Check, ChevronLeft, ChevronRight, Columns2, Compass, ExternalLink, FileUp,
+  FolderInput, Lightbulb, Plus, RefreshCw, ScanSearch, Search, X,
 } from 'lucide-react'
 import { api } from '../services/api'
 import { useData } from '../hooks/useData'
@@ -17,13 +17,6 @@ const BACKGROUND_REFRESH_MAX = 3
 
 /** 工作模式的检索类型：DOI 走精确检索，研究主题与论文标题都走综合检索。 */
 const queryTypeOf = (text: string) => (DOI_PATTERN.test(text) ? 'doi' : 'natural')
-
-const FEED_TOPICS: { id: string; label: string }[] = [
-  { id: 'all', label: '全部主题' },
-  { id: 'smart', label: '智能纺织' },
-  { id: 'flexo', label: '柔性电子' },
-  { id: 'functional', label: '功能纤维与织物' },
-]
 
 const QUICK_ENTRIES: { id: 'search' | 'compare' | 'gaps'; title: string; description: string; icon: typeof ScanSearch }[] = [
   { id: 'search', title: '文献检索', description: '检索论文，并将所需文献添加到文献库', icon: ScanSearch },
@@ -129,6 +122,9 @@ export default function Dashboard() {
   const [feedQuery, setFeedQuery] = useState('')
   const [jumpValue, setJumpValue] = useState('')
   const [jumpError, setJumpError] = useState('')
+  // 详情面板：打开时记住滚动位置，关闭后回到原页码与位置
+  const [detail, setDetail] = useState<FeedItem | null>(null)
+  const detailScroll = useRef({ main: 0, win: 0 })
 
   useEffect(() => {
     api.aiStatus().then(status => setAiConfigured(status.configured)).catch(() => setAiConfigured(false))
@@ -326,6 +322,22 @@ export default function Dashboard() {
     window.setTimeout(() => searchButtonRef.current?.focus(), 0)
   }
 
+  // 详情面板：记录打开位置，关闭后恢复
+  const openDetail = (item: FeedItem) => {
+    const main = document.querySelector('.main')
+    detailScroll.current = { main: main ? main.scrollTop : 0, win: window.scrollY }
+    setDetail(item)
+  }
+
+  const closeDetail = () => {
+    setDetail(null)
+    window.requestAnimationFrame(() => {
+      const main = document.querySelector('.main')
+      if (main) main.scrollTop = detailScroll.current.main
+      window.scrollTo(0, detailScroll.current.win)
+    })
+  }
+
   // 当前页条目的中文要点：并行向后端请求，后端负责生成与缓存
   useEffect(() => {
     if (!feed) return
@@ -345,14 +357,6 @@ export default function Dashboard() {
         .catch(() => setTakeaways(current => ({ ...current, [item.key]: { text: '', state: 'error' } })))
     })
   }, [feed, page, feedTopic])  // eslint 需要的话由构建检查，不影响行为
-
-  const switchTopic = (topic: string) => {
-    if (topic === feedTopic) return
-    setTakeaways({})
-    setRefreshNote('')
-    pollRound.current = 0
-    setFeedTopic(topic)
-  }
 
   const manualRefresh = async () => {
     if (refreshing || feedLoading) return
@@ -417,10 +421,7 @@ export default function Dashboard() {
     <div className="home-head">
       {mode === 'chat'
         ? <h1 className="home-title">有什么我能帮你的吗？</h1>
-        : <>
-          <h1 className="home-title">Light</h1>
-          <p className="home-subtitle">照亮未知</p>
-        </>}
+        : <h1 className="home-title work-title"><Lightbulb size={24} strokeWidth={1.8} aria-hidden />探索未知</h1>}
       <div className="mode-switch" role="tablist" aria-label="首页模式">
         <button type="button" role="tab" aria-selected={mode === 'chat'}
           className={mode === 'chat' ? 'active' : ''} onClick={() => setMode('chat')}>对话</button>
@@ -521,12 +522,6 @@ export default function Dashboard() {
     <section className="home-feed" aria-label="纺织研究动态">
       <div className="feed-head">
         <h2 ref={feedTitleRef}>纺织研究动态</h2>
-        <div className="feed-filter" role="group" aria-label="按主题筛选研究动态">
-          {FEED_TOPICS.map(topic => <button key={topic.id} type="button"
-            className={topic.id === feedTopic ? 'active' : ''}
-            aria-pressed={topic.id === feedTopic}
-            onClick={() => switchTopic(topic.id)}>{topic.label}</button>)}
-        </div>
         <span className="spacer" />
         <div className="feed-head-actions">
           <button type="button" className="icon-btn" ref={searchButtonRef}
@@ -589,24 +584,30 @@ export default function Dashboard() {
                     {item.image_source && <span className="feed-figure-source" title={item.image_license || undefined}>{item.image_source}</span>}
                   </div>}
                   <h3 className="feed-title" title={item.title}>{item.title}</h3>
-                  <p className="feed-meta">
+                  {item.authors.length > 0 && <p className="feed-authors" title={item.authors.join('；')}>
+                    {item.authors.slice(0, 3).join('；')}{item.authors.length > 3 ? ' 等' : ''}
+                  </p>}
+                  {(item.journal || item.published_at) && <p className="feed-meta">
                     {item.journal || '期刊未知'}
                     {item.published_at && ` · ${item.published_at}`}
-                  </p>
+                  </p>}
                   {summary && <p className="feed-takeaway">{summary}</p>}
+                  {item.keywords.length > 0 && <p className="feed-keywords" title={item.keywords.join('；')}>
+                    {item.keywords.slice(0, 6).join('；')}
+                  </p>}
                   <div className="feed-actions">
-                    <a href={item.landing_url || undefined} target="_blank" rel="noreferrer"
-                      aria-label={`查看原文：${item.title}`}>查看原文</a>
-                    {showImage && item.image_source_url && <a href={item.image_source_url} target="_blank" rel="noreferrer"
-                      title={item.image_license ? `${item.image_source || '图文摘要来源'} · ${item.image_license}` : (item.image_source || '图文摘要来源')}
-                      aria-label={`图文摘要来源：${item.title}`}>摘要来源</a>}
+                    <button type="button" className="icon-btn feed-action"
+                      data-tip="查看详情" aria-label={`查看《${item.title}》详情`} title="查看详情"
+                      onClick={() => openDetail(item)}><BookOpen size={15} /></button>
                     {added
-                      ? <Link className="feed-inlib" to={`/papers/manage?doc=${item.doc_id || addedKeys[item.key]?.docId || ''}`}
-                        title="打开文献库记录">已在文献库</Link>
-                      : <button type="button" className="feed-add" disabled={working}
-                        onClick={() => void addToLibrary(item)}
-                        title={item.doi ? `DOI：${item.doi}` : '按标题去重'}>
-                        {working ? '入库中…' : '加入文献库'}
+                      ? <span className="icon-btn feed-action is-added" data-tip="已在文献库"
+                        aria-label="已在文献库" title="已在文献库"><Check size={15} /></span>
+                      : <button type="button" className="icon-btn feed-action" disabled={working}
+                        data-tip={working ? '正在入库' : '加入文献库'}
+                        aria-label={`把《${item.title}》加入文献库`}
+                        title={item.doi ? `加入文献库 · DOI：${item.doi}` : '加入文献库（按标题去重）'}
+                        onClick={() => void addToLibrary(item)}>
+                        {working ? <RefreshCw size={15} className="spinning" /> : <Plus size={15} />}
                       </button>}
                   </div>
                 </article>
@@ -661,6 +662,43 @@ export default function Dashboard() {
     {documents.length === 0 && <p className="home-note">
       文献库还没有文献，比较多篇文献与发现研究空白需要先有文献。<Link to="/papers/manage">去文献库选择</Link>
     </p>}
+
+    {detail && <div className="feed-detail-mask" role="dialog" aria-modal="true"
+      aria-label={`《${detail.title}》文献详情`} onClick={closeDetail}>
+      <aside className="feed-detail" onClick={event => event.stopPropagation()}>
+        <div className="feed-detail-head">
+          <strong>文献详情</strong>
+          <button type="button" className="icon-btn" data-tip="关闭详情" aria-label="关闭详情"
+            title="关闭详情" onClick={closeDetail}><X size={16} /></button>
+        </div>
+        {detail.image_url && !failedImages[detail.key] && <div className="feed-figure feed-figure-detail">
+          <img src={api.assetUrl(detail.image_url)} alt={`《${detail.title}》图文摘要`}
+            onError={() => setFailedImages(current => ({ ...current, [detail.key]: true }))} />
+          {detail.image_source && <span className="feed-figure-source" title={detail.image_license || undefined}>{detail.image_source}</span>}
+        </div>}
+        <h3 className="feed-detail-title">{detail.title}</h3>
+        {detail.authors.length > 0 && <p className="feed-authors">{detail.authors.join('；')}</p>}
+        <dl className="feed-detail-fields">
+          <div><dt>期刊</dt><dd>{detail.journal || '—'}</dd></div>
+          <div><dt>发表日期</dt><dd>{detail.published_at || '—'}</dd></div>
+          <div><dt>DOI</dt><dd>{detail.doi || '—'}</dd></div>
+          <div><dt>关键词</dt><dd>{detail.keywords.length ? detail.keywords.join('；') : '—'}</dd></div>
+        </dl>
+        {detail.abstract && <>
+          <h4 className="feed-detail-label">摘要</h4>
+          <p className="feed-detail-abstract">{detail.abstract}</p>
+        </>}
+        <div className="feed-detail-links">
+          {detail.landing_url && <a href={detail.landing_url} target="_blank" rel="noreferrer">
+            打开原文 <ExternalLink size={13} />
+          </a>}
+          {detail.image_source_url && <a href={detail.image_source_url} target="_blank" rel="noreferrer">
+            图文摘要来源 <ExternalLink size={13} />
+          </a>}
+          {!detail.landing_url && !detail.image_source_url && <span className="small muted">这条动态没有可用的原文链接。</span>}
+        </div>
+      </aside>
+    </div>}
 
     {lightbox && <div className="feed-lightbox" role="dialog" aria-modal="true" aria-label={`《${lightbox.title}》图文摘要大图`}
       onClick={() => setLightbox(null)}

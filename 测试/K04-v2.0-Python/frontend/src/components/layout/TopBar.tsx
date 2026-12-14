@@ -1,17 +1,14 @@
-import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { PanelLeftOpen } from 'lucide-react'
-import { useData } from '../../hooks/useData'
-import { isImeEnter } from '../../utils/ime'
+import { PanelLeftOpen, Search } from 'lucide-react'
 
 const themes: Record<string, string> = { a: '暖灰', b: '薰衣草', c: '灰紫' }
 
-export default function TopBar({ collapsed, expand }: {
+/** 顶栏只保留配色方案与收起态下的两个图标；库内搜索已移到品牌旁。 */
+export default function TopBar({ collapsed, expand, onSearch }: {
   collapsed: boolean
   expand: () => void
+  onSearch: () => void
 }) {
-  const [query, setQuery] = useState('')
-  const { mode } = useData()
   const navigate = useNavigate()
   const theme = localStorage.getItem('k04-theme') || 'a'
   const changeTheme = (value: string) => {
@@ -21,16 +18,16 @@ export default function TopBar({ collapsed, expand }: {
   }
   return <header className="topbar">
     <div className="row">
-      {collapsed && <button type="button" className="icon-btn expand-toggle"
-        data-tip="展开侧栏" aria-label="展开侧栏" title="展开侧栏"
-        onClick={expand}><PanelLeftOpen size={16} /></button>}
-      <input className="search" placeholder="检索库内文献：标题、作者、DOI、关键词" value={query}
-        aria-label="检索库内文献"
-        onChange={e => setQuery(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Enter' && !isImeEnter(e) && query.trim()) navigate(`/papers/manage?q=${encodeURIComponent(query.trim())}`) }} />
+      {collapsed && <>
+        <button type="button" className="icon-btn expand-toggle"
+          data-tip="展开侧栏" aria-label="展开侧栏" title="展开侧栏"
+          onClick={expand}><PanelLeftOpen size={16} /></button>
+        <button type="button" className="icon-btn expand-toggle"
+          data-tip="搜索库内文献" aria-label="搜索库内文献" title="搜索库内文献"
+          onClick={onSearch}><Search size={16} /></button>
+      </>}
     </div>
     <div className="row">
-      <span className={`badge ${mode === '演示模式' ? 'demo' : ''}`}>{mode}</span>
       <select aria-label="配色方案" value={theme} onChange={e => changeTheme(e.target.value)}>
         {Object.entries(themes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>

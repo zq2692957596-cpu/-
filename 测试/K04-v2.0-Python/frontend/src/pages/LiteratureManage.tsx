@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
-  ChevronDown, Download, FileText, ListFilter, PanelLeftClose, PanelLeftOpen,
-  Pencil, Plus, RotateCcw, Sparkles, Star, Trash2, X,
+  ChevronDown, Download, FileText, Folder, LayoutList, ListFilter, PanelLeftClose,
+  PanelLeftOpen, Pencil, Plus, RotateCcw, Sparkles, Star, StarOff, Table2, Trash2, X,
 } from 'lucide-react'
 import { api } from '../services/api'
 import type { LibraryFolder, Paper, PaperList, TrashPaper } from '../types'
@@ -456,15 +456,11 @@ export default function LiteratureManage() {
   }
 
   return <div>
-    <div className="eyebrow">Research Space / Literature Library / Manage</div>
     <div className="row" style={{ marginBottom: 6 }}>
       <h1 style={{ margin: 0 }}>文献管理</h1>
       <span className="spacer" />
       <Link className="badge" to="/papers">文献导入</Link>
     </div>
-    <p className="small muted" style={{ marginTop: 0 }}>
-      分组、收藏夹与回收站都基于同一份文献库；删除只是移入回收站，30 天内可恢复且 PDF 仍可打开。
-    </p>
 
     {message && <div className="panel" style={{ marginBottom: 10 }}>{message}</div>}
     {error && <div className="panel notice" style={{ marginBottom: 10 }}>{error}</div>}
@@ -480,9 +476,16 @@ export default function LiteratureManage() {
     <div className={`library-layout${filtersOpen ? '' : ' filters-collapsed'}`}>
       {filtersOpen && <aside>
         <div className="library-cats">
-          <button className={!trashMode && !filter && !starredOnly ? 'active' : ''} onClick={enterLibrary}>
-            <span>全部文献</span><span>{trashMode || filter ? '' : counts.all ?? total}</span>
-          </button>
+          <div className="cat-row">
+            <button className={!trashMode && !filter && !starredOnly ? 'active' : ''} onClick={enterLibrary}>
+              <span>全部文献</span><span>{trashMode || filter ? '' : counts.all ?? total}</span>
+            </button>
+            <button type="button" className="icon-btn cat-collapse"
+              data-tip="收起筛选" aria-label="收起筛选" title="收起筛选"
+              onClick={event => { event.stopPropagation(); setFiltersOpen(false) }}>
+              <PanelLeftClose size={15} />
+            </button>
+          </div>
           <button className={!trashMode && !filter && starredOnly ? 'active' : ''} onClick={enterStarred}>
             <span>已收藏</span><span>{counts.starred ?? 0}</span>
           </button>
@@ -492,20 +495,22 @@ export default function LiteratureManage() {
         </div>
 
         <div className="filter-section">
-          <button className="filter-section-head" aria-expanded={statusOpen}
-            onClick={() => setStatusOpen(value => !value)}>
-            <span>处理状态</span><ChevronDown size={14} className={statusOpen ? 'expanded' : ''} />
-          </button>
-          {(statusOpen || activeStatus) && <div className="filter-section-body">
-            {statusOpen ? CATEGORIES.filter(([value]) => value !== 'all').map(([value, label]) => <button key={value}
+          <div className="filter-section-head">
+            <button className="filter-section-head" aria-expanded={statusOpen}
+              onClick={() => setStatusOpen(value => !value)}>
+              <span>处理状态</span>
+              {activeStatus && !statusOpen && <span className="filter-active">{activeStatus[1]}</span>}
+              <ChevronDown size={14} className={statusOpen ? 'expanded' : ''} />
+            </button>
+            {activeStatus && !statusOpen && iconButton('清除状态筛选', <X size={13} />,
+              () => pickCategory('all'), '', busy !== '')}
+          </div>
+          {statusOpen && <div className="filter-section-body">
+            {CATEGORIES.filter(([value]) => value !== 'all').map(([value, label]) => <button key={value}
               className={`library-cats${!trashMode && !filter && !starredOnly && category === value ? ' active' : ''}`}
               onClick={() => pickCategory(value)}>
               <span>{label}</span><span>{counts[value] ?? 0}</span>
-            </button>) : <div className="row">
-              <span className="small">{activeStatus?.[1]}</span>
-              <button className="small" data-tip="清除状态筛选" aria-label="清除状态筛选"
-                title="清除状态筛选" onClick={() => pickCategory('all')}><X size={13} /></button>
-            </div>}
+            </button>)}
           </div>}
         </div>
 
@@ -536,7 +541,9 @@ export default function LiteratureManage() {
                         if (event.key === 'Enter') void saveFolderName()
                         if (event.key === 'Escape') setEditingFolder(null)
                       }} />
-                    : <button className="folder-name" onClick={() => enterFolder(kind, folder)}>{folder.name}</button>}
+                    : <button className="folder-name" onClick={() => enterFolder(kind, folder)}>
+                      <Folder size={13} aria-hidden /><span>{folder.name}</span>
+                    </button>}
                   <span className="small muted">{folder.count}</span>
                   {iconButton(`重命名${label}`, <Pencil size={13} />,
                     () => setEditingFolder({ kind, id: folder.id, name: folder.name }))}
@@ -556,20 +563,23 @@ export default function LiteratureManage() {
 
       <section>
         <div className="row" style={{ marginBottom: 10 }}>
+          {!filtersOpen && iconButton('展开筛选栏', <PanelLeftOpen size={16} />,
+            () => setFiltersOpen(true), 'library-expand')}
           <strong style={{ fontSize: 15 }}>{activeFilterLabel}</strong>
           <span className="small muted">{trashMode ? `${total} 篇待清理` : `共 ${total} 篇`}</span>
           <span className="spacer" />
           {!trashMode && filter && <button onClick={enterLibrary}>返回全部</button>}
-          {iconButton(filtersOpen ? '收起筛选栏' : '展开筛选栏',
-            filtersOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />,
-            () => setFiltersOpen(value => !value))}
         </div>
 
         {filtersOpen && <div className="library-filterbar">
           <span className="small muted filterbar-label"><ListFilter size={14} /> 筛选</span>
           <div className="view-switch" role="group" aria-label="视图切换">
-            <button className={view === 'table' ? 'active' : ''} onClick={() => switchView('table')}>表格</button>
-            <button className={view === 'list' ? 'active' : ''} onClick={() => switchView('list')}>列表</button>
+            <button type="button" className={view === 'table' ? 'active' : ''}
+              data-tip="表格视图" aria-label="表格视图" aria-pressed={view === 'table'}
+              onClick={() => switchView('table')}><Table2 size={15} /></button>
+            <button type="button" className={view === 'list' ? 'active' : ''}
+              data-tip="列表视图" aria-label="列表视图" aria-pressed={view === 'list'}
+              onClick={() => switchView('list')}><LayoutList size={15} /></button>
           </div>
           {!trashMode && <>
             <input style={{ maxWidth: 220 }} placeholder="库内搜索标题、作者、DOI、关键词" value={q}
@@ -592,8 +602,8 @@ export default function LiteratureManage() {
           <Link to={selected.size >= 2 && selected.size <= 10
             ? `/analysis/compare?${new URLSearchParams([...selected].map(id => ['doc', id])).toString()}`
             : '/analysis/compare'}>对比所选</Link>
-          {iconButton('收藏所选', <Star size={15} />, () => void setStars([...selected], true), '', selected.size === 0 || busy === 'star')}
-          {iconButton('取消收藏', <Star size={15} fill="none" />, () => void setStars([...selected], false), '', selected.size === 0 || busy === 'star')}
+          {iconButton('收藏所选', <Star size={15} fill="none" />, () => void setStars([...selected], true), '', selected.size === 0 || busy === 'star')}
+          {iconButton('取消收藏', <StarOff size={15} />, () => void setStars([...selected], false), '', selected.size === 0 || busy === 'star')}
           {iconButton('删除所选', <Trash2 size={15} />, () => setConfirmDelete([...selected]), 'danger', selected.size === 0)}
           <div className="batch-groups">
             <span className="small muted">组织：</span>
@@ -814,13 +824,13 @@ export default function LiteratureManage() {
                   <input type="checkbox"
                     checked={Boolean(detail.folders?.groups.some(item => item.id === folder.id))}
                     onChange={event => void toggleMembership('group', folder.id, event.target.checked)} />
-                  分组 · {folder.name}
+                  <Folder size={13} aria-hidden /> 分组 · {folder.name}
                 </label>)}
                 {collections.map(folder => <label className="small" key={`c-${folder.id}`}>
                   <input type="checkbox"
                     checked={Boolean(detail.folders?.collections.some(item => item.id === folder.id))}
                     onChange={event => void toggleMembership('collection', folder.id, event.target.checked)} />
-                  收藏 · {folder.name}
+                  <Folder size={13} aria-hidden /> 收藏 · {folder.name}
                 </label>)}
               </div>
             </div>}

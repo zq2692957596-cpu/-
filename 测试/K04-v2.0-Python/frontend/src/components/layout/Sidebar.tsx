@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, PanelLeftClose } from 'lucide-react'
+import { ChevronDown, PanelLeftClose, Search } from 'lucide-react'
 import { NavLink, useLocation } from 'react-router-dom'
 import { groups, home, HomeIcon } from './navigation'
 
-export default function Sidebar({ collapsed, expand, collapse }: {
+export default function Sidebar({ collapsed, expand, collapse, onSearch }: {
   collapsed: boolean
   expand: () => void
   collapse: () => void
+  onSearch: () => void
 }) {
   const { pathname } = useLocation()
   const current = groups.find(group => group.pages.some(page => page.path === pathname))?.label
@@ -20,9 +21,14 @@ export default function Sidebar({ collapsed, expand, collapse }: {
     <div className="brand">
       <div className="brand-row">
         <span className="brand-name">Light</span>
-        {!collapsed && <button type="button" className="icon-btn brand-toggle"
-          data-tip="收起侧栏" aria-label="收起侧栏" title="收起侧栏"
-          onClick={collapse}><PanelLeftClose size={15} /></button>}
+        {!collapsed && <>
+          <button type="button" className="icon-btn brand-toggle"
+            data-tip="搜索库内文献" aria-label="搜索库内文献" title="搜索库内文献"
+            onClick={onSearch}><Search size={15} /></button>
+          <button type="button" className="icon-btn brand-toggle"
+            data-tip="收起侧栏" aria-label="收起侧栏" title="收起侧栏"
+            onClick={collapse}><PanelLeftClose size={15} /></button>
+        </>}
       </div>
       <span className="brand-tagline">Illuminate the Unknown.</span>
     </div>

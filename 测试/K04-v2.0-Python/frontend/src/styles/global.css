@@ -80,8 +80,8 @@ th:first-child, td:first-child { padding-left: 0; }
   line-height: 1.35;
   text-align: left;
 }
-/* 品牌行：展开态把「收起侧栏」按钮放在 Light 同行右侧 */
-.sidebar .brand .brand-row { display: flex; align-items: center; gap: 8px; }
+/* 品牌行：展开态把「库内搜索」「收起侧栏」放在 Light 同行右侧 */
+.sidebar .brand .brand-row { display: flex; align-items: center; gap: 6px; }
 .sidebar .brand .brand-row .brand-name { flex: 1 1 auto; }
 .sidebar .brand .brand-toggle { width: 26px; height: 26px; flex: 0 0 auto; }
 .sidebar .brand .brand-name {
@@ -106,8 +106,27 @@ th:first-child, td:first-child { padding-left: 0; }
 .shell.collapsed .sidebar .brand-name { font-size: 13px; text-align: center; }
 .shell.collapsed .sidebar .brand-tagline { display: none; }
 
-/* 侧栏收起后：顶栏左侧的展开图标（顶栏不随内容滚动，随时可恢复） */
-.topbar .expand-toggle { flex: 0 0 auto; margin-right: 10px; }
+/* 侧栏收起后：顶栏左侧的展开图标与库内搜索（顶栏不随内容滚动，随时可恢复） */
+.topbar .expand-toggle { flex: 0 0 auto; margin-right: 8px; }
+.topbar .expand-toggle + .expand-toggle { margin-right: 0; }
+
+/* 库内搜索浮层：按标题、作者、DOI 或关键词检索已入库文献 */
+.search-overlay {
+  position: fixed; inset: 0; z-index: 100; background: rgba(38, 43, 68, 0.30);
+  display: flex; align-items: flex-start; justify-content: center; padding-top: 14vh;
+}
+.search-panel {
+  width: min(560px, 92vw); background: var(--paper); border: 1px solid var(--line);
+  border-radius: var(--radius-modal); padding: 14px 16px 12px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.22);
+}
+.search-panel-row { display: flex; align-items: center; gap: 10px; }
+.search-panel-row > svg { color: var(--text-soft); flex: 0 0 auto; }
+.search-panel-row input {
+  flex: 1 1 auto; min-width: 0; border: 0; background: transparent; padding: 6px 0; font-size: 14px;
+}
+.search-panel-row input:focus { background: transparent; }
+.search-panel p { margin: 8px 0 0; }
 
 /* 连接失败提示：用信号色，因为它是需要处理的状态而不是装饰 */
 .notice { border-left: 2px solid var(--danger); border-top-color: var(--line); border-right-color: var(--line); border-bottom-color: var(--line); color: var(--text); margin-bottom: 20px; }
@@ -204,21 +223,25 @@ th:first-child, td:first-child { padding-left: 0; }
 .home { max-width: 780px; margin: 0 auto; padding: 7vh 0 40px; }
 .home-head { text-align: center; margin-bottom: 22px; }
 .home-title { font-size: 34px; line-height: 1.3; margin: 0; max-width: none; }
-/* 工作模式副标题：斜体小字，居中 */
-.home-subtitle { margin: 8px 0 0; font-size: 14px; font-style: italic; color: var(--text-soft); }
+/* 工作模式标题：灯泡图标 + 探索未知，同一行居中加粗 */
+.work-title { display: inline-flex; align-items: center; gap: 8px; }
+.work-title svg { color: var(--indigo); }
 
 /* 模式切换：胶囊形分段控件，置于主标题下方、输入框上方 */
 .mode-switch {
-  display: inline-flex; gap: 2px; margin-top: 18px; padding: 3px;
-  border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--paper);
+  display: inline-flex; gap: 2px; margin-top: 16px; padding: 3px;
+  border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--bg-sub);
 }
 .mode-switch button {
   border: 0; border-radius: var(--radius-pill); background: transparent;
-  padding: 5px 20px; font-size: 13px; color: var(--text-soft);
+  padding: 5px 22px; font-size: 13px; color: var(--text-soft);
 }
-.mode-switch button:hover:not(:disabled) { border-color: transparent; background: var(--glacier); color: var(--indigo); }
-.mode-switch button.active { background: var(--indigo); color: #fff; font-weight: 600; }
-.mode-switch button.active:hover:not(:disabled) { background: var(--indigo-deep); color: #fff; }
+.mode-switch button:hover:not(:disabled) { border-color: transparent; background: color-mix(in srgb, var(--paper) 70%, transparent); color: var(--indigo); }
+.mode-switch button.active {
+  background: var(--paper); color: var(--indigo); font-weight: 600;
+  box-shadow: 0 1px 2px rgba(38, 43, 68, 0.10);
+}
+.mode-switch button.active:hover:not(:disabled) { background: var(--paper); color: var(--indigo); }
 
 /* 提问框：ChatGPT 式圆角容器，textarea 与工具条同在一个容器里 */
 .home-ask {
@@ -365,16 +388,52 @@ th:first-child, td:first-child { padding-left: 0; }
 .feed-img-failed { display: none; }
 .feed-title {
   font-size: 13px; font-weight: 600; line-height: 1.5; margin: 0; color: var(--text);
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.feed-authors {
+  margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--text-soft);
+  display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
 }
 .feed-meta { margin: 0; font-size: 11.5px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
-.feed-takeaway { margin: 2px 0 4px; font-size: 12.5px; line-height: 1.65; color: var(--text); flex: 1 1 auto; }
+.feed-takeaway {
+  margin: 2px 0 4px; font-size: 12.5px; line-height: 1.65; color: var(--text);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.feed-keywords {
+  margin: 0; font-size: 11px; line-height: 1.5; color: var(--text-soft);
+  display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
+}
 .feed-card.compact .feed-takeaway { display: none; }
-.feed-actions { display: flex; align-items: center; gap: 12px; font-size: 12.5px; }
-.feed-actions a { color: var(--indigo); }
-.feed-actions button { padding: 2px 8px; font-size: 12.5px; }
-.feed-add:disabled { cursor: wait; }
-.feed-inlib { color: var(--grape); }
+/* 卡片底部只放两个图标操作，整排对齐到卡片下沿 */
+.feed-actions {
+  display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.feed-actions .icon-btn { width: 26px; height: 26px; }
+.feed-action.is-added { color: var(--rose-deep); border-color: var(--rose); cursor: default; }
+.feed-action .spinning { animation: feed-spin 900ms linear infinite; }
+
+/* 文献详情：右侧面板，关闭后回到原页码与滚动位置 */
+.feed-detail-mask {
+  position: fixed; inset: 0; z-index: 80; background: rgba(38, 43, 68, 0.32);
+  display: flex; justify-content: flex-end;
+}
+.feed-detail {
+  width: min(420px, 92vw); height: 100%; overflow-y: auto; background: var(--paper);
+  border-left: 1px solid var(--line); padding: 18px 20px 40px;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.feed-detail-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.feed-detail-title { margin: 0; font-size: 15px; line-height: 1.5; }
+.feed-detail-fields { margin: 6px 0 0; display: grid; gap: 4px; }
+.feed-detail-fields > div { display: flex; gap: 10px; font-size: 12.5px; }
+.feed-detail-fields dt { flex: 0 0 64px; color: var(--text-soft); margin: 0; }
+.feed-detail-fields dd { flex: 1 1 auto; margin: 0; overflow-wrap: anywhere; }
+.feed-detail-label { margin: 10px 0 0; font-size: 12.5px; color: var(--text-soft); }
+.feed-detail-abstract { margin: 4px 0 0; font-size: 12.5px; line-height: 1.75; white-space: pre-wrap; }
+.feed-detail-links { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
+.feed-detail-links a { display: inline-flex; align-items: center; gap: 4px; color: var(--indigo); font-size: 12.5px; }
+.feed-figure-detail { height: 180px; margin: 4px 0 6px; }
 
 /* 图文摘要大图弹层：点击图片后出现，Esc 或点遮罩关闭 */
 .feed-lightbox {
@@ -577,6 +636,19 @@ input[type="checkbox"], input[type="radio"] { width: auto; padding: 0; margin: 0
 .lib-search select { width: auto; flex: 0 0 auto; }
 .lib-search .search-field { flex: 1 1 260px; width: auto; min-width: 0; }
 .lib-search .year-field { width: 84px; flex: 0 0 auto; }
+
+/* 分类检索：上层放字段与关键词，下层放工具栏与检索按钮 */
+.lib-search-stack { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+.lib-search-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.lib-search-tools { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; border-top: 1px solid var(--line); padding-top: 8px; }
+.lib-search-tools .btn-light { padding: 4px 10px; font-size: 13px; }
+.lib-search-tools .search-submit { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; }
+.lib-tool-note { margin: 2px 0 0; }
+/* 问 AI 确认面板 */
+.lib-ask-ai { margin-bottom: 12px; }
+.lib-ask-ai-reply { white-space: pre-wrap; line-height: 1.75; }
+/* 导入页去掉 AI 侧栏后，单列铺满 */
+.lit-single { display: block; }
 .row-actions { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
 .library-table .row-actions { flex-wrap: nowrap; white-space: nowrap; }
 
@@ -765,7 +837,33 @@ a.btn-light { line-height: 1.5; }
 }
 .filterbar-label { display: inline-flex; align-items: center; gap: 5px; }
 .library-layout.filters-collapsed { grid-template-columns: minmax(0, 1fr) 360px; }
-.library-layout.filters-collapsed > aside { display: none; }
+.library-layout.filters-collapsed > aside:not(.library-detail) { display: none; }
 @media (max-width: 1200px) {
   .library-layout.filters-collapsed { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* 左栏「全部文献」一行：右侧独立放收起筛选图标，点它只折叠筛选栏 */
+.cat-row { display: flex; align-items: stretch; gap: 2px; }
+.cat-row > button:first-child { flex: 1 1 auto; min-width: 0; }
+.cat-row .cat-collapse {
+  flex: 0 0 auto; align-self: center; width: 26px; height: 26px;
+  background: transparent; border-color: transparent; color: var(--text-soft);
+}
+.cat-row .cat-collapse:hover:not(:disabled), .cat-row .cat-collapse:focus-visible {
+  background: var(--bg); border-color: transparent; color: var(--indigo);
+}
+/* 处理状态折叠时，标题行仍显示当前生效条件 */
+.filter-active {
+  margin-left: auto; margin-right: 2px; padding: 0 6px;
+  background: var(--glacier); color: var(--indigo);
+  border-radius: var(--radius-tag); font-size: 11px; white-space: nowrap;
+}
+/* 筛选栏收起后，列表左上角的展开图标 */
+.library-expand { margin-right: 2px; }
+/* 分组与收藏夹名称前带文件夹图标 */
+.folder-name { display: flex; align-items: center; gap: 5px; }
+.folder-name svg { flex: 0 0 auto; color: var(--text-soft); }
+.folder-row.active .folder-name svg { color: var(--indigo); }
+.folder-checks label svg { vertical-align: -2px; margin-right: 2px; color: var(--text-soft); }
+/* 视图切换：图标按钮 */
+.view-switch button { display: inline-flex; align-items: center; justify-content: center; padding: 5px 10px; }

@@ -239,6 +239,7 @@ export interface FeedItem {
   landing_url: string
   abstract: string
   authors: string[]
+  keywords: string[]
   pdf_url: string
   open_access: boolean
   provider: string
