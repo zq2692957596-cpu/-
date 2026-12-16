@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, KeyboardEvent } from 'react'
+import type { KeyboardEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  ArrowUp, BookOpen, Check, ChevronLeft, ChevronRight, Columns2, Compass, ExternalLink, FileUp,
-  FolderInput, Lightbulb, Plus, RefreshCw, ScanSearch, Search, X,
+  ArrowUp, BookOpen, Check, ChevronLeft, ChevronRight, ExternalLink, FileUp,
+  FolderInput, Plus, RefreshCw, Search, X,
 } from 'lucide-react'
 import { api } from '../services/api'
 import { useData } from '../hooks/useData'
+import ExploreIcon from '../components/home/ExploreIcon'
 import { isImeEnter } from '../utils/ime'
 import type { FeedItem, FeedResponse } from '../types'
 
@@ -17,12 +18,6 @@ const BACKGROUND_REFRESH_MAX = 3
 
 /** 工作模式的检索类型：DOI 走精确检索，研究主题与论文标题都走综合检索。 */
 const queryTypeOf = (text: string) => (DOI_PATTERN.test(text) ? 'doi' : 'natural')
-
-const QUICK_ENTRIES: { id: 'search' | 'compare' | 'gaps'; title: string; description: string; icon: typeof ScanSearch }[] = [
-  { id: 'search', title: '文献检索', description: '检索论文，并将所需文献添加到文献库', icon: ScanSearch },
-  { id: 'compare', title: '比较多篇文献', description: '打开文献库，勾选要比较的论文', icon: Columns2 },
-  { id: 'gaps', title: '发现研究空白', description: '从已导入的文献中提取候选研究空白', icon: Compass },
-]
 
 interface UploadRow {
   name: string
@@ -46,13 +41,6 @@ const toSearchResult = (item: FeedItem) => ({
   keywords: [], pdf_url: item.pdf_url, landing_url: item.landing_url,
   open_access: item.open_access, provider: item.provider,
 })
-
-const formatTime = (iso: string) => {
-  if (!iso) return ''
-  const moment = new Date(iso)
-  if (Number.isNaN(moment.getTime())) return ''
-  return moment.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
-}
 
 /** 搜索命中范围：标题、期刊、DOI，以及摘要与作者里的关键词。 */
 const matchesFeedQuery = (item: FeedItem, query: string) => {
@@ -79,7 +67,7 @@ const buildPageTokens = (total: number, current: number): (number | '…')[] => 
 }
 
 export default function Dashboard() {
-  const { documents, refresh } = useData()
+  const { refresh } = useData()
   const [mode, setMode] = useState<'chat' | 'work'>('chat')
   const [question, setQuestion] = useState('')
   const [chatDraft, setChatDraft] = useState('')
@@ -395,16 +383,6 @@ export default function Dashboard() {
     }
   }
 
-  const openQuickEntry = (id: 'search' | 'compare' | 'gaps') => {
-    if (id === 'search') {
-      navigate('/papers?focus=search')
-    } else if (id === 'compare') {
-      navigate('/papers/manage?guide=compare')
-    } else {
-      navigate('/gaps')
-    }
-  }
-
   // 摘要以来源为准：优先原文摘要，其次 AI 中文要点；两者都没有时返回空串（极简题录卡片）
   const takeawayText = (item: FeedItem) => {
     const source = (item.abstract || '').trim()
@@ -534,6 +512,7 @@ export default function Dashboard() {
             disabled={refreshing} onClick={() => void manualRefresh()}>
             <RefreshCw size={15} />
           </button>
+          {refreshNote && <span className="feed-refresh-note" role="status">{refreshNote}</span>}
         </div>
       </div>
 
