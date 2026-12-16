@@ -37,6 +37,10 @@ v2.0/
 .build/
 # 启动包解压后的本地运行副本（含虚拟环境，不随仓库提交）
 Light-Python/
+Light-201-Python/
+
+# 三人合并基线备份（bundle 与第三方项目源码，含真实密钥与数据库，仅本地留存）
+备份/
 
 # 本地技能（第三方资源，按 docs/ANTHROPICS_SKILLS.md 安装，不随仓库提交）
 .codebuddy/skills/
