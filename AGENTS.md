@@ -8,6 +8,27 @@
 - 目标：对细分方向文献做摘要聚焦、综述初稿生成、研究空白发现；所有引用须人工核验。
 - 技术栈：Python 3.10+、FastAPI、React、SQLite、scikit-learn、PyMuPDF/pdfplumber、大模型仅 DeepSeek（Chat Completions 协议，已接入并验证）；文献检索使用公开接口 OpenAlex/Crossref（无需密钥，实验性）。
 
+## 三人合并（当前主线，2026-12-16 起）
+
+本分支 `integration/v2.0` 是三人合并的**唯一开发分支**，从 `develop/v2.0` 切出。原始版本一律只读、不修改。
+
+- 合并方案（定稿）：[docs/MERGE_PLAN.md](docs/MERGE_PLAN.md) —— **唯一执行依据**，导航栏、合并原则、分工、文献分析模块定稿、分阶段验收标准全在其中。
+- 代码审查结论：[docs/MERGE_CODE_REVIEW.md](docs/MERGE_CODE_REVIEW.md) —— 五个必须优先解决的问题及其文件与行号。
+- 原始版本：`backup/v1.0.0`（本人）、`develop/v2.0`（技术基线）、`origin/zm-frontend`（zm）、`TextileResearchAI(2).zip`（第三位队员）。
+- 基线标签：`baseline/backup-v1.0.0-20261216`、`baseline/develop-v2.0-20261216`、`baseline/zm-frontend-20261216`；回滚用 `git reset --hard baseline/<tag>`。
+- 备份 bundle（本地 `备份/`，已 gitignore）：`backup-v1.0.0.bundle`、`develop-v2.0.bundle`、`main.bundle`。
+
+合并工作区用独立 worktree，避免影响主工作区与 5187 实例：
+
+```powershell
+$git = 'D:\Software\git\Git\cmd\git.exe'
+$p = 'D:\5、实习\专业实习\ui'
+$wt = 'C:\Users\DHUso\AppData\Local\Temp\k04-integration-worktree'
+& $git -C $p worktree add $wt integration/v2.0
+```
+
+改公共导航、路由、全局样式只由总负责人改；其余成员只改各自业务模块，减少合并冲突。第三位队员的 Streamlit 页面仅作调试版本，正式软件复用其 Python 业务代码。
+
 ## 目录结构
 
 ```
