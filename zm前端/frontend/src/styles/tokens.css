@@ -1,0 +1,58 @@
+/* 设计令牌：三套主题 × 明暗。语义变量集中，组件只读语义名。
+   复制队长主题体系的设计语言，但存储键与作用域独立（zm-*）。 */
+
+:root {
+  --dur-fast: 120ms;
+  --dur-normal: 200ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --sidebar-w: 264px;
+  --radius: 6px;
+  --density: 1;
+}
+
+/* 学术蓝 */
+[data-theme='blue'] {
+  --bg: #f4f6fb; --paper: #ffffff; --line: #dbe2ef; --text: #1b2436; --muted: #63708a;
+  --accent: #2f5bd7; --accent-weak: #e8efff; --on-accent: #ffffff;
+  --ok: #1f8a4c; --warn: #a86b00; --danger: #c0392b;
+  --series-1: #2f5bd7; --series-2: #7b61d6; --series-3: #12a594; --series-4: #d9822b;
+  --radius: 3px; --density: 0.96;
+}
+[data-theme='blue'][data-mode='dark'] {
+  --bg: #0f1524; --paper: #161e31; --line: #2a3550; --text: #e6ecf8; --muted: #9aa9c4;
+  --accent: #7ea2ff; --accent-weak: #1d2a49; --on-accent: #0b1120;
+  --series-1: #7ea2ff; --series-2: #a88bff; --series-3: #3fd0bc; --series-4: #f0a659;
+}
+
+/* 自然绿 */
+[data-theme='sage'] {
+  --bg: #f3f5ef; --paper: #fffefa; --line: #dfe4d6; --text: #26301f; --muted: #6a765d;
+  --accent: #3f7a4a; --accent-weak: #e4efe2; --on-accent: #ffffff;
+  --ok: #2f7d46; --warn: #946a12; --danger: #b4483c;
+  --series-1: #3f7a4a; --series-2: #7a9a55; --series-3: #3d8f86; --series-4: #c08a3e;
+  --radius: 10px; --density: 1.06;
+}
+[data-theme='sage'][data-mode='dark'] {
+  --bg: #141a13; --paper: #1c241a; --line: #34412f; --text: #e8efe0; --muted: #9fae93;
+  --accent: #8fc79a; --accent-weak: #253420; --on-accent: #10160d;
+  --series-1: #8fc79a; --series-2: #b7ce84; --series-3: #6cc0b3; --series-4: #e0ae63;
+}
+
+/* 石墨灰 */
+[data-theme='graphite'] {
+  --bg: #eceef1; --paper: #ffffff; --line: #d3d7dd; --text: #1c1f24; --muted: #616872;
+  --accent: #30343b; --accent-weak: #e6e8eb; --on-accent: #ffffff;
+  --ok: #26734d; --warn: #8a6212; --danger: #aa3b34;
+  --series-1: #30343b; --series-2: #5b6470; --series-3: #2f7a6a; --series-4: #9a6a2f;
+  --radius: 4px; --density: 0.94;
+}
+[data-theme='graphite'][data-mode='dark'] {
+  --bg: #0d0f12; --paper: #15181c; --line: #2b3037; --text: #e9ebee; --muted: #9aa1ab;
+  --accent: #d7dbe2; --accent-weak: #24282e; --on-accent: #0d0f12;
+  --series-1: #d7dbe2; --series-2: #9aa1ab; --series-3: #4fbfae; --series-4: #d6a15c;
+}
+
+:root:not([data-theme]) {
+  --bg: #f4f6fb; --paper: #fff; --line: #dbe2ef; --text: #1b2436; --muted: #63708a;
+  --accent: #2f5bd7; --accent-weak: #e8efff; --on-accent: #fff;
+}
