@@ -221,15 +221,16 @@ th:first-child, td:first-child { padding-left: 0; }
 
 /* 首页：中心标题 + 模式切换 + 提问框。靠细线分区，不用投影与圆角卡片 */
 .home { max-width: 780px; margin: 0 auto; padding: 7vh 0 40px; }
-.home-head { text-align: center; margin-bottom: 22px; }
+/* 标题与模式切换纵向堆叠、整体水平居中 */
+.home-head { display: flex; flex-direction: column; align-items: center; text-align: center; margin-bottom: 22px; }
 .home-title { font-size: 34px; line-height: 1.3; margin: 0; max-width: none; }
 /* 工作模式标题：金色灯泡图标 + 探索未知，同一行整体居中 */
 .work-title { display: inline-flex; align-items: center; gap: 10px; }
 .work-title .explore-icon { flex: 0 0 auto; }
 
-/* 模式切换：胶囊形分段控件，置于主标题下方、输入框上方 */
+/* 模式切换：胶囊形分段控件，独占一行居中，置于主标题下方、输入框上方 */
 .mode-switch {
-  display: inline-flex; gap: 2px; margin-top: 18px; padding: 3px;
+  display: flex; width: fit-content; gap: 2px; margin: 18px auto 0; padding: 3px;
   border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--bg-sub);
 }
 .mode-switch button {
@@ -505,6 +506,11 @@ th:first-child, td:first-child { padding-left: 0; }
   .home { padding-top: 20px; }
   .home-title { font-size: 26px; }
   .home-head { margin-bottom: 18px; }
+  /* 窄屏下标题与灯泡整体居中，灯泡等比缩小避免挤压文字 */
+  .work-title { gap: 8px; }
+  .work-title .explore-icon { width: 36px; height: 36px; }
+  .mode-switch { margin-top: 14px; }
+  .mode-switch button { padding: 5px 18px; }
   .home-ask textarea { min-height: 88px; }
   .feed-grid { grid-template-columns: minmax(0, 1fr); }
   .home { max-width: none; }
