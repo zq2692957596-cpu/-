@@ -421,7 +421,7 @@ export default function Dashboard() {
     <div className="home-head">
       {mode === 'chat'
         ? <h1 className="home-title">有什么我能帮你的吗？</h1>
-        : <h1 className="home-title work-title"><Lightbulb size={24} strokeWidth={1.8} aria-hidden />探索未知</h1>}
+        : <h1 className="home-title work-title"><ExploreIcon size={44} />探索未知</h1>}
       <div className="mode-switch" role="tablist" aria-label="首页模式">
         <button type="button" role="tab" aria-selected={mode === 'chat'}
           className={mode === 'chat' ? 'active' : ''} onClick={() => setMode('chat')}>对话</button>
@@ -635,33 +635,8 @@ export default function Dashboard() {
               </span>
             </div>}
             {jumpError && <p className="feed-pager-error" role="alert">{jumpError}</p>}
-            <p className="feed-status" role="status">
-              {refreshNote && <span className="small">{refreshNote}</span>}
-              {refreshNote && ' · '}
-              {feed.updated_at && <span className="small muted">上次成功更新：{formatTime(feed.updated_at)}</span>}
-              {feed.refreshing && <span className="small muted"> · 正在后台检查更新…</span>}
-            </p>
-            <p className="small muted feed-total">
-              共 {feedQuery.trim() ? filteredItems.length : feed.total} 篇 · 第 {currentPage} / {totalPages} 页
-            </p>
           </>)}
     </section>
-
-    <div className="home-quick">
-      {QUICK_ENTRIES.map((entry, index) => {
-        const Icon = entry.icon
-        return <button type="button" key={entry.id} style={{ '--i': index } as CSSProperties}
-          onClick={() => openQuickEntry(entry.id)}>
-          <Icon size={17} strokeWidth={1.75} />
-          <strong>{entry.title}</strong>
-          <span>{entry.description}</span>
-        </button>
-      })}
-    </div>
-
-    {documents.length === 0 && <p className="home-note">
-      文献库还没有文献，比较多篇文献与发现研究空白需要先有文献。<Link to="/papers/manage">去文献库选择</Link>
-    </p>}
 
     {detail && <div className="feed-detail-mask" role="dialog" aria-modal="true"
       aria-label={`《${detail.title}》文献详情`} onClick={closeDetail}>
