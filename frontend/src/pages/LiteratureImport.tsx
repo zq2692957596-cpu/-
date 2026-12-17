@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Image as ImageIcon, Mic, Plus, Search, Sparkles } from 'lucide-react'
 import { api } from '../services/api'
+import { AnalysisActionButton } from '../components/AnalysisActionButton'
 import { isImeEnter } from '../utils/ime'
 import type { AiStatus, PaperSearchResponse, PaperSearchResult } from '../types'
 
@@ -49,9 +50,6 @@ interface SessionItem {
   /** 是否带 PDF 全文：只有这类文献能直接进入「文献解读」 */
   hasPdf?: boolean
 }
-
-/** 把文献 id 编码成 ?doc= 查询串，供解读 / 对比 / 研究空白页预选 */
-const docQuery = (ids: string[]) => new URLSearchParams(ids.map(id => ['doc', id])).toString()
 
 const statusTone = (status: string) =>
   status === 'created' ? 'ok' : status === 'attached' ? 'warn' : status === 'duplicate' ? 'warn' : 'err'
@@ -490,15 +488,18 @@ export default function LiteratureImport() {
                   <span className="session-title">{item.title}</span>
                   <span className="badge">{item.mode === 'upload' ? 'PDF 上传' : '在线导入'}</span>
                   <span className="small muted">{statusLabel(item.status)} · {item.detail}</span>
-                  {item.docId && item.hasPdf && <Link className="small" to={`/analysis/pdf?doc=${encodeURIComponent(item.docId)}`}>解读</Link>}
+                  {item.docId && item.hasPdf && <AnalysisActionButton action="interpret"
+                    docIds={[item.docId]} variant="compact" />}
                 </div>)}
               </div>
               {analysisIds.length > 0 && <div className="row" style={{ marginTop: 10, flexWrap: 'wrap', gap: 6 }}>
                 <span className="small muted">直接分析本次导入的 {analysisIds.length} 篇：</span>
                 {pdfReadyIds.length === 1
-                  ? <Link className="badge ok" to={`/analysis/pdf?doc=${encodeURIComponent(pdfReadyIds[0])}`}>精读这篇 PDF</Link>
-                  : analysisIds.length >= 2 && <Link className="badge ok" to={`/analysis/compare?${docQuery(analysisIds)}`}>对比这些文献</Link>}
-                {analysisIds.length >= 2 && <Link className="badge" to={`/gaps?${docQuery(analysisIds)}`}>找研究空白</Link>}
+                  ? <AnalysisActionButton action="interpret" docIds={[pdfReadyIds[0]]} variant="compact" />
+                  : analysisIds.length >= 2 && <AnalysisActionButton action="compare"
+                    docIds={analysisIds} variant="compact" />}
+                {analysisIds.length >= 2 && <AnalysisActionButton action="gaps"
+                  docIds={analysisIds} variant="compact" />}
                 <Link className="badge" to="/papers/manage">更多管理操作</Link>
               </div>}
             </>}

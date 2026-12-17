@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../services/api'
 import { useData } from '../hooks/useData'
@@ -21,7 +21,12 @@ export default function Gaps() {
   const { gaps, refresh, mode, documents } = useData()
   const { docs, issue } = useLibraryDocuments()
   const [params] = useSearchParams()
+  /** 入口带进来的文献：页面上再次点别的入口时也跟着切换 */
+  const docKey = params.getAll('doc').join(',')
   const [scoped, setScoped] = useState<string[]>(() => [...new Set(params.getAll('doc'))].slice(0, 10))
+  /** 入口按钮带的自动触发编号：带上就自动提取一次研究空白 */
+  const run = params.get('run') || ''
+  const autoRan = useRef('')
   const [filter, setFilter] = useState('全部')
   const [detail, setDetail] = useState<string | null>(null)
   const [note, setNote] = useState('')
@@ -32,25 +37,40 @@ export default function Gaps() {
   const [generated, setGenerated] = useState<Gap[] | null>(null)
   const rows = gaps.filter(gap => filter === '全部' || gap.status === filter)
 
-  async function extract() {
+  async function extract(scope?: string[]) {
+    const target = scope && scope.length ? scope : scoped
     setIssueText('')
     setStatus('')
     setGenerated(null)
     setBusy(true)
     try {
-      const result = await api.analyzeGaps(scoped)
+      const result = await api.analyzeGaps(target)
       setGenerated(result.gaps ?? [])
       await refresh()
-      const scope = scoped.length ? `所选 ${scoped.length} 篇文献` : '全库文献'
+      const scopeText = target.length ? `所选 ${target.length} 篇文献` : '全库文献'
       setStatus(result.gaps?.length
-        ? `已按${scope}生成 ${result.gaps.length} 条候选线索，其中新增 ${result.new_count ?? 0} 条`
-        : `已按${scope}重新提取，本次没有生成候选线索`)
+        ? `已按${scopeText}生成 ${result.gaps.length} 条候选线索，其中新增 ${result.new_count ?? 0} 条`
+        : `已按${scopeText}重新提取，本次没有生成候选线索`)
     } catch (error) {
       setIssueText((error as Error).message)
     } finally {
       setBusy(false)
     }
   }
+
+  // 入口按钮带 run 编号进入本页时自动提取研究空白；按编号去重，开发模式的双次执行只跑一次
+  useEffect(() => {
+    if (!run || autoRan.current === run) return
+    autoRan.current = run
+    void extract(docKey ? [...new Set(docKey.split(','))].slice(0, 10) : undefined)
+  }, [run, docKey])
+
+  // 入口带进来的文献变化时跟着切换
+  useEffect(() => {
+    if (!docKey) return
+    const next = [...new Set(docKey.split(','))].slice(0, 10)
+    if (next.join(',') !== scoped.join(',')) setScoped(next)
+  }, [docKey])
 
   async function verify(id: string, status: string) {
     setIssueText('')

@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../services/api'
-import type { Document } from '../types'
+import { AnalysisActionButton } from '../components/AnalysisActionButton'
+import type { Document, Paper } from '../types'
 import type { PdfPage } from '../types/workspace'
 
 export function useLibraryDocuments() {
@@ -84,6 +85,9 @@ function EvidenceTable({ items, onPage }: { items: any[]; onPage: (page: number)
 type PdfTab = 'synthesis' | 'materials' | 'performance' | 'mechanism' | 'outlook'
   | 'evidence' | 'download' | 'review' | 'fulltext' | 'topics'
 
+/** 文献下拉里的占位项：选它就跳到文献导入页新增文献 */
+const IMPORT_OPTION = '__import__'
+
 const PDF_TABS: { key: PdfTab; label: string }[] = [
   { key: 'synthesis', label: '全文归纳' },
   { key: 'materials', label: '材料与工艺' },
@@ -110,9 +114,18 @@ function reportMarkdown(report: any): string {
 }
 
 export function PdfAnalysis() {
-  const { docs, issue } = useLibraryDocuments()
   const [params] = useSearchParams()
-  const [selected, setSelected] = useState(params.get('doc') ?? '')
+  const navigate = useNavigate()
+  /** 入口带进来的文献：页面上再次点别的文献入口时也跟着切换 */
+  const docParam = params.get('doc') || ''
+  const [selected, setSelected] = useState(docParam)
+  /** 只取当前选中的那一篇文献，不加载整个文献库 */
+  const [paper, setPaper] = useState<Paper | null>(null)
+  /** 入口按钮带的自动触发编号：带上就自动开始一次解读 */
+  const run = params.get('run') || ''
+  const autoRan = useRef('')
+  /** 已触发但还在等授权确认的编号：勾选授权后立即补跑 */
+  const pendingRun = useRef('')
   const [count, setCount] = useState(0)
   const [readable, setReadable] = useState(0)
   const [query, setQuery] = useState('')
@@ -126,21 +139,39 @@ export function PdfAnalysis() {
   const [format, setFormat] = useState<'text' | 'blocks' | 'markdown'>('markdown')
   const [busy, setBusy] = useState(false)
   const [tab, setTab] = useState<PdfTab>('synthesis')
-  const [authorized, setAuthorized] = useState(false)
+  const [authorized, setAuthorized] = useState(
+    () => localStorage.getItem('k04-interpret-authorized') === '1')
   const [focus, setFocus] = useState('')
   const [report, setReport] = useState<any>(null)
   const [reportBusy, setReportBusy] = useState(false)
   const [topics, setTopics] = useState<any>(null)
   const [budget, setBudget] = useState<any>(null)
   const [feedback, setFeedback] = useState('')
+  /** 自动触发的提示：独立存放，避免被选中文献时的重置覆盖 */
+  const [autoNotice, setAutoNotice] = useState('')
   const [evidencePick, setEvidencePick] = useState(0)
-  const available = docs.filter(doc => doc.pdf_name)
-  const currentDoc = available.find(doc => doc.id === selected)
+  const [issue, setIssue] = useState('')
+  const currentDoc = paper
   const evidence: any[] = report?.evidence || []
 
   useEffect(() => {
     api.analysisBudget().then(setBudget).catch(() => setBudget(null))
   }, [])
+
+  // 入口带进来的文献变化时跟着切换，保证「再次点击别的文献入口」能切到新文献
+  useEffect(() => {
+    if (docParam && docParam !== selected) setSelected(docParam)
+  }, [docParam])
+
+  // 只读取当前选中的那一篇文献，不拉整个文献库
+  useEffect(() => {
+    if (!selected) { setPaper(null); return }
+    let active = true
+    setIssue('')
+    api.paper(selected).then(data => { if (active) setPaper(data) })
+      .catch(error => { if (active) { setPaper(null); setIssue(error.message) } })
+    return () => { active = false }
+  }, [selected])
 
   useEffect(() => {
     let active = true
@@ -177,6 +208,14 @@ export function PdfAnalysis() {
     return () => { active = false }
   }, [selected, count, page])
 
+  // 入口按钮带 run 编号进入本页时自动开始解读；按编号去重，开发模式的双次执行只跑一次
+  useEffect(() => {
+    if (!run || autoRan.current === run) return
+    autoRan.current = run
+    pendingRun.current = run
+    void autoInterpret()
+  }, [run, docParam])
+
   async function search() {
     if (!query.trim() || !selected) return
     setSearching(true)
@@ -191,20 +230,32 @@ export function PdfAnalysis() {
     }
   }
 
-  async function runInterpret(refresh: boolean) {
-    if (!selected) return
+  async function runInterpret(refresh: boolean, auth = authorized, docId = selected) {
+    if (!docId) return
     setReportBusy(true)
     setError('')
     setFeedback('')
     try {
-      const data = await api.analysisInterpret(selected, authorized, refresh, focus)
+      const data = await api.analysisInterpret(docId, auth, refresh, focus)
       setReport(data.report)
+      setAutoNotice('')
       setTab('synthesis')
     } catch (error) {
       setError((error as Error).message)
     } finally {
       setReportBusy(false)
     }
+  }
+
+  /** 入口按钮自动触发：带 run 编号进入本页即开始解读；
+   *  尚未确认发送授权时先提示，勾选授权后立即补跑。 */
+  async function autoInterpret() {
+    const target = docParam || selected
+    if (!target) { setError('未指定要解读的文献，请在上方选择'); return }
+    if (!authorized) {
+      setAutoNotice('已按入口自动进入文献解读：勾选「我已确认有权将 PDF 全文发送至 DeepSeek 进行分析」后立即开始解读。')
+    }
+    await runInterpret(false, authorized, target)
   }
 
   async function runTopics() {
@@ -303,16 +354,39 @@ export function PdfAnalysis() {
 
     <div className="panel research-stack">
       <label>选择已导入的 PDF
-        <select value={selected} disabled={searching} onChange={event => {
-          setSelected(event.target.value); setPage(1); setBusy(false); setMatches(null)
+        <select value={selected} disabled={!docParam || searching} onChange={event => {
+          const value = event.target.value
+          if (value === IMPORT_OPTION) { navigate('/papers'); return }
+          setSelected(value); setPage(1); setBusy(false); setMatches(null)
           setSearchError(''); setPreview(false); setTab('synthesis')
         }}>
-          <option value="">请选择文献</option>
-          {available.map(doc => <option key={doc.id} value={doc.id}>{doc.title}</option>)}
+          {currentDoc
+            ? <>
+              <option value={currentDoc.id}>{currentDoc.title}</option>
+              <option value={IMPORT_OPTION}>+ 前往文献库导入新文献</option>
+            </>
+            : <option value="">{issue ? '文献不可用' : docParam ? '载入中…' : '暂无选中文献'}</option>}
         </select>
       </label>
-      {!available.length && <Link to="/papers">导入 PDF</Link>}
-      <label><input type="checkbox" checked={authorized} onChange={event => setAuthorized(event.target.checked)} />
+      {docParam
+        ? <p className="small muted">
+          当前为选中文献，如需更换其他文献，请先在文献管理页重新选择；新增文献可点击下方「+ 前往文献库导入新文献」。
+        </p>
+        : <>
+          <p className="small muted">暂无选中文献，请先在文献管理页选择文献。</p>
+          <p className="small muted"><Link to="/papers">+ 前往文献库导入新文献</Link></p>
+        </>}
+      <label><input type="checkbox" checked={authorized} onChange={event => {
+        const next = event.target.checked
+        setAuthorized(next)
+        localStorage.setItem('k04-interpret-authorized', next ? '1' : '0')
+        // 入口自动触发时若还缺授权，这里勾选后立即补跑一次解读
+        if (next && pendingRun.current) {
+          pendingRun.current = ''
+          setAutoNotice('')
+          void runInterpret(false, true)
+        }
+      }} />
         我已确认有权将 PDF 全文发送至 DeepSeek 进行分析</label>
       <label>关注问题
         <input value={focus} maxLength={300} onChange={event => setFocus(event.target.value)}
@@ -332,6 +406,7 @@ export function PdfAnalysis() {
       {(error || issue || feedback) && <p role={feedback && !error && !issue ? 'status' : 'alert'}>
         {error || issue || feedback}
       </p>}
+      {autoNotice && <p role="status" className="small">{autoNotice}</p>}
     </div>
 
     <div className="metric-grid four">
@@ -521,7 +596,12 @@ function csvEscape(value: any) { return `"${String(value ?? '').replace(/"/g, '"
 export function LiteratureAnalysis() {
   const { docs, issue } = useLibraryDocuments()
   const [params] = useSearchParams()
+  /** 入口带进来的文献：页面上再次点别的入口时也跟着切换 */
+  const docKey = params.getAll('doc').join(',')
   const [ids, setIds] = useState<string[]>(() => [...new Set(params.getAll('doc'))].slice(0, 10))
+  /** 入口按钮带的自动触发编号：带上就自动生成一次对比 */
+  const run = params.get('run') || ''
+  const autoRan = useRef('')
   const [comparison, setComparison] = useState<any>(null)
   const [tab, setTab] = useState<CompareTab>('content')
   const [error, setError] = useState('')
@@ -540,19 +620,35 @@ export function LiteratureAnalysis() {
     return comparison?.papers?.find((paper: any) => paper.report_id)?.report_id || ''
   }
 
-  async function analyze() {
+  async function analyze(docList?: string[]) {
+    const target = docList && docList.length ? docList : ids
+    if (target.length < 2) { setError('请至少选择 2 篇文献再生成对比'); return }
     setBusy(true)
     setError('')
     setStatus('')
     setComparison(null)
     try {
-      setComparison(await api.compareReports(ids, 'research'))
+      setComparison(await api.compareReports(target, 'research'))
     } catch (error) {
       setError((error as Error).message)
     } finally {
       setBusy(false)
     }
   }
+
+  // 入口按钮带 run 编号进入本页时自动生成对比；按编号去重，开发模式的双次执行只跑一次
+  useEffect(() => {
+    if (!run || autoRan.current === run) return
+    autoRan.current = run
+    void analyze(docKey ? [...new Set(docKey.split(','))].slice(0, 10) : undefined)
+  }, [run, docKey])
+
+  // 入口带进来的文献变化时跟着切换
+  useEffect(() => {
+    if (!docKey) return
+    const next = [...new Set(docKey.split(','))].slice(0, 10)
+    if (next.join(',') !== ids.join(',')) setIds(next)
+  }, [docKey])
 
   async function verifyEvidence() {
     const reportId = currentReportId()
@@ -650,7 +746,7 @@ export function LiteratureAnalysis() {
         <button className="primary" disabled={busy || ids.length < 2} onClick={() => void analyze()}>
           {busy ? '对比中…' : '生成 / 刷新文献对比'}
         </button>
-        <Link to={`/gaps?${ids.map(id => `doc=${encodeURIComponent(id)}`).join('&')}`}>传给研究空白分析</Link>
+        <AnalysisActionButton action="gaps" docIds={ids} variant="compact" />
       </div>
       {(error || issue) && <p role="alert">{error || issue}</p>}
       {status && <p role="status">{status}</p>}

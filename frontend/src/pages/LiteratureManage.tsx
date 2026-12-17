@@ -3,9 +3,10 @@ import type { ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
   ChevronDown, Download, FileText, Folder, LayoutList, ListFilter, PanelLeftClose,
-  PanelLeftOpen, Pencil, Plus, RotateCcw, Sparkles, Star, StarOff, Table2, Trash2, X,
+  PanelLeftOpen, Pencil, Plus, RotateCcw, Star, StarOff, Table2, Trash2, X,
 } from 'lucide-react'
 import { api } from '../services/api'
+import { AnalysisActionButton } from '../components/AnalysisActionButton'
 import type { LibraryFolder, Paper, PaperList, TrashPaper } from '../types'
 
 const CATEGORIES: [string, string][] = [
@@ -49,9 +50,6 @@ const pdfState = (paper: Paper) => {
 }
 
 type Filter = { kind: 'group' | 'collection'; id: string; name: string } | null
-
-/** 把勾选的文献 id 编成 ?doc= 查询串，交给分析页预选，避免到分析页再次勾选 */
-const docQuery = (ids: string[]) => new URLSearchParams(ids.map(id => ['doc', id])).toString()
 
 export default function LiteratureManage() {
   const [params] = useSearchParams()
@@ -446,11 +444,11 @@ export default function LiteratureManage() {
     {message && <div className="panel" style={{ marginBottom: 10 }}>{message}</div>}
     {error && <div className="panel notice" style={{ marginBottom: 10 }}>{error}</div>}
     {aiConfigured === false && <div className="panel" style={{ marginBottom: 10 }}>
-      <p className="small" style={{ margin: 0 }}>请先在仓库根目录 .env 配置 DeepSeek（DEEPSEEK_API_KEY）并重启后端，再进行文献解读、对比或研究空白分析；导入、检索与管理不受影响。</p>
+      <p className="small" style={{ margin: 0 }}>请先在仓库根目录 .env 配置 DeepSeek（DEEPSEEK_API_KEY）并重启后端，再进行文献解读、对比所选或研究空白分析；导入、检索与管理不受影响。</p>
     </div>}
     {params.get('guide') === 'compare' && <div className="panel" style={{ marginBottom: 10 }}>
       <p className="small" style={{ margin: 0 }}>
-        <strong>比较多篇文献：</strong>先在下方列表勾选 2 篇以上文献，再点「对比所选」，所选文献会自动带入文献分析，无需再次勾选。
+        <strong>比较多篇文献：</strong>先在下方列表勾选 2 篇以上文献，再点「对比所选」，会自动跳到文献对比页并直接生成对比结果，所选文献会自动带入，无需再次勾选。
       </p>
     </div>}
 
@@ -575,15 +573,17 @@ export default function LiteratureManage() {
           <label className="small"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> 全选当前页</label>
           <span className="small muted">已选 {selected.size} 篇</span>
           {iconButton('取消选择', <X size={15} />, () => setSelected(new Set()), '', selected.size === 0)}
-          {canReadSelected && singleSelected
-            ? <Link className="primary" to={`/analysis/pdf?doc=${encodeURIComponent(singleSelected.id)}`}>精读所选</Link>
-            : <button className="primary" disabled title="勾选 1 篇带 PDF 的文献后可精读">精读所选</button>}
-          <Link to={selected.size >= 2 && selected.size <= 10
-            ? `/analysis/compare?${docQuery([...selected])}`
-            : '/analysis/compare'}>对比所选</Link>
-          <Link to={selected.size >= 2 && selected.size <= 10
-            ? `/gaps?${docQuery([...selected])}`
-            : '/gaps'}>研究空白</Link>
+          {/* 三个分析入口：图标 + 文案，点击后跳到对应页面并自动执行一次该操作 */}
+          <AnalysisActionButton action="interpret"
+            docIds={canReadSelected && singleSelected ? [singleSelected.id] : []}
+            disabled={!canReadSelected}
+            disabledTip="勾选 1 篇带 PDF 的文献后可解读" />
+          <AnalysisActionButton action="compare"
+            docIds={selected.size >= 2 && selected.size <= 10 ? [...selected] : []}
+            disabledTip="勾选 2 至 10 篇文献后自动生成对比" />
+          <AnalysisActionButton action="gaps"
+            docIds={selected.size >= 2 ? [...selected] : []}
+            disabledTip="勾选 2 篇以上文献后自动提取研究空白" />
           {iconButton('收藏所选', <Star size={15} fill="none" />, () => void setStars([...selected], true), '', selected.size === 0 || busy === 'star')}
           {iconButton('取消收藏', <StarOff size={15} />, () => void setStars([...selected], false), '', selected.size === 0 || busy === 'star')}
           {iconButton('删除所选', <Trash2 size={15} />, () => setConfirmDelete([...selected]), 'danger', selected.size === 0)}
@@ -746,10 +746,8 @@ export default function LiteratureManage() {
               {!trashMode && !detail.pdf_path && iconButton('补充附件', <Plus size={15} />,
                 () => attachRef.current?.click(), '', busy === 'attach')}
               {!trashMode && iconButton('重新解析', <RotateCcw size={15} />, () => void reparseDetail(), '', busy === 'reparse' || !detail.pdf_path)}
-              {!trashMode && detail.pdf_path && <Link className="icon-btn" data-tip="去文献解读" aria-label="去文献解读"
-                title="去文献解读（携带当前文献）" to={`/analysis/pdf?doc=${encodeURIComponent(detail.id)}`}>
-                <Sparkles size={15} />
-              </Link>}
+              {!trashMode && detail.pdf_path && <AnalysisActionButton action="interpret"
+                docIds={[detail.id]} />}
             </div>
             <input ref={attachRef} type="file" accept=".pdf" style={{ display: 'none' }}
               onChange={event => {

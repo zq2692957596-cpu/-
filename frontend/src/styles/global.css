@@ -827,6 +827,20 @@ a.btn-light { line-height: 1.5; }
 .field-block h3 { margin-bottom: 4px; }
 .report-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 
+/* 三个分析入口按钮：只显示图标（文献解读 / 对比所选 / 研究空白分析），
+   悬停显示名称与将要执行的动作。颜色、字体、圆角全部取全站 CSS 变量。 */
+.analysis-action {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; padding: 0; flex: 0 0 auto;
+  border: 1px solid var(--line); border-radius: var(--radius-control);
+  background: var(--paper); color: var(--text-soft); cursor: pointer; text-decoration: none;
+}
+.analysis-action:hover:not(:disabled), .analysis-action:focus-visible {
+  border-color: var(--indigo); background: var(--lavender); color: var(--indigo); outline: none;
+}
+.analysis-action:disabled { opacity: 0.4; cursor: not-allowed; }
+.analysis-action.compact { width: 24px; height: 24px; }
+
 /* 文献管理：图标操作，悬停与键盘聚焦都显示功能名 */
 .icon-btn {
   position: relative; display: inline-flex; align-items: center; justify-content: center;

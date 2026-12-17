@@ -155,6 +155,8 @@ Push-Location $wt; py k04_local_app.py; Pop-Location     # http://127.0.0.1:5187
 - 接口：`/api/papers/*`、`/api/library/folders*`、`/api/library/trash*`、`/api/analytics/*`、`/api/ai/chat`；旧 `/api/documents/import` 保留（PDF 已改走文献库服务）。旧 `/api/papers/{id}` 删除语义已改为软删除。
 - 前端：文献库合并为三个二级页面：`/papers`（文献导入，含在线检索、PDF 上传、本次导入、AI 对话）、`/papers/manage`（文献管理，含库内搜索、表格/列表视图、分组、收藏夹、回收站、详情编辑）、`/papers/dashboard`（数据看板，近 7/30 天真实事件与 AI 对话趋势）。侧栏「文献库」可展开/收起，深链自动展开并高亮；旧的 `Papers.tsx`、`PaperSearch.tsx`、`Library.tsx`、`Search.tsx` 已删除，旧 URL 不再有路由。
 - 使用事件：`import`、`upload`、`ai_chat`、`ai_analysis`、`gap_saved`、`page_active`（浏览器可见时计时，每 30 秒上报）。看板不补造数字。
+- 三个分析入口（文献解读 / 对比所选 / 研究空白分析）：文案、图标、目标页集中在 `frontend/src/utils/analysisActions.ts`，按钮组件 `frontend/src/components/AnalysisActionButton.tsx` 只渲染图标（悬停显示「名称 · 将执行的动作」）。入口点击时带 `?doc=<id>&run=<编号>` 跳转，目标页（`/analysis/pdf`、`/analysis/compare`、`/gaps`）按 `run` 编号自动执行一次对应操作，编号去重避免开发模式双次执行；`run` 每次点击都不同，重复点击可重新触发。
+- 文献解读页（`/analysis/pdf`）：只加载入口携带的那一篇文献（`GET /api/papers/{id}`），下拉只列该文献并自动选中，末项为「+ 前往文献库导入新文献」（跳 `/papers`）；未携带文献时下拉置灰并提示「暂无选中文献，请先在文献管理页选择文献」。本页不上传文件；授权勾选（`localStorage: k04-interpret-authorized`）未确认时只提示，勾选后自动补跑精读。
 - 收藏星标：`documents.starred`（增量加列，`0/1`），与收藏夹相互独立；`POST /api/papers/star {ids, starred}`，`GET /api/papers?starred=1` 只看已收藏。
 - 全站配色：五色集中定义在 `frontend/src/styles/tokens.css`（灰调靛蓝 `--indigo`、灰紫 `--grape`、玫瑰粉紫 `--rose`、冰川浅蓝 `--glacier`、浅薰衣草紫 `--lavender`），所有页面与图表共用；`--accent/--ink/--madder/--sage` 是旧接口的语义别名。三种配色方案（冰川蓝/薰衣草/灰紫，`data-theme` + `k04-theme`）只改变底色与分隔线冷暖；`--danger #9C3A2F` 是色板外唯一信号色，只用于危险操作与连接失败。浅底（冰川/薰衣草）上一律用深色文字。样式集中在 `global.css`，不再区分文献库主题作用域。
 - 远程仓库：`https://github.com/zq2692957596-cpu/-.git`（私有，分支 `main`）。
