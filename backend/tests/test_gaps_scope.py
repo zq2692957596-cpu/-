@@ -71,6 +71,31 @@ class GapScopeTest(unittest.TestCase):
         self.assertIn("d1", sources)
         self.assertIn("d2", sources)
 
+    def test_cluster_selected_scope_only_uses_selected_documents(self) -> None:
+        response = self.client.post("/api/analysis/cluster", json={"doc_ids": ["d2"], "nr_topics": 2})
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertTrue(payload["scope"]["limited"])
+        self.assertEqual(payload["scope"]["doc_ids"], ["d2"])
+        clustered = {doc_id for topic in payload["topics"]
+                     for doc_id in topic["representative_docs"]}
+        self.assertEqual(clustered, {"d2"})
+
+    def test_cluster_default_scope_still_uses_whole_library(self) -> None:
+        response = self.client.post("/api/analysis/cluster", json={"nr_topics": 2})
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertFalse(payload["scope"]["limited"])
+        self.assertEqual(payload["scope"]["doc_ids"], [])
+        clustered = {doc_id for topic in payload["topics"]
+                     for doc_id in topic["representative_docs"]}
+        self.assertTrue({"d1", "d2"}.issubset(clustered))
+
+    def test_cluster_rejects_unknown_selected_documents(self) -> None:
+        response = self.client.post("/api/analysis/cluster", json={"doc_ids": ["missing"]})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("不在当前文献库", response.json()["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

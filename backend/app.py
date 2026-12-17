@@ -105,6 +105,7 @@ class SelectedDocsRequest(BaseModel):
 
 class ClusterRequest(BaseModel):
     nr_topics: int = 8
+    doc_ids: List[str] = Field(default_factory=list)
 
 
 class VerifyRequest(BaseModel):
@@ -888,7 +889,11 @@ def compare_selected(request: SelectedDocsRequest, nr_topics: int = 4,
 @app.post("/api/analysis/cluster")
 def cluster(request: ClusterRequest,
             _user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, Any]:
-    docs = store.list_documents()
+    """传 doc_ids 时只聚类勾选文献；不传时保持全库入口。"""
+    if request.doc_ids:
+        docs = _selected_documents(request.doc_ids)
+    else:
+        docs = store.list_documents()
     if not docs:
         raise HTTPException(status_code=400, detail="请先导入文献或加载演示数据")
     task_id = uuid.uuid4().hex
@@ -902,7 +907,13 @@ def cluster(request: ClusterRequest,
     store.save_documents(docs)
     from .schemas import Topic
     store.save_topics([Topic(**topic) for topic in topics_raw])
-    return {"task_id": task_id, "status": "成功", "topics": store.list_topics()}
+    scope_ids = [doc.id for doc in docs] if request.doc_ids else []
+    return {
+        "task_id": task_id,
+        "status": "成功",
+        "topics": store.list_topics(),
+        "scope": {"doc_ids": scope_ids, "limited": bool(scope_ids)},
+    }
 
 
 @app.get("/api/analysis/topics")

@@ -42,6 +42,19 @@ class Document(BaseModel):
     analysis_basis: str = ""
     starred: bool = False
 
+    # 三端统一身份：paper_id 对齐主 ID，file_hash 对齐 PDF 内容哈希
+    paper_id: str = ""
+    file_hash: str = ""
+    document_id: str = ""
+    report_id: str = ""
+    evidence_id: str = ""
+
+    def model_post_init(self, __context: Any) -> None:
+        if not self.paper_id:
+            self.paper_id = self.id
+        if not self.file_hash and self.pdf_sha1:
+            self.file_hash = self.pdf_sha1
+
     @property
     def label(self) -> str:
         """展示用编号：P001 形式；历史数据没有编号时返回空串。"""
