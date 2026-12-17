@@ -86,8 +86,11 @@ export default function AppShell() {
       return top >= max - 4
     }
     const goNext = () => {
-      // HashRouter 下当前页写在 hash 里，pathname 恒为 "/"
-      const currentPath = window.location.hash.replace(/^#/, '') || '/'
+      // HashRouter 下当前页写在 hash 里，pathname 恒为 "/"。
+      // 文献解读/文献对比/研究空白等页面会带 ?doc=xxx 查询串，须剥离后按纯路径匹配 workflow，
+      // 否则带参页面滚到底无法自动翻页。
+      const raw = window.location.hash.replace(/^#/, '') || '/'
+      const currentPath = raw.split('?')[0].split('#')[0] || '/'
       const index = workflow.findIndex(page => page.path === currentPath)
       const next = index >= 0 ? workflow[index + 1] : null
       if (!next || navigating.current) return
