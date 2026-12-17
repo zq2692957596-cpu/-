@@ -5,13 +5,15 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from .. import auth, papers, store
-from . import config, literature_analysis_service, literature_report_service, literature_task_service
+from . import (config, literature_analysis_service, literature_comparison_service,
+               literature_evidence_verify_service, literature_report_service,
+               literature_task_service)
 from . import pdf_advanced_service
 from .ai_budget_service import get_budget_status
 from .database import init_all
@@ -31,6 +33,22 @@ class InterpretRequest(BaseModel):
     focus: str = ""
     model: str = ""
     task_budget_cny: float = Field(default=1.0, gt=0, le=50)
+
+
+class CompareReportsRequest(BaseModel):
+    doc_ids: List[str]
+    dimension: str = "research"
+
+
+class VerifyRequest(BaseModel):
+    report_id: str
+
+
+class ManualReviewRequest(BaseModel):
+    report_id: str
+    index: int
+    status: str
+    note: str = ""
 
 
 def _utc_now() -> str:
@@ -175,3 +193,44 @@ def get_task(task_id: str) -> Dict[str, Any]:
 def budget() -> Dict[str, Any]:
     init_all()
     return get_budget_status()
+
+
+@router.post("/compare-reports")
+def compare_reports(request: CompareReportsRequest,
+                    _user: Optional[Dict[str, Any]] = Depends(_require_user)) -> Dict[str, Any]:
+    init_all()
+    try:
+        return literature_comparison_service.build_comparison(request.doc_ids, request.dimension)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/evidence/verify")
+def verify_evidence(request: VerifyRequest,
+                    _user: Optional[Dict[str, Any]] = Depends(_require_user)) -> Dict[str, Any]:
+    init_all()
+    try:
+        return {"report": literature_evidence_verify_service.verify_report(request.report_id)}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.get("/evidence/{report_id}/summary")
+def evidence_summary(report_id: str) -> Dict[str, Any]:
+    init_all()
+    summary = literature_evidence_verify_service.get_verification_summary(report_id)
+    if not summary:
+        raise HTTPException(404, "报告不存在")
+    return summary
+
+
+@router.post("/evidence/manual")
+def manual_review(request: ManualReviewRequest,
+                  _user: Optional[Dict[str, Any]] = Depends(_require_user)) -> Dict[str, Any]:
+    init_all()
+    try:
+        return {"report": literature_evidence_verify_service.save_manual_review(
+            request.report_id, request.index, request.status, request.note
+        )}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc

@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from . import ai, algorithms, auth, compare, feed, literature, papers, store
+from .analysis import literature_comparison_service as analysis_comparison
 from .analysis.router import router as analysis_router
 from .auth import require_user
 from .demo_data import DEMO_DOCUMENTS
@@ -887,7 +888,15 @@ def compare_selected(request: SelectedDocsRequest, nr_topics: int = 4,
                      _user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, Any]:
     """按勾选文献分组并生成比较；AI 失败仍返回真实分组与状态。"""
     docs = _selected_documents(request.doc_ids)
-    return compare.compare([doc.model_dump() for doc in docs], nr_topics)
+    payload = compare.compare([doc.model_dump() for doc in docs], nr_topics)
+    try:
+        payload["comparison"] = analysis_comparison.build_comparison(
+            [doc.id for doc in docs], "research"
+        )
+    except (ValueError, KeyError):
+        # 旧对比接口保持可用：报告缓存不完整时只返回原有分组结果。
+        pass
+    return payload
 
 
 @app.post("/api/analysis/cluster")

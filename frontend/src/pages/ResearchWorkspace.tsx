@@ -313,16 +313,30 @@ export function LiteratureAnalysis({ action }: { action: 'compare' | 'gaps' }) {
   const [params] = useSearchParams()
   const [ids, setIds] = useState<string[]>(() => [...new Set(params.getAll('doc'))].slice(0, 10))
   const [results, setResults] = useState<Finding[] | null>(null)
+  const [comparison, setComparison] = useState<any>(null)
+  const [tab, setTab] = useState<'content' | 'performance' | 'conditions' | 'evidence'>('content')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [verifying, setVerifying] = useState(false)
   const heading = action === 'compare' ? '文献对比' : '研究空白分析'
+
+  function currentReportId(): string {
+    return comparison?.papers?.find((paper: any) => paper.report_id)?.report_id || ''
+  }
 
   async function analyze() {
     setBusy(true)
     setError('')
     setResults(null)
+    setComparison(null)
     try {
-      setResults((await api.workspaceAnalysis(action, ids)).items)
+      if (action === 'compare') {
+        const dimension = tab === 'performance' ? 'performance'
+          : tab === 'conditions' ? 'conditions' : 'research'
+        setComparison(await api.compareReports(ids, dimension))
+      } else {
+        setResults((await api.workspaceAnalysis(action, ids)).items)
+      }
     } catch (error) {
       setError((error as Error).message)
     } finally {
@@ -330,32 +344,165 @@ export function LiteratureAnalysis({ action }: { action: 'compare' | 'gaps' }) {
     }
   }
 
+  async function verifyEvidence() {
+    const reportId = currentReportId()
+    if (!reportId) {
+      setError('请先在文献解读中完成至少一篇 AI 精读')
+      return
+    }
+    setVerifying(true)
+    setError('')
+    try {
+      const data = await api.verifyEvidence(reportId)
+      setComparison((current: any) => ({ ...current, verification: data.report.verification }))
+    } catch (error) {
+      setError((error as Error).message)
+    } finally {
+      setVerifying(false)
+    }
+  }
+
+  async function reviewEvidence(index: number, status: string) {
+    const reportId = currentReportId()
+    if (!reportId) return
+    try {
+      const data = await api.reviewEvidence(reportId, index, status)
+      setComparison((current: any) => ({ ...current, verification: data.report.verification }))
+    } catch (error) {
+      setError((error as Error).message)
+    }
+  }
+
+  function download(name: string, text: string, type: string) {
+    const url = URL.createObjectURL(new Blob([text], { type }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = name
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  function exportComparison(format: 'md' | 'csv') {
+    if (!comparison) return
+    const matrix = comparison.comparison_matrix || {}
+    if (format === 'md') {
+      const lines = [`# 文献对比`, `对比编号：${comparison.comparison_id}`, '']
+      for (const [group, rows] of Object.entries(matrix)) {
+        lines.push(`## ${group}`)
+        for (const row of rows as any[]) {
+          lines.push(`### ${row.doc_id}`)
+          for (const item of row.items || []) {
+            if (item.content !== undefined) lines.push(`- ${item.label || item.field}：${item.content}`)
+            else lines.push(`- ${item.field}：${item.quote}（${item.locator}）`)
+          }
+          lines.push('')
+        }
+      }
+      download('k04-comparison.md', lines.join('\n'), 'text/markdown')
+      return
+    }
+    const rows: string[][] = [['doc_id', '维度', '字段', '内容', '证据定位']]
+    for (const [group, groupRows] of Object.entries(matrix)) {
+      for (const row of groupRows as any[]) {
+        for (const item of row.items || []) {
+          rows.push([row.doc_id, group, item.label || item.field,
+            item.content ?? item.quote, item.locator || (item.evidence?.[0]?.locator ?? '')])
+        }
+      }
+    }
+    const csv = rows.map(row => row.map(cell => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',')).join('\n')
+    download('k04-comparison.csv', csv, 'text/csv')
+  }
+
+  function renderMatrix(group: string) {
+    const rows = comparison?.comparison_matrix?.[group] || []
+    return rows.map((row: any) => <article className="panel" key={row.doc_id}>
+      <h3>{row.paper_id || row.doc_id}</h3>
+      {(row.items || []).map((item: any, index: number) => <div key={index}>
+        <p><strong>{item.label || item.field}</strong>：{item.content ?? item.quote}</p>
+        {(item.evidence || []).map((evidence: any, i: number) => <blockquote key={i}>
+          <p>{evidence.quote}</p>
+          <Link to={`/analysis/pdf?doc=${encodeURIComponent(row.doc_id)}&page=${evidence.page}`}>
+            {evidence.locator} · 查看原文
+          </Link>
+        </blockquote>)}
+      </div>)}
+    </article>)
+  }
+
+  if (action === 'gaps') {
+    return <section className="research-page">
+      <h1>{heading}</h1>
+      <div className="panel research-stack">
+        <PaperPicker docs={docs} ids={ids} setIds={setIds} limit={10} />
+        <button className="primary" disabled={busy || ids.length < 2} onClick={analyze}>
+          {busy ? '分析中…' : `开始${heading}`}
+        </button>
+        {(error || issue) && <p role="alert">{error || issue}</p>}
+      </div>
+      {results && <div className="research-stack">
+        <h2>候选研究空白</h2>
+        {!results.length && <p>本次没有生成可回查证据的条目。</p>}
+        {results.map((result, index) => <article className="panel" key={index}>
+          <h3>{result.title} <span className="badge">{result.status}</span></h3>
+          <p>{result.summary}</p>
+          {result.evidence.map((item, i) => <blockquote key={i}>
+            <p>{item.quote}</p>
+            <Link to={item.page ? `/analysis/pdf?doc=${encodeURIComponent(item.doc_id)}&page=${item.page}`
+              : `/papers/manage?doc=${encodeURIComponent(item.doc_id)}`}>{item.title} · {item.locator}</Link>
+          </blockquote>)}
+          <Link to="/knowledge/materials" state={{
+            title: result.title,
+            body: [result.summary, ...result.evidence.map(item => `${item.title} · ${item.locator}\n${item.quote}`)].join('\n\n'),
+            doc_ids: [...new Set(result.evidence.map(item => item.doc_id))],
+          }}>加入综述素材</Link>
+        </article>)}
+      </div>}
+    </section>
+  }
+
   return <section className="research-page">
     <h1>{heading}</h1>
     <div className="panel research-stack">
       <PaperPicker docs={docs} ids={ids} setIds={setIds} limit={10} />
-      <button className="primary" disabled={busy || ids.length < 2} onClick={analyze}>
-        {busy ? '分析中…' : `开始${heading}`}
-      </button>
+      <div className="row">
+        <button className="primary" disabled={busy || ids.length < 2} onClick={analyze}>
+          {busy ? '对比中…' : '开始文献对比'}
+        </button>
+        <button onClick={() => exportComparison('csv')} disabled={!comparison}>导出 CSV</button>
+        <button onClick={() => exportComparison('md')} disabled={!comparison}>导出 Markdown</button>
+        <Link to={`/gaps?${ids.map(id => `doc=${encodeURIComponent(id)}`).join('&')}`}>传给研究空白分析</Link>
+      </div>
       {(error || issue) && <p role="alert">{error || issue}</p>}
     </div>
-    {results && <div className="research-stack">
-      <h2>{action === 'gaps' ? '候选研究空白' : '文献对比结果'}</h2>
-      {!results.length && <p>本次没有生成可回查证据的条目。</p>}
-      {results.map((result, index) => <article className="panel" key={index}>
-        <h3>{result.title} <span className="badge">{result.status}</span></h3>
-        <p>{result.summary}</p>
-        {result.evidence.map((item, i) => <blockquote key={i}>
-          <p>{item.quote}</p>
-          <Link to={item.page ? `/analysis/pdf?doc=${encodeURIComponent(item.doc_id)}&page=${item.page}`
-            : `/papers/manage?doc=${encodeURIComponent(item.doc_id)}`}>{item.title} · {item.locator}</Link>
-        </blockquote>)}
-        <Link to="/knowledge/materials" state={{
-          title: result.title,
-          body: [result.summary, ...result.evidence.map(item => `${item.title} · ${item.locator}\n${item.quote}`)].join('\n\n'),
-          doc_ids: [...new Set(result.evidence.map(item => item.doc_id))],
-        }}>加入综述素材</Link>
-      </article>)}
-    </div>}
+    {comparison && <>
+      <div className="row">
+        <button aria-pressed={tab === 'content'} onClick={() => setTab('content')}>科研内容</button>
+        <button aria-pressed={tab === 'performance'} onClick={() => setTab('performance')}>性能对比</button>
+        <button aria-pressed={tab === 'conditions'} onClick={() => setTab('conditions')}>实验条件</button>
+        <button aria-pressed={tab === 'evidence'} onClick={() => setTab('evidence')}>原文证据</button>
+      </div>
+      {comparison.quality_warnings?.map((warning: string, index: number) =>
+        <p role="status" key={index}>{warning}</p>)}
+      {tab === 'content' && renderMatrix('research')}
+      {tab === 'performance' && renderMatrix('performance')}
+      {tab === 'conditions' && renderMatrix('conditions')}
+      {tab === 'evidence' && <div className="research-stack">
+        <button disabled={verifying || !currentReportId()} onClick={() => void verifyEvidence()}>
+          {verifying ? '核验中…' : '核验原文证据'}
+        </button>
+        {(comparison.verification?.items || []).map((item: any, index: number) =>
+          <article className="panel" key={index}>
+            <p><strong>{item.auto_status}</strong> · 相似度 {item.score} · {item.locator}</p>
+            <blockquote>{item.quote}</blockquote>
+            <div className="row">
+              <button onClick={() => void reviewEvidence(index, 'confirmed')}>人工确认</button>
+              <button onClick={() => void reviewEvidence(index, 'rejected')}>驳回</button>
+              <span>{item.manual_status || 'pending'}</span>
+            </div>
+          </article>)}
+        {renderMatrix('evidence')}
+      </div>}
+    </>}
   </section>
 }

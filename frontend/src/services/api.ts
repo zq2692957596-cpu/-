@@ -84,6 +84,14 @@ export const api = {
     })),
   analysisReport: (docId: string) => request<any>(`/api/analysis/reports/${encodeURIComponent(docId)}`),
   analysisBudget: () => request<any>('/api/analysis/budget'),
+  compareReports: (docIds: string[], dimension = 'research') =>
+    request<any>('/api/analysis/compare-reports', write('POST', { doc_ids: docIds, dimension })),
+  verifyEvidence: (reportId: string) =>
+    request<any>('/api/analysis/evidence/verify', write('POST', { report_id: reportId })),
+  reviewEvidence: (reportId: string, index: number, status: string, note = '') =>
+    request<any>('/api/analysis/evidence/manual', write('POST', {
+      report_id: reportId, index, status, note,
+    })),
   analyzeGaps: () => request<any>('/api/gaps/analyze', { method: 'POST' }),
   review: () => request<{ markdown: string }>('/api/review/package', { method: 'POST' }),
   aiStatus: () => request<AiStatus>('/api/ai/status'),
