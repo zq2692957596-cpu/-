@@ -80,6 +80,32 @@ class CompareReportsTest(unittest.TestCase):
         response = self.client.post("/api/analysis/compare-reports", json={"doc_ids": ["a"]})
         self.assertEqual(response.status_code, 400)
 
+    def test_performance_normalization_whitelist_and_units(self) -> None:
+        from backend.analysis import performance_service as p
+        # 结构化：白名单指标 + 白名单单位 ->  Decimal 精确换算
+        self.assertEqual(p.normalize_value({"property": "电导率", "value": "15", "unit": "S/cm"})["standard_value"], "1500")
+        self.assertEqual(p.normalize_value({"property": "拉伸强度", "value": "1.2", "unit": "GPa"})["standard_value"], "1200")
+        self.assertEqual(p.normalize_value({"property": "输出电压", "value": 0.8, "unit": "V"})["standard_value"], "800")
+        # 量纲不匹配 -> 拒绝换算，保留原样
+        self.assertEqual(p.normalize_value({"property": "电导率", "value": "15", "unit": "MPa"})["status"], "unit_mismatch")
+        # 范围/定性值 -> 不补零、不换算
+        self.assertEqual(p.normalize_value({"property": "拉伸强度", "value": "10-20", "unit": "MPa"})["status"], "non_scalar_value")
+        # 文本级：旧接口兼容 + 新单位覆盖
+        self.assertIn("1500 S/m", p.normalize_text("电导率 15 S/cm"))
+        self.assertIn("1.2 MPa", p.normalize_text("电阻 1200 kPa"))
+        # 复合单位保守保留，避免把 µW/(m·K²) 误当功率换算
+        self.assertNotIn("原 25 µW）", p.normalize_text("功率因子 25 µW/(m·K²)"))
+
+    def test_performance_assess_pair_never_ranks(self) -> None:
+        from backend.analysis import performance_service as p
+        a = p.normalize_value({"property": "电导率", "value": "15", "unit": "S/cm"})
+        b = p.normalize_value({"property": "电导率", "value": "10", "unit": "S/cm"})
+        a["report_id"], b["report_id"] = "r1", "r2"
+        # 无结构化实验条件时必须提示需人工核验，且不得给出排名
+        self.assertEqual(p.assess_pair(a, b), "missing_context")
+        c = p.normalize_value({"property": "拉伸强度", "value": "15", "unit": "MPa"})
+        self.assertEqual(p.assess_pair(a, c), "not_comparable")
+
     def test_evidence_verification_and_manual_review(self) -> None:
         parsed = self.client.post("/api/analysis/pdf/parse", json={"doc_id": "a"})
         self.assertEqual(parsed.status_code, 200, parsed.text)

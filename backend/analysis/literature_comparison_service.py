@@ -3,11 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from typing import Any, Dict, List, Optional
 
 from .. import store
-from . import literature_report_service
+from . import literature_report_service, performance_service
 
 DIMENSIONS: Dict[str, tuple] = {
     "research": ("overview", "objective", "conclusion"),
@@ -18,7 +17,6 @@ FIELD_LABELS = {
     "overview": "研究概述", "objective": "研究目的", "conclusion": "结论",
     "results": "性能结果", "materials": "材料体系", "methods": "制备与测试方法",
 }
-NUMBER_UNIT = re.compile(r"(?<![\d.])(-?\d+(?:\.\d+)?)\s*(kPa|kPa|KPA|μm|um|kΩ|kOhm)", re.IGNORECASE)
 
 
 class ComparisonError(ValueError):
@@ -26,20 +24,17 @@ class ComparisonError(ValueError):
 
 
 def normalize_performance(text: str) -> str:
-    """只做等价单位换算，不改写数值含义，不做性能排名。"""
+    """只做等价单位换算，不改写数值含义，不做性能排名。
 
-    def replace(match: re.Match) -> str:
-        value = float(match.group(1))
-        unit = match.group(2).lower()
-        if unit == "kpa":
-            return f"{value / 1000:g} MPa（原 {match.group(1)} kPa）"
-        if unit in {"μm", "um"}:
-            return f"{value / 1000:g} mm（原 {match.group(1)} μm）"
-        if unit in {"kω", "kohm"}:
-            return f"{value * 1000:g} Ω（原 {match.group(1)} kΩ）"
-        return match.group(0)
+    委托给移植自第三位队员的完整归一化服务：白名单指标/单位、Decimal 精确换算，
+    覆盖电导率、塞贝克系数、功率因子、热导率、拉伸强度等纺织常用指标。
+    """
+    return performance_service.normalize_text(text)
 
-    return NUMBER_UNIT.sub(replace, str(text or ""))
+
+def normalize_value(property_name: str, value: Any, unit: Any) -> Dict[str, Any]:
+    """结构化性能归一化：返回量纲/标准值/状态，供前端做可比性提示。"""
+    return performance_service.normalize_value({"property": property_name, "value": value, "unit": unit})
 
 
 def _evidence_for(items: List[Dict[str, Any]], field: str) -> List[Dict[str, Any]]:
@@ -127,6 +122,14 @@ def build_comparison(doc_ids: List[str], dimension: str = "research") -> Dict[st
     )
     if missing_conditions:
         warnings.append(f"{missing_conditions} 篇缺少材料/方法描述，实验条件不可直接横向排名")
+    # 归一化覆盖统计：换算了几处数值（按“（原 …）”标记计数），让用户可感知归一化生效
+    normalized_count = sum(
+        item["content"].count("（原 ")
+        for row in matrix["performance"] for item in row["items"]
+    )
+    if normalized_count:
+        warnings.append(f"性能对比已按白名单统一 {normalized_count} 处单位（括号内为原值）；"
+                        "白名单外的指标与复合单位保留原样，未做换算")
     warnings.append("单位换算仅为等价展示；实验条件不同的数据不直接排名，须人工核验原文。")
 
     result = {
@@ -135,6 +138,12 @@ def build_comparison(doc_ids: List[str], dimension: str = "research") -> Dict[st
         "paper_count": len(papers),
         "papers": papers,
         "comparison_matrix": matrix,
+        "normalization": {
+            "engine": f"whitelist-v{performance_service.VERSION}",
+            "converted_count": normalized_count,
+            "metric_count": len(performance_service.METRICS),
+            "unit_count": len(performance_service.UNITS),
+        },
         "quality_warnings": warnings,
     }
     result["comparison_id"] = hashlib.sha256(
