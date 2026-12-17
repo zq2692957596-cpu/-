@@ -54,7 +54,7 @@ ui/
 │   │   ├── deepseek_service.py     # 复用 backend.ai 的 DeepSeek 客户端
 │   │   ├── literature_comparison_service.py / literature_evidence_verify_service.py
 │   │   └── database/               # analysis.db 读写（运行时数据）
-│   ├── tests/                      # 离线单元测试（138 项）
+│   ├── tests/                      # 离线单元测试（147 项）
 │   ├── requirements.txt
 │   └── data/                       # 运行时数据（k04.db、analysis.db、pdfs/，已 gitignore）
 ├── frontend/                       # V2.0 合并版前端
@@ -118,9 +118,25 @@ Push-Location $wt; py k04_local_app.py; Pop-Location     # http://127.0.0.1:5187
 
 ## 导航（定稿，`frontend/src/components/layout/navigation.ts`）
 
-- 一级分组：文献库（文献导入 `/papers`、文献管理 `/papers/manage`）；文献分析（文献解读 `/analysis/pdf`、文献对比 `/analysis/compare`、研究空白分析 `/gaps`）；科研知识库（知识卡片 `/knowledge/cards`、研究素材 `/knowledge/materials`、专题汇编 `/knowledge/packages`）。
-- 数据看板为独立一级 `/papers/dashboard`；账号菜单固定在侧栏底部：个性化、个人资料、设置、帮助、退出登录。
-- 改导航只改 `navigation.ts` 与 `App.tsx` 路由，其余模块不得自行加侧栏项。
+- 一级直连页面：文献导入 `/papers`、我的文献 `/papers/manage`；可展开组：文献分析（文献解读 `/analysis/pdf`、文献对比 `/analysis/compare`、研究空白分析 `/gaps`）、科研知识库（知识卡片 `/knowledge/cards`、研究素材 `/knowledge/materials`、专题汇编 `/knowledge/packages`）。
+- 侧栏自上而下四块：品牌行 → 一级导航 → **项目模块** → 底部**个人账号入口**。改导航只改 `navigation.ts` 与 `App.tsx` 路由，其余模块不得自行加侧栏项。
+- 数据看板 `/papers/dashboard` 不再占用侧栏一级位置，只出现在账号下拉菜单与个人资料页。
+
+## 侧栏项目模块（`frontend/src/components/layout/ProjectSection.tsx`）
+
+- 位置：一级导航正下方。收起态只有一行：文字「项目」+ 下拉箭头 + 右侧「+」新建按钮，简约无外框，悬浮只给浅底色反馈（不描边）。
+- 点「+」弹出【创建项目】弹窗：标题「创建项目」→ 项目名称输入框（左侧文件夹图标）→ 说明块（灯泡图标 +「项目功能可将聊天、文件和自定义指令集中保存……」）→ 记忆模式下拉 → 【创建项目】按钮，右上角叉号关闭。
+- 记忆模式两种：`default` 默认记忆（此项目可访问其他聊天中的记忆，其他聊天也可访问此项目的记忆）、`project_only` 仅限项目的记忆（此项目只能访问自己的记忆，其记忆不会向外部聊天公开。此类项目无法使用云端工作）。
+- 点「项目」下拉箭头展开项目列表，点条目切换当前项目（选中项记在 `localStorage: k04-active-project`）。
+- 后端：SQLite `projects` 表（`backend/store.py` 随 `SCHEMA` 建表），接口 `/api/projects`（GET 列表、POST 创建、DELETE 删除），记忆模式只接受 `default` / `project_only`，其余值返回 400。
+
+## 个人账号入口（`frontend/src/components/layout/Sidebar.tsx`）
+
+- 侧栏底部平铺一行，**无外框、无描边、无背景色**：主色圆形头像（32px，白色姓名缩写）+ 姓名 + 下行小字会员标识「Plus」+ 最右侧下拉箭头；悬浮时整行给一层极浅的圆角浅米灰底色。
+- 点击展开下拉面板（12px 圆角、浅米底、柔和阴影）：顶部同样是头像 + 姓名 + 会员标识，下方按图标 + 文字排菜单项：数据看板、个人信息、偏好设置、帮助反馈、退出登录。
+- 头像与姓名来自当前账号（`frontend/src/utils/currentUser.ts`，读 `/api/auth/me` 并做模块级缓存）；登录名以字母开头时取前两个字母大写作缩写，否则取显示名前两个字；未登录显示「本地用户」。登录、改昵称、退出登录后侧栏头像立即同步。
+- 头像底色取色板内暖色 `--rose-deep`，不使用色板外的 `--danger`（信号色只留给危险操作）。
+- 点击面板外或按 Esc 收起面板。
 
 ## 账号鉴权（`backend/auth.py`）
 
@@ -153,10 +169,15 @@ Push-Location $wt; py k04_local_app.py; Pop-Location     # http://127.0.0.1:5187
 - PDF：落在 `backend/data/pdfs/<sha1>.pdf`（已 gitignore），库中只存相对路径；删除文献只移入回收站（`deleted_at`），附件与分组/收藏关系保留 30 天，恢复后 PDF 仍可打开；到期或清空回收站时才删文件、剔除主题引用、给关联 gap 追加备注。
 - 服务：`backend/papers.py`（上传/解析/去重/补附件/回收站/恢复/清理/AI 分析）、`backend/literature.py`（OpenAlex→Crossref 公开检索、标题等值置顶、OA PDF 下载前校验公网地址）、`backend/store.py`（分组/收藏夹/事件/看板统计）。
 - 接口：`/api/papers/*`、`/api/library/folders*`、`/api/library/trash*`、`/api/analytics/*`、`/api/ai/chat`；旧 `/api/documents/import` 保留（PDF 已改走文献库服务）。旧 `/api/papers/{id}` 删除语义已改为软删除。
-- 前端：文献库合并为三个二级页面：`/papers`（文献导入）、`/papers/manage`（文献管理，含库内搜索、表格/列表视图、分组、收藏夹、回收站、详情编辑）、`/papers/dashboard`（数据看板，近 7/30 天真实事件与 AI 对话趋势）。侧栏「文献库」可展开/收起，深链自动展开并高亮；旧的 `Papers.tsx`、`PaperSearch.tsx`、`Library.tsx`、`Search.tsx` 已删除，旧 URL 不再有路由。
-- 文献导入页（`/papers`）版式：检索区收进一张大圆角浅米色卡片（`.lib-search-card`，圆角 `--radius-modal` 16px、极浅边框、柔和阴影、底色 `color-mix(--bg-sub, --paper)`），控件齐全：检索字段下拉、关键词输入框、起始年/结束年、智能扩词、问 AI、语音、图片、右侧【检索文献】。关键词输入框**左下角**是轻量线性加号按钮（`.search-plus`，绝对定位在输入框内部左下角），点击唤起系统文件选择器多选 PDF；隐藏 input 为 `accept=".pdf" multiple`，输入框左侧留 `padding-left` 避免与加号重叠。
-- 结果统一放在检索卡片下方分区展示，靠细线分区不再各自套卡片：`.lit-results` → `.lit-result-section`（外部检索结果 / 本地上传结果）。外部检索结果保留表格、逐行勾选、批量栏（尝试下载 OA PDF / 已选 N 篇 / 加入）与逐条导入状态行；空态文案为「未检索到匹配文献，请更换关键词或检索条件重试」。本地上传结果逐文件展示文件名、进度条（`.lit-progress`）、新增/重复/失败状态与「仍然保留」。本地 PDF 改为**逐个文件**上传（`api.uploadPapers([file])`），这样每行能独立回写进度与状态。
-- 本地上传结果里的「直接分析本次的 N 篇」入口按上传结果单独计算（`uploadIds` / `uploadPdfReady`），在线导入结果用 `onlineIds` / `onlinePdfReady`；单篇走解读按钮、多篇给对比与研究空白，纯图标按钮沿用 `AnalysisActionButton`。
+- 前端：文献库合并为三个二级页面：`/papers`（文献导入）、`/papers/manage`（文献管理）、`/papers/dashboard`（数据看板，近 7/30 天真实事件与 AI 对话趋势，仅从账号菜单与个人资料页进入）。侧栏一级入口只有「文献导入」「我的文献」；旧的 `Papers.tsx`、`PaperSearch.tsx`、`Library.tsx`、`Search.tsx` 已删除，旧 URL 不再有路由。
+- 我的文献页（`/papers/manage`，`frontend/src/pages/LiteratureManage.tsx`）：整页按四个模块标签切换——我的文献 / 我的分组 / 我的收藏 / 回收站，标签后带实时计数（回收站计数不依赖是否访问过回收站模块，页面加载即读一次）。每个模块各自维护分页、搜索、视图与勾选状态（`ModuleState`），切换模块互不干扰；每页 10 篇（`PAGE_SIZE = 10`），分页用 `frontend/src/components/Pagination.tsx`（圆角页码、页码过多折叠为省略号、支持输入页码跳转）。
+- 列表 / 卡片两种视图：列表用 `frontend/src/components/PaperEntry.tsx`（勾选框 + 编号 + 标题两行 + 副信息 + 状态标签 + 行尾图标动作，失败项 `tone='error'` 标红）；卡片视图每行 3 列圆角卡（`.paper-grid .paper-card`，不与科研知识库页复用的 `.paper-cards` 冲突）。
+- 批量操作全部图标化（`.batch-groups`）：清除选择、题录视图切换、排序、智能分组、收藏、取消收藏、删除（红色）。分组侧栏样式 `.group-layout/.group-side/.group-content`；手动分组可手动增删文献，智能分组由规则自动归入、后端禁止手动增删（`POST /api/library/folders/{id}/papers` 返回 400「智能分组由规则自动归入，不支持手动添加文献」）。
+- 智能分组：规则由 `frontend/src/components/SmartGroupForm.tsx` 编辑（关键词、起始年等），存于 `folders.rule` 并带 `smart:true`；`GET /api/library/folders?kind=group` 返回 `smart` 与规则；列表内智能分组带「智能分组 · 按规则自动归入」标签。
+- 空状态用 `frontend/src/components/EmptyLibrary.tsx`（内联线性 SVG 插画：文件夹 / 论文卡片 / 白大褂助手）。
+- 文献导入页（`/papers`）版式：检索区收进一张大圆角浅米色卡片（`.lib-search-card`，圆角 `--radius-modal` 16px、极浅边框、柔和阴影、底色 `color-mix(--bg-sub, --paper)`）。第一行是检索字段下拉、关键词输入框、起始年 / 结束年、智能扩词；第二行是工具栏——**最左为「+」上传按钮**（唤起系统文件选择器多选 PDF，隐藏 input `accept=".pdf" multiple`），其后依次为问 AI、语音、图片，右侧为【检索文献】。输入框同时保留拖拽上传提示；旧的独立「本地文件」模块已删除。
+- 导入页结果统一在卡片下方一张「全部文献 共 XX 篇」列表中展示（客户端合并：检索命中 → 失败上传 → 库内文献，每页 10 篇，同样用 `Pagination`）。检索命中行标「仅题录 / 未入库」，行尾给「查看详情 / 加入文献库」；库内行按本次上传 / 导入结果标「新增 / 重复 / 补附件」；上传失败行单独成行、浅红底、动作为「重新上传 / 移除该条」。空态文案「未检索到匹配文献，请更换关键词或检索条件重试」；导入成功提示条为「导入成功，共 N 篇文献」并给「立即分析 / 稍后再说 / 不再提示」。
+- 导入成功提示条与「直接分析本次的 N 篇」入口按上传结果单独计算（`uploadIds` / `uploadPdfReady`），在线导入结果用 `onlineIds` / `onlinePdfReady`；单篇走解读按钮、多篇给对比与研究空白，纯图标按钮沿用 `AnalysisActionButton`。
 - 使用事件：`import`、`upload`、`ai_chat`、`ai_analysis`、`gap_saved`、`page_active`（浏览器可见时计时，每 30 秒上报）。看板不补造数字。
 - 三个分析入口（文献解读 / 对比所选 / 研究空白分析）：文案、图标、目标页集中在 `frontend/src/utils/analysisActions.ts`，按钮组件 `frontend/src/components/AnalysisActionButton.tsx` 只渲染图标（悬停显示「名称 · 将执行的动作」）。入口点击时带 `?doc=<id>&run=<编号>` 跳转，目标页（`/analysis/pdf`、`/analysis/compare`、`/gaps`）按 `run` 编号自动执行一次对应操作，编号去重避免开发模式双次执行；`run` 每次点击都不同，重复点击可重新触发。
 - 文献解读页（`/analysis/pdf`）：只加载入口携带的那一篇文献（`GET /api/papers/{id}`），下拉只列该文献并自动选中，末项为「+ 前往文献库导入新文献」（跳 `/papers`）；未携带文献时下拉置灰并提示「暂无选中文献，请先在文献管理页选择文献」。本页不上传文件；授权勾选（`localStorage: k04-interpret-authorized`）未确认时只提示，勾选后自动补跑精读。
