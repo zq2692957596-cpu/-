@@ -516,7 +516,7 @@ th:first-child, td:first-child { padding-left: 0; }
   .home { max-width: none; }
   /* 分类检索：字段下拉与输入框换行，工具栏按钮保持完整可见 */
   .lib-search-top { flex-wrap: wrap; }
-  .lib-search-top .search-field { flex: 1 1 100%; }
+  .lib-search-top .search-input-wrap { flex: 1 1 100%; }
   .lib-search-tools .search-submit { margin-left: auto; }
   /* 文献管理：筛选栏折叠后列表占满宽度 */
   .library-layout.filters-collapsed { grid-template-columns: minmax(0, 1fr); }
@@ -529,10 +529,15 @@ th:first-child, td:first-child { padding-left: 0; }
   .home-plus-btn, .home-search-btn { width: 34px; height: 34px; }
   /* 分类检索：字段与关键词各占一行，工具栏按钮完整可见 */
   .lib-search-top { flex-direction: column; align-items: stretch; }
-  .lib-search-top .search-field { flex: 1 1 auto; }
+  .lib-search-top .search-input-wrap { flex: 1 1 auto; }
   .lib-search-top .year-field { flex: 1 1 0; width: auto; }
   .lib-search-tools { gap: 2px; }
   .lib-search-tools .search-submit { margin-left: auto; }
+  /* 结果行在窄屏下改为两列，避免横向溢出 */
+  .lit-import-row { grid-template-columns: auto minmax(0, 1fr); }
+  .lit-import-row > .small { grid-column: 2; }
+  .lit-import-row > .lit-progress, .lit-import-row > .btn-light,
+  .lit-import-row > .analysis-action { grid-column: 2; justify-self: start; }
   /* 动态卡片操作区与详情面板在窄屏下不溢出 */
   .feed-actions { gap: 6px; }
   .feed-detail { width: 100vw; }
@@ -566,22 +571,6 @@ th:first-child, td:first-child { padding-left: 0; }
 .status-dot.ok { background: var(--indigo); }
 .status-dot.warn { background: var(--rose); }
 .status-dot.err { background: var(--danger); }
-.dropzone {
-  border: 1px dashed var(--line); padding: 26px 20px; text-align: center;
-  color: var(--text-soft); cursor: pointer;
-  background: color-mix(in srgb, var(--paper) 55%, transparent);
-}
-/* 拖入文件时：冰川浅蓝底 */
-.dropzone.over { border-color: var(--indigo); color: var(--text); background: var(--glacier); }
-.dropzone:focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
-.dropzone-plus {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 52px; height: 52px; margin-bottom: 10px;
-  border: 1px solid var(--line); border-radius: 50%; color: var(--indigo);
-}
-.dropzone.over .dropzone-plus { border-color: var(--indigo); background: var(--paper); }
-.dropzone-lead { margin: 0; font-size: 14px; color: var(--text); }
-.upload-list { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
 .batchbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border: 1px solid var(--line); padding: 7px 12px; background: var(--paper); margin: 10px 0; }
 .pager { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 12px; font-size: 12.5px; color: var(--text-soft); }
 .paper-detail input, .paper-detail textarea, .paper-detail select { width: 100%; }
@@ -624,35 +613,75 @@ th:first-child, td:first-child { padding-left: 0; }
 input[type="checkbox"], input[type="radio"] { width: auto; padding: 0; margin: 0; accent-color: var(--indigo); }
 
 /* ── 文献导入 ─────────────────────────────────── */
-.lit-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; align-items: start; }
-.session-list { display: flex; flex-direction: column; }
-.session-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1.3fr);
-  gap: 10px; align-items: baseline;
-  padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 12.8px;
+/* 检索区：一张大圆角浅米色卡片收拢全部检索控件。
+   圆角、边框、底色、阴影全部取全站变量，跟随配色方案切换。 */
+.lib-search-card {
+  position: relative;
+  display: flex; flex-direction: column; gap: 10px; align-items: stretch;
+  background: color-mix(in srgb, var(--bg-sub) 62%, var(--paper));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-modal);
+  padding: 16px 18px 14px;
+  margin-bottom: 18px;
+  box-shadow: 0 6px 20px rgba(38, 43, 68, 0.06);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
 }
-.session-row:last-child { border-bottom: none; }
-.session-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-search-card:focus-within { border-color: var(--indigo); }
+/* 拖入文件时：主色描边提示可上传 */
+.lib-search-card.over { border-color: var(--indigo); box-shadow: 0 6px 22px rgba(38, 43, 68, 0.10); }
+.lib-search-card select { width: auto; flex: 0 0 auto; }
+.lib-search-card .year-field { width: 84px; flex: 0 0 auto; }
 
-/* 文献导入页顶部检索条 */
-.lib-search { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: var(--paper); border: 1px solid var(--line); padding: 10px 12px; margin-bottom: 14px; }
-.lib-search select { width: auto; flex: 0 0 auto; }
-.lib-search .search-field { flex: 1 1 260px; width: auto; min-width: 0; }
-.lib-search .year-field { width: 84px; flex: 0 0 auto; }
+/* 关键词输入框与左下角加号按钮：按钮不占独立格位，贴在输入框内左下角 */
+.search-input-wrap { position: relative; flex: 1 1 260px; min-width: 0; display: flex; }
+.search-input-wrap .search-field { flex: 1 1 auto; width: auto; min-width: 0; padding-left: 32px; padding-right: 34px; }
+.search-plus {
+  position: absolute; left: 7px; bottom: 7px; z-index: 2;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; padding: 0;
+  border: 0; border-radius: var(--radius-tag);
+  background: transparent; color: var(--indigo); cursor: pointer;
+}
+.search-plus:hover:not(:disabled), .search-plus:focus-visible {
+  background: var(--lavender); color: var(--indigo); outline: none;
+}
 
-/* 分类检索：上层放字段与关键词，下层放工具栏与检索按钮 */
-.lib-search-stack { display: flex; flex-direction: column; gap: 8px; align-items: stretch; }
+/* 检索控件分层：上层放字段与关键词，下层放工具栏与检索按钮 */
 .lib-search-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.lib-search-tools { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; border-top: 1px solid var(--line); padding-top: 8px; }
+.lib-search-tools { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; border-top: 1px solid var(--line); padding-top: 10px; }
 .lib-search-tools .btn-light { padding: 4px 10px; font-size: 13px; }
 .lib-search-tools .search-submit { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; }
-.lib-tool-note { margin: 2px 0 0; }
+.lib-tool-note { margin: 0; }
 /* 问 AI 确认面板 */
 .lib-ask-ai { margin-bottom: 12px; }
 .lib-ask-ai-reply { white-space: pre-wrap; line-height: 1.75; }
-/* 导入页去掉 AI 侧栏后，单列铺满 */
-.lit-single { display: block; }
+
+/* 结果分区：检索卡片下方按「外部检索结果 / 本地上传结果」分区展示，靠细线分区不用卡片 */
+.lit-results { display: flex; flex-direction: column; gap: 26px; }
+.lit-result-section { border-top: 1px solid var(--line); padding-top: 14px; }
+.lit-section-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; margin-bottom: 8px; }
+.lit-section-head h3 { margin: 0; border: 0; padding: 0; }
+
+/* 导入与上传结果列表：轻量行，状态点 + 名称 + 说明 + 操作 */
+.lit-import-list { display: flex; flex-direction: column; margin-top: 8px; }
+.lit-import-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.4fr) auto auto;
+  gap: 10px; align-items: center;
+  padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 12.8px;
+}
+.lit-import-row:last-child { border-bottom: none; }
+.lit-import-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 上传解析中的进度条：底色取分隔线色，填充取主色 */
+.lit-progress { width: 96px; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; position: relative; }
+.lit-progress::after {
+  content: ''; position: absolute; inset: 0 auto 0 0; width: 40%;
+  background: var(--indigo); border-radius: 2px; animation: lit-progress-slide 1.1s ease-in-out infinite;
+}
+@keyframes lit-progress-slide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
+/* 分区底部的分析入口行 */
+.lit-analyze-bar { margin-top: 10px; gap: 6px; }
+
 .row-actions { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
 .library-table .row-actions { flex-wrap: nowrap; white-space: nowrap; }
 
@@ -740,12 +769,10 @@ a.btn-light { line-height: 1.5; }
 .metric-label { font-size: 11.5px; letter-spacing: 0.06em; color: var(--text-soft); }
 
 @media (max-width: 1100px) {
-  .lit-grid { grid-template-columns: 1fr; }
   .metric-grid { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 860px) {
   .metric-grid { grid-template-columns: 1fr; }
-  .session-row { grid-template-columns: auto minmax(0, 1fr); }
 }
 
 /* 表格操作列不换行、不被省略号截断 */
