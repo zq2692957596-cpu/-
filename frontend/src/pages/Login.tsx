@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, tokenStore } from '../services/api'
+import { refreshCurrentUser } from '../utils/currentUser'
 
 /** 本地账号登录 / 注册。默认部署可跳过，K04_REQUIRE_LOGIN=1 时写操作必须登录。 */
 export default function Login() {
@@ -21,6 +22,7 @@ export default function Login() {
       }
       const result = await api.login(username, password)
       tokenStore.set(result.token)
+      refreshCurrentUser()
       navigate('/')
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : '登录失败，请重试')

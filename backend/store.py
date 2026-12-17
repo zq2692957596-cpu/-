@@ -58,6 +58,10 @@ CREATE TABLE IF NOT EXISTS events (
     amount REAL DEFAULT 0, created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_events_kind_time ON events(kind, created_at);
+CREATE TABLE IF NOT EXISTS projects (
+    id TEXT PRIMARY KEY, name TEXT NOT NULL, memory_mode TEXT DEFAULT 'default',
+    created_at TEXT DEFAULT ''
+);
 """
 
 BASE_COLUMNS = (
@@ -149,6 +153,10 @@ def _migrate(connection: sqlite3.Connection) -> None:
     for name, column_type in {"created_at": "TEXT DEFAULT ''", **GAP_EXTRA_COLUMNS}.items():
         if name not in gap_columns:
             connection.execute(f"ALTER TABLE gaps ADD COLUMN {name} {column_type}")
+    # 智能分组规则列：手动分组该列为空字符串
+    group_columns = {row["name"] for row in connection.execute("PRAGMA table_info(groups)")}
+    if "rule" not in group_columns:
+        connection.execute("ALTER TABLE groups ADD COLUMN rule TEXT DEFAULT ''")
 
 
 def init() -> None:
@@ -244,6 +252,8 @@ def save_paper(document: Document) -> None:
             f"ON CONFLICT(id) DO UPDATE SET {updates}",
             tuple(values),
         )
+    # 文献入库后同步刷新智能分组归属
+    apply_smart_groups(document)
 
 
 def list_documents(include_deleted: bool = False) -> List[Document]:
@@ -352,7 +362,10 @@ def update_paper(doc_id: str, fields: Dict[str, Any]) -> Optional[Document]:
     values = list(fields.values()) + [doc_id]
     with connect() as connection:
         connection.execute(f"UPDATE documents SET {assignments} WHERE id=?", tuple(values))
-    return get_document(doc_id)
+    updated = get_document(doc_id)
+    if updated:
+        apply_smart_groups(updated)
+    return updated
 
 
 def set_starred(ids: Iterable[str], starred: bool) -> int:
@@ -642,50 +655,206 @@ def _folder_tables(kind: str) -> tuple:
     return FOLDER_TABLES[kind]
 
 
-def create_folder(kind: str, name: str) -> LibraryFolder:
+# ---------------------------------------------------------------------------
+# 智能分组：按规则自动归入文献
+# ---------------------------------------------------------------------------
+
+SMART_RULE_KEYS = ("keywords", "year_from", "year_to", "journal", "author", "analyzed")
+
+
+def normalize_smart_rule(rule: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """整理智能分组规则；条件全空时返回空字典，表示仍是手动分组。"""
+    if not rule or not isinstance(rule, dict):
+        return {}
+    keywords = rule.get("keywords") or []
+    if isinstance(keywords, str):
+        keywords = [part for part in keywords.replace("，", ",").split(",")]
+    keywords = [str(item).strip() for item in keywords if str(item).strip()]
+
+    def _int_or_none(value: Any) -> Optional[int]:
+        if value in (None, ""):
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    analyzed = str(rule.get("analyzed") or "any")
+    if analyzed not in {"any", "yes", "no"}:
+        analyzed = "any"
+    result: Dict[str, Any] = {
+        "keywords": keywords,
+        "year_from": _int_or_none(rule.get("year_from")),
+        "year_to": _int_or_none(rule.get("year_to")),
+        "journal": str(rule.get("journal") or "").strip(),
+        "author": str(rule.get("author") or "").strip(),
+        "analyzed": analyzed,
+    }
+    empty = (
+        not keywords and result["year_from"] is None and result["year_to"] is None
+        and not result["journal"] and not result["author"] and analyzed == "any"
+    )
+    return {} if empty else result
+
+
+def smart_rule_matches(document: Document, rule: Dict[str, Any]) -> bool:
+    """文献是否满足智能分组规则：所有已配置条件同时成立才算命中。"""
+    if not rule:
+        return False
+    keywords = [str(word).lower() for word in rule.get("keywords") or []]
+    if keywords:
+        haystack = " ".join([
+            document.title or "", document.abstract or "", document.journal or "",
+            " ".join(document.keywords or []), " ".join(document.authors or []),
+        ]).lower()
+        if not any(word in haystack for word in keywords):
+            return False
+    year_from = rule.get("year_from")
+    if year_from is not None and (document.year is None or document.year < int(year_from)):
+        return False
+    year_to = rule.get("year_to")
+    if year_to is not None and (document.year is None or document.year > int(year_to)):
+        return False
+    journal = str(rule.get("journal") or "").strip().lower()
+    if journal and journal not in (document.journal or "").lower():
+        return False
+    author = str(rule.get("author") or "").strip().lower()
+    if author and author not in " ".join(document.authors or []).lower():
+        return False
+    analyzed = rule.get("analyzed", "any")
+    done = document.ai_status == "已完成"
+    if analyzed == "yes" and not done:
+        return False
+    if analyzed == "no" and done:
+        return False
+    return True
+
+
+def smart_group_rules() -> List[tuple]:
+    """取出全部智能分组及其规则。"""
+    with connect() as connection:
+        rows = connection.execute(
+            "SELECT id, rule FROM groups WHERE COALESCE(rule,'')<>''"
+        ).fetchall()
+    return [(row["id"], _load(row["rule"], {})) for row in rows]
+
+
+def smart_group_doc_ids(folder_id: str) -> List[str]:
+    """智能分组当前命中的文献 id：实时按规则计算，不依赖成员表。"""
+    with connect() as connection:
+        row = connection.execute("SELECT rule FROM groups WHERE id=?", (folder_id,)).fetchone()
+    if not row:
+        return []
+    rule = _load(row["rule"], {})
+    if not rule:
+        return []
+    return [doc.id for doc in list_documents() if smart_rule_matches(doc, rule)]
+
+
+def apply_smart_groups(document: Document) -> None:
+    """文献入库或更新后刷新智能分组归属：命中则加入，不命中则移出。"""
+    rules = smart_group_rules()
+    if not rules:
+        return
+    stamp = now_iso()
+    with connect() as connection:
+        for folder_id, rule in rules:
+            matched = smart_rule_matches(document, rule)
+            exists = connection.execute(
+                "SELECT 1 FROM group_members WHERE group_id=? AND doc_id=?",
+                (folder_id, document.id),
+            ).fetchone()
+            if matched and not exists:
+                connection.execute(
+                    "INSERT OR IGNORE INTO group_members (group_id, doc_id, added_at) VALUES (?,?,?)",
+                    (folder_id, document.id, stamp),
+                )
+            elif not matched and exists:
+                connection.execute(
+                    "DELETE FROM group_members WHERE group_id=? AND doc_id=?",
+                    (folder_id, document.id),
+                )
+
+
+def is_smart_group(folder_id: str) -> bool:
+    """判断分组是否为智能分组（带规则）。"""
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT rule FROM groups WHERE id=?", (folder_id,)
+        ).fetchone()
+    return bool(row and _load(row["rule"], {}))
+
+
+def create_folder(kind: str, name: str, rule: Optional[Dict[str, Any]] = None) -> LibraryFolder:
     table, _, _ = _folder_tables(kind)
     name = (name or "").strip()
     if not name:
         raise ValueError("名称不能为空")
     folder_id = f"{'g' if kind == 'group' else 'c'}_{uuid4().hex[:10]}"
     stamp = now_iso()
+    smart_rule = normalize_smart_rule(rule) if kind == "group" and rule else {}
     with connect() as connection:
-        connection.execute(
-            f"INSERT INTO {table} (id, name, created_at) VALUES (?,?,?)",
-            (folder_id, name, stamp),
-        )
-    return LibraryFolder(id=folder_id, name=name, kind=kind, created_at=stamp, count=0)
+        if smart_rule:
+            connection.execute(
+                "INSERT INTO groups (id, name, created_at, rule) VALUES (?,?,?,?)",
+                (folder_id, name, stamp, _dump(smart_rule)),
+            )
+        else:
+            connection.execute(
+                f"INSERT INTO {table} (id, name, created_at) VALUES (?,?,?)",
+                (folder_id, name, stamp),
+            )
+    return LibraryFolder(id=folder_id, name=name, kind=kind, created_at=stamp, count=0,
+                         smart=bool(smart_rule), rule=smart_rule)
 
 
 def list_folders(kind: str) -> List[LibraryFolder]:
     table, members, doc_column = _folder_tables(kind)
+    rule_column = ", f.rule" if kind == "group" else ", '' AS rule"
     with connect() as connection:
         rows = connection.execute(
-            f"""SELECT f.id, f.name, f.created_at,
+            f"""SELECT f.id, f.name, f.created_at{rule_column},
                        (SELECT COUNT(*) FROM {members} m
                           JOIN documents d ON d.id = m.doc_id
                          WHERE m.{doc_column} = f.id AND COALESCE(d.deleted_at,'')='') AS count
                   FROM {table} f ORDER BY f.created_at ASC"""
         ).fetchall()
-    return [LibraryFolder(id=row["id"], name=row["name"], kind=kind,
-                          created_at=row["created_at"] or "", count=int(row["count"] or 0))
-            for row in rows]
+    folders: List[LibraryFolder] = []
+    for row in rows:
+        rule = _load(row["rule"], {}) if kind == "group" else {}
+        folders.append(LibraryFolder(
+            id=row["id"], name=row["name"], kind=kind,
+            created_at=row["created_at"] or "", count=int(row["count"] or 0),
+            smart=bool(rule), rule=rule))
+    if kind == "group":
+        # 智能分组的文献由规则实时计算，不依赖成员表
+        for folder in folders:
+            if folder.smart:
+                folder.count = len(smart_group_doc_ids(folder.id))
+    return folders
 
 
-def rename_folder(kind: str, folder_id: str, name: str) -> Optional[LibraryFolder]:
+def rename_folder(kind: str, folder_id: str, name: str,
+                  rule: Optional[Dict[str, Any]] = None) -> Optional[LibraryFolder]:
     table, _, _ = _folder_tables(kind)
     name = (name or "").strip()
     if not name:
         raise ValueError("名称不能为空")
+    smart_rule = normalize_smart_rule(rule) if kind == "group" and rule else None
     with connect() as connection:
         connection.execute(f"UPDATE {table} SET name=? WHERE id=?", (name, folder_id))
+        if smart_rule is not None:
+            connection.execute(f"UPDATE {table} SET rule=? WHERE id=?", (_dump(smart_rule), folder_id))
+        columns = "id, name, created_at" + (", rule" if kind == "group" else "")
         row = connection.execute(
-            f"SELECT id, name, created_at FROM {table} WHERE id=?", (folder_id,)
+            f"SELECT {columns} FROM {table} WHERE id=?", (folder_id,)
         ).fetchone()
     if not row:
         return None
+    rule_value = _load(row["rule"], {}) if kind == "group" and "rule" in row.keys() else {}
     return LibraryFolder(id=row["id"], name=row["name"], kind=kind,
-                         created_at=row["created_at"] or "")
+                         created_at=row["created_at"] or "",
+                         smart=bool(rule_value), rule=rule_value)
 
 
 def delete_folder(kind: str, folder_id: str) -> bool:
@@ -704,6 +873,8 @@ def add_folder_docs(kind: str, folder_id: str, ids: Iterable[str]) -> int:
     ids = [doc_id for doc_id in ids if doc_id]
     if not ids:
         return 0
+    if kind == "group" and is_smart_group(folder_id):
+        raise ValueError("智能分组由规则自动归入，不支持手动添加文献")
     stamp = now_iso()
     added = 0
     with connect() as connection:
@@ -726,6 +897,8 @@ def remove_folder_docs(kind: str, folder_id: str, ids: Iterable[str]) -> int:
     ids = [doc_id for doc_id in ids if doc_id]
     if not ids:
         return 0
+    if kind == "group" and is_smart_group(folder_id):
+        raise ValueError("智能分组由规则自动归入，不支持手动移除文献")
     marks = ",".join("?" * len(ids))
     with connect() as connection:
         cursor = connection.execute(
@@ -738,6 +911,8 @@ def remove_folder_docs(kind: str, folder_id: str, ids: Iterable[str]) -> int:
 
 def list_folder_doc_ids(kind: str, folder_id: str) -> List[str]:
     _, members, doc_column = _folder_tables(kind)
+    if kind == "group" and is_smart_group(folder_id):
+        return smart_group_doc_ids(folder_id)
     with connect() as connection:
         rows = connection.execute(
             f"SELECT doc_id FROM {members} WHERE {doc_column}=? ORDER BY added_at ASC",
@@ -765,6 +940,54 @@ def membership_map() -> Dict[str, Dict[str, List[Dict[str, str]]]]:
             item = result.setdefault(row["doc_id"], {"groups": [], "collections": []})
             item["collections"].append({"id": row["id"], "name": row["name"]})
     return result
+
+
+# ---------------------------------------------------------------------------
+# 项目：把聊天、文件与自定义指令集中保存的工作区
+# ---------------------------------------------------------------------------
+
+PROJECT_MEMORY_MODES = ("default", "project_only")
+
+
+def list_projects() -> List[Dict[str, Any]]:
+    """项目列表，按创建时间倒序。"""
+    with connect() as connection:
+        rows = connection.execute(
+            "SELECT id, name, memory_mode, created_at FROM projects ORDER BY created_at DESC, id DESC"
+        ).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "name": row["name"],
+            "memory_mode": row["memory_mode"] or "default",
+            "created_at": row["created_at"] or "",
+        }
+        for row in rows
+    ]
+
+
+def create_project(name: str, memory_mode: str = "default") -> Dict[str, Any]:
+    """新建项目；记忆模式只接受 default（默认记忆）与 project_only（仅限项目的记忆）。"""
+    name = (name or "").strip()
+    if not name:
+        raise ValueError("项目名称不能为空")
+    mode = (memory_mode or "default").strip()
+    if mode not in PROJECT_MEMORY_MODES:
+        raise ValueError(f"未知的记忆模式：{memory_mode}")
+    project_id = f"p_{uuid4().hex[:10]}"
+    stamp = now_iso()
+    with connect() as connection:
+        connection.execute(
+            "INSERT INTO projects (id, name, memory_mode, created_at) VALUES (?,?,?,?)",
+            (project_id, name, mode, stamp),
+        )
+    return {"id": project_id, "name": name, "memory_mode": mode, "created_at": stamp}
+
+
+def delete_project(project_id: str) -> bool:
+    with connect() as connection:
+        cursor = connection.execute("DELETE FROM projects WHERE id=?", (project_id,))
+    return cursor.rowcount > 0
 
 
 # ---------------------------------------------------------------------------

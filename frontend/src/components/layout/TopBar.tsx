@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { PanelLeftOpen, Search } from 'lucide-react'
 
 const themes: Record<string, string> = { a: '暖灰', b: '薰衣草', c: '灰紫' }
@@ -10,11 +10,13 @@ export default function TopBar({ collapsed, expand, onSearch }: {
   onSearch: () => void
 }) {
   const navigate = useNavigate()
+  // HashRouter 下 window.location.pathname 恒为 "/"，换主题时用路由里的真实路径，避免跳回首页
+  const { pathname, search } = useLocation()
   const theme = localStorage.getItem('k04-theme') || 'a'
   const changeTheme = (value: string) => {
     localStorage.setItem('k04-theme', value)
     document.documentElement.dataset.theme = value
-    navigate(location.pathname + location.search)
+    navigate(pathname + search)
   }
   return <header className="topbar">
     <div className="row">

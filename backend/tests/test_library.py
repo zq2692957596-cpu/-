@@ -48,7 +48,7 @@ class LibraryTestBase(unittest.TestCase):
     def setUp(self) -> None:
         with store.connect() as connection:
             for table in ("documents", "topics", "gaps", "groups", "group_members",
-                          "collections", "collection_members", "events"):
+                          "collections", "collection_members", "events", "projects"):
                 connection.execute(f"DELETE FROM {table}")
         papers.ensure_dir()
         self.client = TestClient(app_module.app)
@@ -170,6 +170,73 @@ class FolderTest(LibraryTestBase):
         self.assertEqual(self.client.get("/api/library/folders", params={"kind": "star"}).status_code, 400)
         self.assertEqual(self.client.post("/api/library/folders",
                                           json={"kind": "star", "name": "x"}).status_code, 400)
+
+    def test_smart_group_matches_rules_and_blocks_manual_edits(self) -> None:
+        store.save_paper(Document(id="d1", title="织物基柔性应变传感器耐洗性研究",
+                                  abstract="水洗后性能漂移", keywords=["耐洗性"], year=2023,
+                                  journal="Textile Research Journal"))
+        store.save_paper(Document(id="d2", title="碳纤维预浸料成型工艺", abstract="高温固化",
+                                  keywords=["碳纤维"], year=2021, journal="Composites Part B"))
+        store.save_paper(Document(id="d3", title="柔性传感器耐洗性对比", abstract="对比实验",
+                                  keywords=["耐洗性"], year=2020, journal="Textile Research Journal"))
+
+        created = self.client.post("/api/library/folders", json={
+            "kind": "group", "name": "耐洗性智能分组",
+            "rule": {"keywords": ["耐洗性"], "journal": "Textile Research Journal",
+                     "year_from": 2022, "analyzed": "any"},
+        })
+        self.assertEqual(created.status_code, 200)
+        folder = created.json()
+        self.assertTrue(folder["smart"])
+        self.assertEqual(folder["rule"]["keywords"], ["耐洗性"])
+
+        # 规则命中的文献自动归入，未命中的不归入
+        listed = self.client.get(f"/api/library/folders/group/{folder['id']}/papers").json()
+        self.assertEqual([item["id"] for item in listed["items"]], ["d1"])
+        folders = self.client.get("/api/library/folders", params={"kind": "group"}).json()
+        self.assertEqual(folders["items"][0]["count"], 1)
+
+        # 智能分组不支持手动增删
+        added = self.client.post(f"/api/library/folders/group/{folder['id']}/papers",
+                                 json={"ids": ["d2"]})
+        self.assertEqual(added.status_code, 400)
+        removed = self.client.post(f"/api/library/folders/group/{folder['id']}/papers/remove",
+                                   json={"ids": ["d1"]})
+        self.assertEqual(removed.status_code, 400)
+
+        # 文献更新后归属自动刷新
+        store.update_paper("d2", {"title": "织物基耐洗性补充研究", "keywords": '["耐洗性"]',
+                                  "journal": "Textile Research Journal", "year": 2023})
+        store.update_paper("d1", {"journal": "其他期刊"})
+        listed = self.client.get(f"/api/library/folders/group/{folder['id']}/papers").json()
+        self.assertIn("d2", [item["id"] for item in listed["items"]])
+        self.assertNotIn("d1", [item["id"] for item in listed["items"]])
+
+    def test_smart_group_rule_can_be_updated(self) -> None:
+        store.save_paper(Document(id="d1", title="织物基柔性应变传感器", year=2024))
+        store.save_paper(Document(id="d2", title="碳纤维复合材料", year=2024))
+        folder = self.client.post("/api/library/folders", json={
+            "kind": "group", "name": "智能分组", "rule": {"keywords": ["传感器"]},
+        }).json()
+        self.assertEqual(self.client.get(f"/api/library/folders/group/{folder['id']}/papers")
+                         .json()["total"], 1)
+
+        updated = self.client.patch(f"/api/library/folders/group/{folder['id']}",
+                                   json={"name": "智能分组", "rule": {"keywords": ["碳纤维"]}})
+        self.assertEqual(updated.status_code, 200)
+        self.assertTrue(updated.json()["smart"])
+        listed = self.client.get(f"/api/library/folders/group/{folder['id']}/papers").json()
+        self.assertEqual([item["id"] for item in listed["items"]], ["d2"])
+
+    def test_empty_rule_group_stays_manual(self) -> None:
+        created = self.client.post("/api/library/folders", json={
+            "kind": "group", "name": "手动分组", "rule": {"keywords": []},
+        })
+        self.assertFalse(created.json()["smart"])
+        store.save_paper(Document(id="d1", title="文献"))
+        self.client.post(f"/api/library/folders/group/{created.json()['id']}/papers",
+                         json={"ids": ["d1"]})
+        self.assertEqual(store.list_folder_doc_ids("group", created.json()["id"]), ["d1"])
 
     def test_trashed_document_not_counted_but_restored_again(self) -> None:
         store.save_paper(_make_document("d1", "文献一"))
@@ -306,6 +373,40 @@ class StarTest(LibraryTestBase):
         store.update_paper("d1", {"ai_status": "已完成"})
         summary = self.client.get("/api/analytics/summary").json()
         self.assertEqual(summary["totals"]["documents_analyzed"], 1)
+
+
+class ProjectTest(LibraryTestBase):
+    """项目：创建、列表、记忆模式与删除。"""
+
+    def test_create_project_defaults_to_shared_memory(self) -> None:
+        response = self.client.post("/api/projects", json={"name": "耐洗性调研"})
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["name"], "耐洗性调研")
+        self.assertEqual(payload["memory_mode"], "default")
+        self.assertTrue(payload["id"])
+
+    def test_project_only_memory_mode_is_kept(self) -> None:
+        response = self.client.post(
+            "/api/projects", json={"name": "内部项目", "memory_mode": "project_only"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["memory_mode"], "project_only")
+
+    def test_blank_name_and_unknown_memory_mode_are_rejected(self) -> None:
+        self.assertEqual(self.client.post("/api/projects", json={"name": "  "}).status_code, 400)
+        self.assertEqual(
+            self.client.post("/api/projects",
+                             json={"name": "x", "memory_mode": "cloud"}).status_code, 400)
+
+    def test_list_and_delete_project(self) -> None:
+        created = self.client.post("/api/projects", json={"name": "项目一"}).json()
+        items = self.client.get("/api/projects").json()["items"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["id"], created["id"])
+
+        self.assertEqual(self.client.delete(f"/api/projects/{created['id']}").status_code, 200)
+        self.assertEqual(self.client.get("/api/projects").json()["items"], [])
+        self.assertEqual(self.client.delete(f"/api/projects/{created['id']}").status_code, 404)
 
 
 if __name__ == "__main__":

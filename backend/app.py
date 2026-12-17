@@ -175,10 +175,18 @@ class BatchDeleteRequest(BaseModel):
 class FolderRequest(BaseModel):
     kind: str = "group"
     name: str = ""
+    """智能分组匹配规则：关键词、年份、期刊、作者、是否已分析；为空表示手动分组。"""
+    rule: Dict[str, Any] = Field(default_factory=dict)
 
 
 class FolderPaperRequest(BaseModel):
     ids: List[str] = Field(default_factory=list)
+
+
+class ProjectRequest(BaseModel):
+    """新建项目：名称与记忆模式。"""
+    name: str = ""
+    memory_mode: str = "default"
 
 
 class TrashRequest(BaseModel):
@@ -679,6 +687,31 @@ def batch_delete_papers(request: BatchDeleteRequest) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# 项目：把聊天、文件与自定义指令集中保存的工作区
+# ---------------------------------------------------------------------------
+
+
+@app.get("/api/projects")
+def list_projects() -> Dict[str, Any]:
+    return {"items": store.list_projects()}
+
+
+@app.post("/api/projects")
+def create_project(request: ProjectRequest) -> Dict[str, Any]:
+    try:
+        return store.create_project(request.name, request.memory_mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/projects/{project_id}")
+def delete_project(project_id: str) -> Dict[str, Any]:
+    if not store.delete_project(project_id):
+        raise HTTPException(status_code=404, detail="项目不存在")
+    return {"deleted": 1}
+
+
+# ---------------------------------------------------------------------------
 # 文献库：分组 / 收藏夹 / 回收站
 # ---------------------------------------------------------------------------
 
@@ -689,13 +722,21 @@ def list_library_folders(kind: str = "group") -> Dict[str, Any]:
     return {"kind": kind, "items": [folder.model_dump() for folder in store.list_folders(kind)]}
 
 
+def _reapply_smart_groups() -> None:
+    """智能分组规则变更后，按规则重算全库归属。"""
+    for document in store.list_documents():
+        store.apply_smart_groups(document)
+
+
 @app.post("/api/library/folders")
 def create_library_folder(request: FolderRequest) -> Dict[str, Any]:
     _folder_kind(request.kind)
     try:
-        folder = store.create_folder(request.kind, request.name)
+        folder = store.create_folder(request.kind, request.name, request.rule)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if folder.smart:
+        _reapply_smart_groups()
     return folder.model_dump()
 
 
@@ -703,11 +744,13 @@ def create_library_folder(request: FolderRequest) -> Dict[str, Any]:
 def rename_library_folder(kind: str, folder_id: str, request: FolderRequest) -> Dict[str, Any]:
     _folder_kind(kind)
     try:
-        folder = store.rename_folder(kind, folder_id, request.name)
+        folder = store.rename_folder(kind, folder_id, request.name, request.rule or None)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not folder:
         raise HTTPException(status_code=404, detail="分组不存在")
+    if kind == "group" and folder.smart:
+        _reapply_smart_groups()
     return folder.model_dump()
 
 
@@ -733,7 +776,10 @@ def add_folder_papers(kind: str, folder_id: str, request: FolderPaperRequest) ->
     _folder_kind(kind)
     if not request.ids:
         raise HTTPException(status_code=400, detail="请先选择文献")
-    added = store.add_folder_docs(kind, folder_id, request.ids)
+    try:
+        added = store.add_folder_docs(kind, folder_id, request.ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"added": added}
 
 
@@ -742,7 +788,11 @@ def remove_folder_papers(kind: str, folder_id: str, request: FolderPaperRequest)
     _folder_kind(kind)
     if not request.ids:
         raise HTTPException(status_code=400, detail="请先选择文献")
-    return {"removed": store.remove_folder_docs(kind, folder_id, request.ids)}
+    try:
+        removed = store.remove_folder_docs(kind, folder_id, request.ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"removed": removed}
 
 
 @app.get("/api/library/trash")

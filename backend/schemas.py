@@ -105,6 +105,9 @@ class LibraryFolder(BaseModel):
     kind: str = "group"
     created_at: str = ""
     count: int = 0
+    """智能分组：带匹配规则，文献满足规则自动归入，不支持手动增删。"""
+    smart: bool = False
+    rule: Dict[str, Any] = Field(default_factory=dict)
 
 
 class GraphNode(BaseModel):

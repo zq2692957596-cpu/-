@@ -146,11 +146,33 @@ export interface LibraryFolder {
   kind: 'group' | 'collection'
   created_at: string
   count: number
+  /** 智能分组：带匹配规则，文献满足规则自动归入，不支持手动增删 */
+  smart?: boolean
+  rule?: Partial<SmartRuleFields>
+}
+
+/** 智能分组匹配规则字段 */
+export interface SmartRuleFields {
+  keywords: string[]
+  year_from: number | null
+  year_to: number | null
+  journal: string
+  author: string
+  analyzed: 'any' | 'yes' | 'no'
 }
 
 export interface FolderListResponse {
   kind: string
   items: LibraryFolder[]
+}
+
+/** 项目：把聊天、文件与自定义指令集中保存的工作区。 */
+export interface Project {
+  id: string
+  name: string
+  /** default 默认记忆（可跨聊天共享）；project_only 仅限项目的记忆 */
+  memory_mode: 'default' | 'project_only'
+  created_at: string
 }
 
 export interface TrashPaper extends Paper {

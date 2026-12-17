@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { api, tokenStore, type AuthUser } from '../services/api'
 import { dashboard } from '../components/layout/navigation'
+import { clearCurrentUser, refreshCurrentUser } from '../utils/currentUser'
 import { importHintDisabled, setImportHintDisabled } from '../utils/importHint'
 
 export default function Profile() {
@@ -23,6 +24,7 @@ export default function Profile() {
     try {
       const updated = await api.updateProfile(displayName)
       setUser(updated); setMessage('已保存')
+      refreshCurrentUser()
     } catch (exc) {
       setMessage(exc instanceof Error ? exc.message : '保存失败')
     } finally { setBusy(false) }
@@ -30,7 +32,7 @@ export default function Profile() {
 
   const logout = async () => {
     try { await api.logout() } catch { /* 本地令牌始终清除 */ }
-    tokenStore.clear(); navigate('/login')
+    tokenStore.clear(); clearCurrentUser(); navigate('/login')
   }
 
   const toggleHint = (off: boolean) => {

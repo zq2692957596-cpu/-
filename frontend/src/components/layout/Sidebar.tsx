@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
-import { ChevronDown, LogOut, PanelLeftClose, Search, UserRound } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ChevronDown, LogOut, PanelLeftClose, Search } from 'lucide-react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { accountMenu, groups, home, HomeIcon, topLinks } from './navigation'
+import ProjectSection from './ProjectSection'
+import { clearCurrentUser, displayNameOf, initialsOf, useCurrentUser } from '../../utils/currentUser'
 
 export default function Sidebar({ collapsed, expand, collapse, onSearch }: {
   collapsed: boolean
@@ -14,10 +16,30 @@ export default function Sidebar({ collapsed, expand, collapse, onSearch }: {
   const current = groups.find(group => group.pages.some(page => page.path === pathname))?.label
   const [opened, setOpened] = useState<string[]>(() => current ? [current] : [])
   const [accountOpen, setAccountOpen] = useState(false)
+  const accountRef = useRef<HTMLDivElement>(null)
+  const user = useCurrentUser()
+  const accountName = displayNameOf(user)
+  const accountInitials = initialsOf(user, accountName)
 
   useEffect(() => {
     if (current) setOpened(open => open.includes(current) ? open : [...open, current])
   }, [pathname, current])
+
+  // 切换页面后收起账号面板；点击面板外也收起
+  useEffect(() => { setAccountOpen(false) }, [pathname])
+  useEffect(() => {
+    if (!accountOpen) return
+    const onPointer = (event: MouseEvent) => {
+      if (accountRef.current && !accountRef.current.contains(event.target as Node)) setAccountOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') setAccountOpen(false) }
+    document.addEventListener('mousedown', onPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [accountOpen])
 
   return <aside className="sidebar">
     <div className="brand">
@@ -67,22 +89,37 @@ export default function Sidebar({ collapsed, expand, collapse, onSearch }: {
       })}
     </nav>
 
-    {/* 账号入口固定在侧栏底部，点击向上弹出菜单 */}
-    <div className="account-menu">
+    {/* 项目模块：位于一级导航下方，收起时只占一行 */}
+    <ProjectSection />
+
+    {/* 个人账号入口固定在侧栏底部：收起态是头像 + 姓名 + 会员标识的平铺一行，点击向上弹出菜单 */}
+    <div className="account-menu" ref={accountRef}>
       {accountOpen && <div className="account-popup" role="menu">
-        {accountMenu.map((item, index) => <NavLink key={`${item.path}-${index}`} to={item.path}
-          role="menuitem" className="account-item" onClick={() => setAccountOpen(false)}>
-          <item.icon size={15} />{item.label}
+        <div className="account-head">
+          <span className="account-avatar" aria-hidden>{accountInitials}</span>
+          <span className="account-meta">
+            <span className="account-name">{accountName}</span>
+            <span className="account-plan">Plus</span>
+          </span>
+        </div>
+        <div className="account-sep" />
+        {accountMenu.map(item => <NavLink key={item.path} to={item.path}
+          role="menuitem" className="account-item">
+          <item.icon size={15} /><span>{item.label}</span>
         </NavLink>)}
         <button type="button" role="menuitem" className="account-item"
-          onClick={() => { setAccountOpen(false); navigate('/login') }}>
-          <LogOut size={15} />退出登录
+          onClick={() => { setAccountOpen(false); clearCurrentUser(); navigate('/login') }}>
+          <LogOut size={15} /><span>退出登录</span>
         </button>
       </div>}
-      <button type="button" className="workspace-menu account-trigger" aria-label="个人账号"
+      <button type="button" className="account-trigger" aria-label="个人账号"
         aria-expanded={accountOpen} title="个人账号"
         onClick={() => setAccountOpen(open => !open)}>
-        <UserRound size={17} /><span className="label">个人账号</span>
+        <span className="account-avatar" aria-hidden>{accountInitials}</span>
+        <span className="account-meta">
+          <span className="account-name">{accountName}</span>
+          <span className="account-plan">Plus</span>
+        </span>
         <ChevronDown size={15} className={accountOpen ? 'expanded' : ''} />
       </button>
     </div>

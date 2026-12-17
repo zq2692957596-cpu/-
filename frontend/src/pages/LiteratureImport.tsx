@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
-  ChevronDown, ChevronLeft, ChevronRight, FileInput, Image as ImageIcon, Mic, Plus, Search, Sparkles,
+  ArrowUpDown, BookOpenText, Download, FilePlus2, FileText, FolderPlus, Image as ImageIcon,
+  LayoutGrid, LayoutList, Mic, Plus, RotateCcw, Search, Sparkles, Star, StarOff, Trash2, Wand2, X,
 } from 'lucide-react'
 import { api } from '../services/api'
 import { AnalysisActionButton } from '../components/AnalysisActionButton'
 import ImportSuccessToast, { type ImportBatch } from '../components/ImportSuccessToast'
+import Pagination from '../components/Pagination'
+import PaperEntry from '../components/PaperEntry'
+import SmartGroupForm, { emptySmartRule } from '../components/SmartGroupForm'
+import type { SmartRule } from '../components/SmartGroupForm'
 import { isImeEnter } from '../utils/ime'
-import type { AiStatus, PaperSearchResponse, PaperSearchResult } from '../types'
+import type { AiStatus, LibraryFolder, Paper, PaperSearchResponse, PaperSearchResult } from '../types'
 
 /** 检索字段：可用字段真正按该字段查询，不可用字段置灰并写明原因。 */
 const FIELD_OPTIONS: { value: string; label: string; enabled: boolean; reason?: string }[] = [
@@ -39,13 +45,20 @@ const PLACEHOLDERS: Record<string, string> = {
   doi: '输入 DOI，例如 10.1016/j.carbpol.2023.120xxx',
 }
 
-const resultKey = (item: PaperSearchResult) =>
-  item.doi || item.external_id || `${item.title}-${item.year ?? ''}`
-
-/** 上传列表每页展示的条数 */
-const PAGE_SIZE = 5
+/** 「全部文献」列表每页展示的篇数 */
+const PAGE_SIZE = 10
 /** 导入成功提示的合并窗口：窗口内的新导入累加进同一批次 */
 const MERGE_WINDOW_MS = 3000
+
+const SORT_OPTIONS: [string, string][] = [
+  ['created_desc', '导入时间：新→旧'],
+  ['created_asc', '导入时间：旧→新'],
+  ['year_desc', '年份：新→旧'],
+  ['year_asc', '年份：旧→新'],
+]
+
+const resultKey = (item: PaperSearchResult) =>
+  item.doi || item.external_id || `${item.title}-${item.year ?? ''}`
 
 /** 本地上传条目：文件名 + 处理状态 + 进度。 */
 interface UploadRow {
@@ -60,11 +73,35 @@ interface UploadRow {
   hasPdf?: boolean
 }
 
-const statusTone = (status: string) =>
-  status === 'created' ? 'ok' : status === 'attached' ? 'warn' : status === 'duplicate' ? 'warn' : 'err'
+/**
+ * 「全部文献」列表条目：本地 PDF、在线检索结果与库内文献统一在一处展示，
+ * 用状态标签区分来源与处理结果。
+ */
+type ListRow =
+  | { kind: 'search'; key: string; result: PaperSearchResult }
+  | { kind: 'failed'; key: string; upload: UploadRow }
+  | { kind: 'doc'; key: string; paper: Paper; marker: string }
+
+type DrawerState =
+  | { kind: 'doc'; paper: Paper }
+  | { kind: 'search'; result: PaperSearchResult }
+  | null
 
 const statusLabel = (status: string) =>
   status === 'created' ? '新增' : status === 'attached' ? '补附件' : status === 'duplicate' ? '重复' : '失败'
+
+/** 库内文献的附件状态标签：仅题录 / 未上传 / 已上传。 */
+const pdfLabel = (paper: Paper) => {
+  if (paper.pdf_path) return paper.parse_status === '未提取到文本' ? '未提取到文本' : '已上传'
+  return paper.parse_status === '仅题录' ? '仅题录' : '未上传'
+}
+
+/** 库内文献的分析状态标签：未分析 / 已分析。 */
+const aiLabel = (paper: Paper) => (paper.ai_status === '已完成' ? '已分析' : '未分析')
+
+const metaLine = (authors: string[], year: number | null, journal: string, doi: string) =>
+  [authors.slice(0, 3).join('；') || '作者未知', year ? String(year) : '年份未知',
+    journal || '期刊未知', doi || '无 DOI'].join(' · ')
 
 export default function LiteratureImport() {
   const [params] = useSearchParams()
@@ -74,20 +111,31 @@ export default function LiteratureImport() {
   const [yearTo, setYearTo] = useState('')
   const [response, setResponse] = useState<PaperSearchResponse | null>(null)
   const [searched, setSearched] = useState(false)
-  const [selected, setSelected] = useState<Set<string>>(new Set())
   const [downloadPdf, setDownloadPdf] = useState(true)
   const [ai, setAi] = useState<AiStatus | null>(null)
   const [hint, setHint] = useState('')
   const [lastQuery, setLastQuery] = useState<{ text: string; label: string } | null>(null)
   const [uploads, setUploads] = useState<UploadRow[]>([])
-  const [uploadPage, setUploadPage] = useState(1)
-  const [uploadCollapsed, setUploadCollapsed] = useState(false)
-  const [uploadSelected, setUploadSelected] = useState<Set<string>>(new Set())
+  const [library, setLibrary] = useState<Paper[]>([])
+  const [total, setTotal] = useState<number | null>(null)
+  const [groups, setGroups] = useState<LibraryFolder[]>([])
+  const [collections, setCollections] = useState<LibraryFolder[]>([])
+  const [page, setPage] = useState(1)
+  const [view, setView] = useState<'list' | 'card'>('list')
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [showMeta, setShowMeta] = useState(true)
+  const [sort, setSort] = useState('created_desc')
+  const [targetGroup, setTargetGroup] = useState('')
+  const [targetCollection, setTargetCollection] = useState('')
+  const [newGroup, setNewGroup] = useState('')
+  const [newCollection, setNewCollection] = useState('')
+  const [creatingFolder, setCreatingFolder] = useState<'' | 'group' | 'collection'>('')
+  const [smartDraft, setSmartDraft] = useState<{ id?: string; name: string; rule: SmartRule } | null>(null)
+  const [detail, setDetail] = useState<DrawerState>(null)
   const [dragOver, setDragOver] = useState(false)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
-  const [total, setTotal] = useState<number | null>(null)
   const [toolNote, setToolNote] = useState('')
   const [askAi, setAskAi] = useState<{ draft: string; reply: string; busy: boolean; sent: boolean } | null>(null)
   const [speaking, setSpeaking] = useState(false)
@@ -100,10 +148,37 @@ export default function LiteratureImport() {
   const mergeTimer = useRef<number | null>(null)
   const pendingIds = useRef<string[]>([])
 
+  /** 读取文献库全部条目：本地应用库量不大，按 100 条一页循环取全，交给前端统一分页。 */
+  const fetchLibrary = useCallback(async () => {
+    try {
+      const collected: Paper[] = []
+      let current = 1
+      let totalItems = 0
+      for (;;) {
+        const result = await api.papers({ page: current, page_size: 100 })
+        collected.push(...result.items)
+        totalItems = result.total
+        if (collected.length >= totalItems || result.items.length === 0 || current >= 50) break
+        current += 1
+      }
+      setLibrary(collected)
+      setTotal(totalItems)
+    } catch { /* 读取失败不阻塞页面 */ }
+  }, [])
+
+  const fetchFolders = useCallback(async () => {
+    try {
+      const [groupList, collectionList] = await Promise.all([api.folders('group'), api.folders('collection')])
+      setGroups(groupList.items)
+      setCollections(collectionList.items)
+    } catch { /* 分组读取失败不阻塞列表 */ }
+  }, [])
+
   useEffect(() => {
     api.aiStatus().then(setAi).catch(() => setAi(null))
-    api.papers({ page_size: 1 }).then(result => setTotal(result.total)).catch(() => setTotal(null))
-  }, [])
+    void fetchLibrary()
+    void fetchFolders()
+  }, [fetchLibrary, fetchFolders])
 
   useEffect(() => {
     const initial = params.get('q')
@@ -120,10 +195,6 @@ export default function LiteratureImport() {
       }
     }
   }, [params])
-
-  const refreshTotal = () => {
-    api.papers({ page_size: 1 }).then(result => setTotal(result.total)).catch(() => setTotal(null))
-  }
 
   /** 记录一次导入成功：在合并窗口内累加，窗口结束才弹出引导提示。 */
   const recordImported = useCallback((docIds: string[]) => {
@@ -147,20 +218,20 @@ export default function LiteratureImport() {
       setError('该检索字段暂未接通，请选择可用字段')
       return
     }
-    setBusy('search'); setError(''); setMessage(''); setSelected(new Set())
+    setBusy('search'); setError(''); setMessage(''); setSelected(new Set()); setPage(1)
     setLastQuery({ text: keyword, label: ENABLED_FIELDS.find(option => option.value === type)?.label || type })
     try {
       const payload = await api.searchPapers({
         query_type: type,
         query: keyword,
         page: 1,
-        page_size: 10,
+        page_size: 20,
         year_from: yearFrom ? Number(yearFrom) : null,
         year_to: yearTo ? Number(yearTo) : null,
         allow_ai_expand: true,
       })
       setResponse(payload)
-      // 检索结果区只在用户执行检索后出现
+      // 外部检索结果只在用户执行检索后进入下方列表
       setSearched(true)
     } catch (exc) {
       setResponse(null)
@@ -236,20 +307,22 @@ export default function LiteratureImport() {
   const pickImage = () => imageRef.current?.click()
 
   const results = response?.results || []
-  const selectedResults = results.filter(item => selected.has(resultKey(item)))
 
-  const importSelected = async () => {
-    if (!selectedResults.length) return
+  /** 把检索命中的文献加入文献库。 */
+  const importHits = async (hits: PaperSearchResult[]) => {
+    if (!hits.length) return
     setBusy('import'); setError(''); setMessage('')
     try {
-      const outcome = await api.importPapers(selectedResults, downloadPdf)
+      const outcome = await api.importPapers(hits, downloadPdf)
       const created: string[] = []
-      const rows = (outcome.results || []).map((item: any, index: number) => {
+      const failed: string[] = []
+      const rows: UploadRow[] = (outcome.results || []).map((item: any, index: number) => {
         const docId = item.document?.id || item.duplicate_of?.id || ''
         if (item.status === 'created' && docId) created.push(docId)
+        if (item.status === 'error') failed.push(item.message || '导入失败')
         return {
-          key: `${docId || item.title || index}-${Date.now()}-${index}`,
-          name: item.document?.title || item.title || selectedResults[index]?.title || '未命名文献',
+          key: `online-${docId || item.title || index}-${Date.now()}-${index}`,
+          name: item.document?.title || item.title || hits[index]?.title || '未命名文献',
           phase: 'done' as const,
           status: item.status || 'error',
           message: item.status === 'duplicate'
@@ -265,10 +338,12 @@ export default function LiteratureImport() {
       const duplicates = (outcome.duplicates as number) || 0
       setMessage(`导入完成：新增 ${created.length} 篇，重复 ${duplicates} 篇`)
       if (outcome.errors?.length) setError(outcome.errors.join('；'))
+      if (failed.length) setError(failed.join('；'))
       // 在线导入的成功篇进入合并窗口，与本地上传共享同一批次提示
       recordImported(created)
       setSelected(new Set())
-      refreshTotal()
+      setPage(1)
+      await fetchLibrary()
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : '导入失败')
     } finally { setBusy('') }
@@ -292,7 +367,7 @@ export default function LiteratureImport() {
     setUploads(prev => (replaceKey
       ? prev.map(item => (item.key === replaceKey ? rows[0] : item))
       : [...rows, ...prev]))
-    setUploadPage(1)
+    setPage(1)
     const created: string[] = []
     let attached = 0
     let duplicates = 0
@@ -335,32 +410,228 @@ export default function LiteratureImport() {
     if (rejected) setError((prev: string) => [prev, `已跳过 ${rejected} 个非 PDF 文件`].filter(Boolean).join('；'))
     // 本地上传的成功篇同样进入合并窗口
     recordImported(created)
-    refreshTotal()
+    await fetchLibrary()
     setBusy('')
   }
 
   const fieldLabel = ENABLED_FIELDS.find(option => option.value === queryType)?.label || '主题'
 
-  // 上传列表分页：每页 5 篇
-  const uploadPages = Math.max(1, Math.ceil(uploads.length / PAGE_SIZE))
-  const uploadPageItems = useMemo(
-    () => uploads.slice((uploadPage - 1) * PAGE_SIZE, uploadPage * PAGE_SIZE),
-    [uploads, uploadPage])
-  const pageSelected = uploadPageItems.length > 0
-    && uploadPageItems.every(item => uploadSelected.has(item.key))
-  const toggleUploadPage = () => setUploadSelected(prev => {
+  // 上传与在线导入的处理结果：用于给库内文献打「新增 / 补附件 / 重复」标记
+  const markerByDoc = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const row of uploads) {
+      if (row.docId && row.status && row.status !== 'error') map.set(row.docId, statusLabel(row.status))
+    }
+    return map
+  }, [uploads])
+
+  const sortedLibrary = useMemo(() => {
+    const copy = [...library]
+    if (sort === 'year_desc') copy.sort((a, b) => (b.year || 0) - (a.year || 0))
+    else if (sort === 'year_asc') copy.sort((a, b) => (a.year || 0) - (b.year || 0))
+    else if (sort === 'created_asc') copy.sort((a, b) => (a.created_at || '').localeCompare(b.created_at || ''))
+    else copy.sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''))
+    return copy
+  }, [library, sort])
+
+  /** 统一列表：检索命中在前，失败上传次之，库内文献在后。 */
+  const rows = useMemo<ListRow[]>(() => {
+    const list: ListRow[] = []
+    if (searched) {
+      for (const hit of results) list.push({ kind: 'search', key: `s-${resultKey(hit)}`, result: hit })
+    }
+    for (const row of uploads) {
+      if (row.phase === 'done' && row.status === 'error') list.push({ kind: 'failed', key: `f-${row.key}`, upload: row })
+    }
+    for (const paper of sortedLibrary) {
+      list.push({ kind: 'doc', key: `d-${paper.id}`, paper, marker: markerByDoc.get(paper.id) || '' })
+    }
+    return list
+  }, [searched, results, uploads, sortedLibrary, markerByDoc])
+
+  const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
+  const pageRows = useMemo(
+    () => rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+    [rows, page])
+  const allSelected = pageRows.length > 0 && pageRows.every(row => selected.has(row.key))
+  const toggleAll = () => setSelected(prev => {
     const next = new Set(prev)
-    const all = uploadPageItems.every(item => next.has(item.key))
-    uploadPageItems.forEach(item => (all ? next.delete(item.key) : next.add(item.key)))
+    const all = pageRows.every(row => next.has(row.key))
+    pageRows.forEach(row => (all ? next.delete(row.key) : next.add(row.key)))
     return next
   })
-  const selectedUploads = uploads.filter(item => uploadSelected.has(item.key))
-  const selectedUploadIds = [...new Set(selectedUploads
-    .filter(item => item.docId && item.status !== 'error')
-    .map(item => item.docId as string))]
-  const selectedPdfReady = [...new Set(selectedUploads
-    .filter(item => item.docId && item.hasPdf && item.status !== 'error')
-    .map(item => item.docId as string))]
+  const toggleSelect = (key: string) => setSelected(prev => {
+    const next = new Set(prev)
+    next.has(key) ? next.delete(key) : next.add(key)
+    return next
+  })
+
+  const selectedRows = rows.filter(row => selected.has(row.key))
+  const selectedDocs = selectedRows.filter(row => row.kind === 'doc') as Extract<ListRow, { kind: 'doc' }>[]
+  const selectedHits = selectedRows.filter(row => row.kind === 'search') as Extract<ListRow, { kind: 'search' }>[]
+  const selectedDocIds = selectedDocs.map(row => row.paper.id)
+  const singleDoc = selectedDocs.length === 1 ? selectedDocs[0].paper : undefined
+  const canReadSelected = Boolean(singleDoc?.pdf_path)
+
+  const sortLabel = SORT_OPTIONS.find(([value]) => value === sort)?.[1] || '排序'
+  const cycleSort = () => {
+    const index = SORT_OPTIONS.findIndex(([value]) => value === sort)
+    setSort(SORT_OPTIONS[(index + 1) % SORT_OPTIONS.length][0])
+    setPage(1)
+  }
+
+  const iconButton = (label: string, icon: ReactNode, onClick: () => void, className = '', disabled = false) =>
+    <button type="button" className={`icon-btn${className ? ` ${className}` : ''}`}
+      data-tip={label} aria-label={label} title={label} disabled={disabled} onClick={onClick}>{icon}</button>
+
+  const setStars = async (ids: string[], starred: boolean) => {
+    if (!ids.length) return
+    setBusy('star'); setError('')
+    try {
+      const outcome = await api.starPapers(ids, starred)
+      setMessage(starred ? `已收藏 ${outcome.updated} 篇` : `已取消收藏 ${outcome.updated} 篇`)
+      await fetchLibrary()
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : '更新收藏失败')
+    } finally { setBusy('') }
+  }
+
+  const removeDocs = async (ids: string[]) => {
+    if (!ids.length) return
+    setBusy('delete'); setError('')
+    try {
+      const outcome = ids.length === 1 ? await api.deletePaper(ids[0]) : await api.batchDeletePapers(ids)
+      setMessage(`已将 ${outcome.deleted} 篇移入回收站，保留 30 天，可随时恢复`)
+      setSelected(new Set())
+      setDetail(null)
+      await fetchLibrary()
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : '删除失败')
+    } finally { setBusy('') }
+  }
+
+  const addSelectedTo = async (kind: 'group' | 'collection') => {
+    const id = kind === 'group' ? targetGroup : targetCollection
+    if (!id || !selectedDocIds.length) return
+    setBusy('folder'); setError('')
+    try {
+      const outcome = await api.addFolderPapers(kind, id, selectedDocIds)
+      setMessage(`已加入 ${outcome.added ?? 0} 篇`)
+      await fetchFolders()
+      await fetchLibrary()
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : '加入失败')
+    } finally { setBusy('') }
+  }
+
+  const createFolder = async (kind: 'group' | 'collection') => {
+    const name = (kind === 'group' ? newGroup : newCollection).trim()
+    if (!name) { setError('请输入名称'); return }
+    setBusy('folder'); setError('')
+    try {
+      await api.createFolder(kind, name)
+      if (kind === 'group') setNewGroup(''); else setNewCollection('')
+      setCreatingFolder('')
+      await fetchFolders()
+      setMessage(`已创建${kind === 'group' ? '分组' : '收藏夹'}「${name}」`)
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : '创建失败')
+    } finally { setBusy('') }
+  }
+
+  const saveSmartGroup = async (name: string, rule: SmartRule) => {
+    setBusy('folder'); setError('')
+    try {
+      if (smartDraft?.id) await api.renameFolder('group', smartDraft.id, name, rule)
+      else await api.createFolder('group', name, rule)
+      setSmartDraft(null)
+      await fetchFolders()
+      await fetchLibrary()
+      setMessage(smartDraft?.id ? '已更新智能分组规则' : `已创建智能分组「${name}」`)
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : '保存智能分组失败')
+    } finally { setBusy('') }
+  }
+
+  const retryUpload = (row: UploadRow) => {
+    if (!row.file) return
+    setUploads(prev => prev.filter(item => item.key !== row.key))
+    void handleFiles([row.file], false)
+  }
+
+  const removeUploadRow = (row: UploadRow) => {
+    setUploads(prev => prev.filter(item => item.key !== row.key))
+    setSelected(prev => {
+      const next = new Set(prev)
+      next.delete(row.key)
+      return next
+    })
+  }
+
+  const rowActions = (row: ListRow) => {
+    if (row.kind === 'failed') {
+      return <>
+        {iconButton('重新上传', <RotateCcw size={15} />, () => retryUpload(row.upload), '', busy === 'upload')}
+        {iconButton('移除该条', <X size={15} />, () => removeUploadRow(row.upload), 'danger')}
+      </>
+    }
+    if (row.kind === 'search') {
+      return <>
+        {iconButton('查看详情', <FileText size={15} />, () => setDetail({ kind: 'search', result: row.result }))}
+        {iconButton('加入文献库', <FilePlus2 size={15} />, () => void importHits([row.result]), '', busy === 'import')}
+      </>
+    }
+    const paper = row.paper
+    const starred = Boolean(paper.starred)
+    return <>
+      {paper.pdf_path && <a className="icon-btn" data-tip="下载" aria-label="下载" title="下载"
+        href={api.paperPdfUrl(paper.id, true)}><Download size={15} /></a>}
+      {iconButton('查看详情', <FileText size={15} />, () => setDetail({ kind: 'doc', paper }))}
+      {iconButton(starred ? '取消收藏' : '收藏',
+        <Star size={15} strokeWidth={2} fill={starred ? 'var(--rose)' : 'none'} />,
+        () => void setStars([paper.id], !starred), starred ? 'starred' : '', busy === 'star')}
+      {iconButton('删除', <Trash2 size={15} />, () => void removeDocs([paper.id]), 'danger', busy === 'delete')}
+    </>
+  }
+
+  const rowTags = (row: ListRow) => {
+    if (row.kind === 'failed') {
+      return <>
+        <span className="badge">失败</span>
+        <span className="small muted">{row.upload.message}</span>
+      </>
+    }
+    if (row.kind === 'search') {
+      return <>
+        <span className="badge">仅题录</span>
+        <span className="badge">未入库</span>
+        {row.result.pdf_url && <span className="badge ok">PDF 可用</span>}
+      </>
+    }
+    const paper = row.paper
+    return <>
+      {row.marker && <span className={`badge${row.marker === '重复' ? '' : ' ok'}`}>{row.marker}</span>}
+      <span className="badge">{pdfLabel(paper)}</span>
+      <span className={`badge${aiLabel(paper) === '已分析' ? ' ok' : ''}`}>{aiLabel(paper)}</span>
+    </>
+  }
+
+  const rowMeta = (row: ListRow) => {
+    if (row.kind === 'failed') return row.upload.name
+    if (row.kind === 'search') {
+      return metaLine(row.result.authors || [], row.result.year ?? null, row.result.journal || '', row.result.doi || '')
+    }
+    const paper = row.paper
+    return metaLine(paper.authors || [], paper.year ?? null, paper.journal || '', paper.doi || '')
+  }
+
+  const rowTitle = (row: ListRow) => {
+    if (row.kind === 'failed') return row.upload.name
+    if (row.kind === 'search') return row.result.title
+    return row.paper.title
+  }
+
+  const rowLabel = (row: ListRow) => (row.kind === 'doc' ? (row.paper.label || '—') : '')
 
   return <div>
     <div className="row" style={{ marginBottom: 6 }}>
@@ -370,6 +641,7 @@ export default function LiteratureImport() {
       <Link className="badge" to="/papers/manage">我的文献</Link>
     </div>
 
+    {/* 检索卡片：第一行放字段、关键词与年份，第二行放工具与检索按钮；整张卡片可接收拖拽的 PDF */}
     <div className={`lib-search-card${dragOver ? ' over' : ''}`} role="search" aria-label="在线检索"
       onDragOver={event => { event.preventDefault(); setDragOver(true) }}
       onDragLeave={() => setDragOver(false)}
@@ -386,16 +658,10 @@ export default function LiteratureImport() {
             {option.label}{option.enabled ? '' : '（暂不支持）'}
           </option>)}
         </select>
-        <div className="search-input-wrap">
-          <input className="search-field" aria-label="检索内容" value={text}
-            placeholder={PLACEHOLDERS[queryType] || '输入检索内容'}
-            onChange={event => setText(event.target.value)}
-            onKeyDown={event => { if (event.key === 'Enter' && !isImeEnter(event)) void runSearch() }} />
-          <button type="button" className="search-plus" aria-label="上传本地 PDF（可多选）"
-            title="上传本地 PDF（可多选）" onClick={() => inputRef.current?.click()}>
-            <Plus size={14} strokeWidth={1.5} />
-          </button>
-        </div>
+        <input className="search-field" aria-label="检索内容" value={text}
+          placeholder={PLACEHOLDERS[queryType] || '输入检索内容'}
+          onChange={event => setText(event.target.value)}
+          onKeyDown={event => { if (event.key === 'Enter' && !isImeEnter(event)) void runSearch() }} />
         <input className="year-field" aria-label="起始年" placeholder="起始年" value={yearFrom}
           onChange={event => setYearFrom(event.target.value)} />
         <input className="year-field" aria-label="结束年" placeholder="结束年" value={yearTo}
@@ -408,6 +674,11 @@ export default function LiteratureImport() {
       </div>
 
       <div className="lib-search-tools">
+        <button type="button" className="icon-btn" data-tip="上传本地 PDF" aria-label="上传本地 PDF"
+          title="上传本地 PDF（可多选，也可把文件拖到卡片上）"
+          onClick={() => inputRef.current?.click()}>
+          <Plus size={16} strokeWidth={1.5} />
+        </button>
         <button type="button" className="btn-light" onClick={openAskAi}
           disabled={ai?.configured === false}
           title={ai?.configured === false ? '请先配置 DeepSeek（DEEPSEEK_API_KEY）' : '把当前输入交给 Light，确认后发送'}>
@@ -458,132 +729,179 @@ export default function LiteratureImport() {
     </div>}
 
     {hint && <p className="small muted" style={{ margin: '-6px 0 12px' }}>{hint}</p>}
-
+    {searched && results.length === 0 && <p className="small muted" style={{ margin: '-6px 0 12px' }}>
+      未检索到匹配文献，请更换关键词或检索条件重试
+    </p>}
     {message && <div className="panel" style={{ marginBottom: 10 }}>{message}</div>}
     {error && <div className="panel notice" style={{ marginBottom: 10 }}>{error}</div>}
 
-    <div className="lit-results">
-      {/* 检索结果区：只在用户执行检索之后出现 */}
-      {searched && <section className="lit-result-section">
-        <div className="lit-section-head">
-          <h3>外部检索结果</h3>
-          {lastQuery && <span className="small muted">本次检索：{lastQuery.text}（{lastQuery.label}）</span>}
-          {response && <span className="small muted">来源：{response.provider}（共 {response.total} 条）{response.note ? ` · ${response.note}` : ''}</span>}
-        </div>
+    {smartDraft && <div className="panel smart-form-panel">
+      <SmartGroupForm name={smartDraft.name} rule={smartDraft.rule} busy={busy === 'folder'}
+        onCancel={() => setSmartDraft(null)} onSubmit={(name, rule) => void saveSmartGroup(name, rule)} />
+    </div>}
 
-        {response && <div className="batchbar">
-          <label className="small"><input type="checkbox" checked={downloadPdf} onChange={event => setDownloadPdf(event.target.checked)} /> 尝试下载开放获取 PDF</label>
-          <span className="spacer" />
-          <span className="small muted">已选 {selected.size} 篇</span>
-          <button className="primary" disabled={!selected.size || busy === 'import'} onClick={() => void importSelected()}>
-            {busy === 'import' ? '加入中…' : '加入'}
-          </button>
+    {/* 全部文献：本地 PDF、在线检索结果与库内文献统一在这里展示 */}
+    <section className="lit-result-section">
+      <div className="lit-section-head">
+        <FileText size={16} />
+        <h3>全部文献</h3>
+        <span className="small muted">共 {rows.length} 篇</span>
+        <span className="spacer" />
+        {lastQuery && searched && <span className="small muted">本次检索：{lastQuery.text}（{lastQuery.label}）</span>}
+        {response && <span className="small muted">来源：{response.provider}（共 {response.total} 条）</span>}
+        <div className="view-switch" role="group" aria-label="视图切换">
+          <button type="button" className={view === 'list' ? 'active' : ''}
+            data-tip="列表视图" aria-label="列表视图" aria-pressed={view === 'list'}
+            onClick={() => setView('list')}><LayoutList size={16} /></button>
+          <button type="button" className={view === 'card' ? 'active' : ''}
+            data-tip="卡片视图" aria-label="卡片视图" aria-pressed={view === 'card'}
+            onClick={() => setView('card')}><LayoutGrid size={16} /></button>
+        </div>
+      </div>
+
+      <div className="batchbar">
+        <label className="small"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> 全选当前页</label>
+        <span className="small muted">已选 {selected.size} 篇</span>
+        <div className="row-actions">
+          {iconButton('清除选择', <X size={15} />, () => setSelected(new Set()), '', selected.size === 0)}
+          {iconButton(showMeta ? '精简视图' : '题录视图', <BookOpenText size={15} />, () => setShowMeta(value => !value))}
+          {iconButton(`排序：${sortLabel}`, <ArrowUpDown size={15} />, cycleSort)}
+          {iconButton('智能分组', <Wand2 size={15} />, () => setSmartDraft({ name: '', rule: emptySmartRule() }))}
+          <AnalysisActionButton action="interpret"
+            docIds={canReadSelected && singleDoc ? [singleDoc.id] : []}
+            disabled={!canReadSelected}
+            disabledTip="勾选 1 篇带 PDF 的文献后可解读" />
+          <AnalysisActionButton action="compare"
+            docIds={selectedDocIds.length >= 2 && selectedDocIds.length <= 10 ? selectedDocIds : []}
+            disabledTip="勾选 2 至 10 篇文献后自动生成对比" />
+          <AnalysisActionButton action="gaps"
+            docIds={selectedDocIds.length >= 2 ? selectedDocIds : []}
+            disabledTip="勾选 2 篇以上文献后自动提取研究空白" />
+          {iconButton('收藏所选', <Star size={15} fill="none" />, () => void setStars(selectedDocIds, true), '', !selectedDocIds.length || busy === 'star')}
+          {iconButton('取消收藏', <StarOff size={15} />, () => void setStars(selectedDocIds, false), '', !selectedDocIds.length || busy === 'star')}
+          {iconButton('加入文献库', <FilePlus2 size={15} />, () => void importHits(selectedHits.map(row => row.result)), '', !selectedHits.length || busy === 'import')}
+          {iconButton('删除所选', <Trash2 size={15} />, () => void removeDocs(selectedDocIds), 'danger', !selectedDocIds.length || busy === 'delete')}
+        </div>
+      </div>
+
+      <div className="batch-groups">
+        <span className="small muted">组织：</span>
+        <select aria-label="选择分组" value={targetGroup} onChange={event => setTargetGroup(event.target.value)}>
+          <option value="">选择分组</option>
+          {groups.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+        </select>
+        {iconButton('新建分组', <Plus size={15} />, () => setCreatingFolder('group'))}
+        {iconButton('加入分组', <FolderPlus size={15} />, () => void addSelectedTo('group'), '', !targetGroup || !selectedDocIds.length || busy === 'folder')}
+        <select aria-label="选择收藏夹" value={targetCollection} onChange={event => setTargetCollection(event.target.value)}>
+          <option value="">选择收藏夹</option>
+          {collections.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+        </select>
+        {iconButton('新建收藏夹', <Plus size={15} />, () => setCreatingFolder('collection'))}
+        {iconButton('加入收藏夹', <FolderPlus size={15} />, () => void addSelectedTo('collection'), '', !targetCollection || !selectedDocIds.length || busy === 'folder')}
+      </div>
+
+      {creatingFolder === 'group' && <div className="row" style={{ marginBottom: 8 }}>
+        <input style={{ flex: 1, maxWidth: 260 }} placeholder="新分组名称" value={newGroup}
+          onChange={event => setNewGroup(event.target.value)}
+          onKeyDown={event => { if (event.key === 'Enter') void createFolder('group') }} />
+        <button disabled={busy === 'folder'} onClick={() => void createFolder('group')}>创建</button>
+        <button onClick={() => { setCreatingFolder(''); setNewGroup('') }}>取消</button>
+      </div>}
+      {creatingFolder === 'collection' && <div className="row" style={{ marginBottom: 8 }}>
+        <input style={{ flex: 1, maxWidth: 260 }} placeholder="新收藏夹名称" value={newCollection}
+          onChange={event => setNewCollection(event.target.value)}
+          onKeyDown={event => { if (event.key === 'Enter') void createFolder('collection') }} />
+        <button disabled={busy === 'folder'} onClick={() => void createFolder('collection')}>创建</button>
+        <button onClick={() => { setCreatingFolder(''); setNewCollection('') }}>取消</button>
+      </div>}
+
+      {rows.length === 0 ? <div className="empty-library">
+        <p className="empty-library-title">还没有文献</p>
+        <p className="small muted empty-library-subtitle">用上方的检索框找文献，或点「+」上传本地 PDF；结果会统一进入这里。</p>
+      </div> : view === 'list'
+        ? <div className="paper-list">
+          {pageRows.map(row => <PaperEntry key={row.key} id={row.key} label={rowLabel(row)}
+            title={rowTitle(row)}
+            meta={showMeta ? rowMeta(row) : undefined}
+            tags={rowTags(row)}
+            selected={selected.has(row.key)}
+            tone={row.kind === 'failed' ? 'error' : 'normal'}
+            onToggle={() => toggleSelect(row.key)}
+            onOpen={row.kind === 'failed' ? undefined
+              : row.kind === 'search'
+                ? () => setDetail({ kind: 'search', result: row.result })
+                : () => setDetail({ kind: 'doc', paper: row.paper })}
+            actions={rowActions(row)} />)}
+        </div>
+        : <div className="paper-cards paper-grid">
+          {pageRows.map(row => <div className={`paper-card${selected.has(row.key) ? ' selected' : ''}`} key={row.key}>
+            <input type="checkbox" checked={selected.has(row.key)} onChange={() => toggleSelect(row.key)} />
+            <div className="paper-card-main">
+              <div className="paper-entry-title">
+                {rowLabel(row) && <span className="paper-entry-label">{rowLabel(row)}</span>}
+                <button className="link-title"
+                  onClick={row.kind === 'failed' ? undefined
+                    : row.kind === 'search'
+                      ? () => setDetail({ kind: 'search', result: row.result })
+                      : () => setDetail({ kind: 'doc', paper: row.paper })}>
+                  {rowTitle(row)}
+                </button>
+              </div>
+              {showMeta && <p className="small muted paper-entry-meta">{rowMeta(row)}</p>}
+              <div className="paper-entry-tags">{rowTags(row)}</div>
+            </div>
+            <div className="row-actions paper-entry-actions">{rowActions(row)}</div>
+          </div>)}
         </div>}
 
-        {results.length > 0 ? <div className="table-scroll">
-          <table className="library-table">
-            <thead><tr><th>选择</th><th>标题</th><th>作者</th><th>年份</th><th>期刊</th><th>DOI</th><th>全文</th><th>来源</th></tr></thead>
-            <tbody>{results.map(item => {
-              const key = resultKey(item)
-              return <tr key={key}>
-                <td><input type="checkbox" checked={selected.has(key)} onChange={() => setSelected(prev => {
-                  const next = new Set(prev)
-                  next.has(key) ? next.delete(key) : next.add(key)
-                  return next
-                })} /></td>
-                <td style={{ maxWidth: 320 }}>
-                  <strong>{item.title}</strong>
-                  {item.abstract && <p className="small muted" style={{ margin: '4px 0 0' }}>{item.abstract.slice(0, 160)}…</p>}
-                </td>
-                <td>{item.authors.slice(0, 3).join('；') || '—'}</td>
-                <td>{item.year || '—'}</td>
-                <td>{item.journal || '—'}</td>
-                <td>{item.doi || '—'}</td>
-                <td>{item.pdf_url ? <span className="badge ok">PDF 可用</span> : <span className="badge">仅题录</span>}</td>
-                <td>{item.landing_url ? <a href={item.landing_url} target="_blank" rel="noreferrer">来源链接</a> : '未知'}</td>
-              </tr>
-            })}</tbody>
-          </table>
-        </div> : <div className="empty">未检索到匹配文献，请更换关键词或检索条件重试</div>}
-      </section>}
+      <Pagination page={page} pageCount={pageCount} onChange={setPage} />
+    </section>
 
-      {/* 本地文件上传列表：分页展示，每页 5 篇，可折叠收起 */}
-      <section className="lit-result-section">
-        <div className="lit-section-head">
-          <h3>本地文件</h3>
-          <span className="small muted">{uploads.length} 篇</span>
+    {/* 详情抽屉：文献与检索命中都从这里右侧滑出，不新开页面 */}
+    {detail && <div className="drawer-mask" onClick={() => setDetail(null)} />}
+    <aside className={`paper-drawer${detail ? ' open' : ''}`} aria-hidden={!detail}>
+      <div className="panel paper-detail">
+        <div className="row" style={{ marginBottom: 8 }}>
+          <h3 style={{ margin: 0, border: 0, padding: 0 }}>文献详情</h3>
           <span className="spacer" />
-          {uploads.length > 0 && <button type="button" className="btn-light"
-            aria-expanded={!uploadCollapsed}
-            onClick={() => setUploadCollapsed(value => !value)}>
-            <ChevronDown size={15} className={uploadCollapsed ? '' : 'expanded'} />
-            {uploadCollapsed ? '展开' : '收起'}
-          </button>}
+          <button type="button" className="icon-btn" aria-label="关闭详情" title="关闭详情"
+            onClick={() => setDetail(null)}><X size={15} /></button>
         </div>
-
-        {uploads.length === 0 ? <div className="empty">
-          点击检索框左下角的「+」选择本地 PDF（支持多篇），也可直接把文件拖到检索区。
-        </div> : !uploadCollapsed && <>
-          <div className="batchbar">
-            <label className="small"><input type="checkbox" checked={pageSelected}
-              onChange={toggleUploadPage} /> 全选本页</label>
-            <span className="small muted">已选 {uploadSelected.size} 篇</span>
-            <button className="btn-light" disabled={!uploadSelected.size}
-              onClick={() => setUploadSelected(new Set())}>取消选择</button>
-            {selectedUploadIds.length === 1 && <AnalysisActionButton action="interpret"
-              docIds={selectedPdfReady.length ? [selectedPdfReady[0]] : []}
-              disabled={!selectedPdfReady.length}
-              disabledTip="勾选 1 篇带 PDF 的文献后可解读" variant="compact" />}
-            {selectedUploadIds.length >= 2 && <>
-              <AnalysisActionButton action="compare" docIds={selectedUploadIds} variant="compact" />
-              <AnalysisActionButton action="gaps" docIds={selectedUploadIds} variant="compact" />
-            </>}
-            <span className="spacer" />
-            <Link className="btn-light" to="/papers/manage">我的文献</Link>
+        {!detail ? <p className="small muted">点击标题或「查看详情」查看文献题录、状态与操作。</p> : detail.kind === 'search' ? <>
+          <p className="small muted">外部检索结果 · 尚未入库</p>
+          <p style={{ fontWeight: 600 }}>{detail.result.title}</p>
+          <p className="small muted">{metaLine(detail.result.authors || [], detail.result.year ?? null,
+            detail.result.journal || '', detail.result.doi || '')}</p>
+          {detail.result.abstract && <p className="small">{detail.result.abstract}</p>}
+          <div className="row" style={{ marginTop: 10 }}>
+            <button type="button" className="primary" disabled={busy === 'import'}
+              onClick={() => void importHits([detail.result])}>加入文献库</button>
+            {detail.result.landing_url && <a href={detail.result.landing_url} target="_blank" rel="noreferrer">来源链接</a>}
           </div>
-
-          <div className="table-scroll">
-            <table className="library-table">
-              <thead><tr><th>选择</th><th>文件名</th><th>状态</th><th>说明</th><th>操作</th></tr></thead>
-              <tbody>{uploadPageItems.map(item => <tr key={item.key}
-                className={uploadSelected.has(item.key) ? 'selected' : ''}>
-                <td><input type="checkbox" checked={uploadSelected.has(item.key)}
-                  onChange={() => setUploadSelected(prev => {
-                    const next = new Set(prev)
-                    next.has(item.key) ? next.delete(item.key) : next.add(item.key)
-                    return next
-                  })} /></td>
-                <td style={{ maxWidth: 320 }}><strong>{item.name}</strong></td>
-                <td>{item.phase === 'done'
-                  ? <span className="row" style={{ gap: 5, flexWrap: 'nowrap' }}>
-                    <span className={`status-dot ${statusTone(item.status)}`} />{statusLabel(item.status)}
-                  </span>
-                  : <span className="row" style={{ gap: 5, flexWrap: 'nowrap' }}>
-                    <span className="status-dot" />{item.phase === 'uploading' ? '上传中' : '等待'}
-                  </span>}</td>
-                <td>{item.phase === 'done' ? item.message : item.message || '等待上传'}</td>
-                <td><div className="row-actions">
-                  {item.phase === 'uploading' && <span className="lit-progress" aria-label="上传解析中" />}
-                  {item.phase === 'done' && item.status === 'duplicate' && item.file && <button className="btn-light"
-                    disabled={busy === 'upload'}
-                    onClick={() => void handleFiles([item.file as File], true, item.key)}>仍然保留</button>}
-                  {item.phase === 'done' && item.docId && item.hasPdf
-                    && <AnalysisActionButton action="interpret" docIds={[item.docId]} variant="compact" />}
-                </div></td>
-              </tr>)}</tbody>
-            </table>
+        </> : <>
+          <p className="small muted">{detail.paper.label || '—'} · 来源 {detail.paper.source} · 导入于 {detail.paper.created_at || '—'}</p>
+          <p style={{ fontWeight: 600 }}>{detail.paper.title}</p>
+          <p className="small muted">{metaLine(detail.paper.authors || [], detail.paper.year ?? null,
+            detail.paper.journal || '', detail.paper.doi || '')}</p>
+          <div className="row" style={{ marginBottom: 10 }}>
+            {iconButton(detail.paper.starred ? '取消收藏' : '收藏',
+              <Star size={15} strokeWidth={2} fill={detail.paper.starred ? 'var(--rose)' : 'none'} />,
+              () => void setStars([detail.paper.id], !detail.paper.starred),
+              detail.paper.starred ? 'starred' : '', busy === 'star')}
+            {detail.paper.pdf_path && <a className="icon-btn" data-tip="下载" aria-label="下载" title="下载"
+              href={api.paperPdfUrl(detail.paper.id, true)}><Download size={15} /></a>}
+            {detail.paper.pdf_path && <AnalysisActionButton action="interpret" docIds={[detail.paper.id]} />}
+            <Link className="btn-light" to={`/papers/manage?doc=${detail.paper.id}`}>在「我的文献」中打开</Link>
           </div>
-
-          {uploadPages > 1 && <div className="pager">
-            <button disabled={uploadPage <= 1} aria-label="上一页"
-              onClick={() => setUploadPage(page => page - 1)}><ChevronLeft size={15} /></button>
-            <span>第 {uploadPage} / {uploadPages} 页</span>
-            <button disabled={uploadPage >= uploadPages} aria-label="下一页"
-              onClick={() => setUploadPage(page => page + 1)}><ChevronRight size={15} /></button>
-          </div>}
+          <p className="small muted">
+            附件：{detail.paper.pdf_name || (detail.paper.parse_status === '仅题录' ? '仅题录（未获取全文）' : '未上传')}
+            {detail.paper.pdf_size ? `（${(detail.paper.pdf_size / 1024).toFixed(0)} KB）` : ''}
+          </p>
+          <p className="small muted">解析状态：{detail.paper.parse_status} · 分析状态：{aiLabel(detail.paper)}</p>
+          {detail.paper.abstract && <p className="small" style={{ marginTop: 10 }}>{detail.paper.abstract}</p>}
         </>}
-      </section>
-    </div>
+      </div>
+    </aside>
 
     <ImportSuccessToast batch={batch} onDismiss={() => setBatch(null)} />
   </div>

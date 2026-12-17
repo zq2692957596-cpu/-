@@ -1,5 +1,5 @@
 import type { AnalysisAction, Entry, EntryInput, EntryKind, Finding, PdfPage } from '../types/workspace'
-import type { AiChatResult, AiInterpretResult, AiModel, AiReviewResult, AiStatus, AnalyticsSummary, Document, FeedRefreshResult, FeedResponse, FeedTakeawayResult, FolderListResponse, Gap, GraphLink, GraphNode, LibraryFolder, Paper, PaperList, PaperSearchResponse, PaperSearchResult, Topic, TrashResponse, TrendSeries } from '../types'
+import type { AiChatResult, AiInterpretResult, AiModel, AiReviewResult, AiStatus, AnalyticsSummary, Document, FeedRefreshResult, FeedResponse, FeedTakeawayResult, FolderListResponse, Gap, GraphLink, GraphNode, LibraryFolder, Paper, PaperList, PaperSearchResponse, PaperSearchResult, Project, SmartRuleFields, Topic, TrashResponse, TrendSeries } from '../types'
 
 // 开发模式仍请求独立的 5174 后端；单端口打包后走同源 5187，避免写死端口
 const BASE = import.meta.env.VITE_API_BASE || (import.meta.env.DEV ? 'http://localhost:5174' : '')
@@ -194,14 +194,23 @@ export const api = {
 
   // ---- 分组 / 收藏夹 / 回收站 ----
   folders: (kind: 'group' | 'collection') => request<FolderListResponse>(`/api/library/folders?kind=${kind}`),
-  createFolder: (kind: 'group' | 'collection', name: string) => request<LibraryFolder>('/api/library/folders', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind, name }),
-  }),
-  renameFolder: (kind: 'group' | 'collection', id: string, name: string) => request<LibraryFolder>(`/api/library/folders/${kind}/${id}`, {
-    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name }),
-  }),
+  // ---- 项目 ----
+  projects: () => request<{ items: Project[] }>('/api/projects'),
+  createProject: (name: string, memoryMode: 'default' | 'project_only' = 'default') =>
+    request<Project>('/api/projects', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, memory_mode: memoryMode }),
+    }),
+  deleteProject: (id: string) => request<{ deleted: number }>(`/api/projects/${id}`, { method: 'DELETE' }),  createFolder: (kind: 'group' | 'collection', name: string, rule?: Partial<SmartRuleFields> | null) =>
+    request<LibraryFolder>('/api/library/folders', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind, name, rule: rule || {} }),
+    }),
+  renameFolder: (kind: 'group' | 'collection', id: string, name: string, rule?: Partial<SmartRuleFields> | null) =>
+    request<LibraryFolder>(`/api/library/folders/${kind}/${id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, rule: rule || {} }),
+    }),
   deleteFolder: (kind: 'group' | 'collection', id: string) => request<any>(`/api/library/folders/${kind}/${id}`, { method: 'DELETE' }),
   folderPapers: (kind: 'group' | 'collection', id: string) => request<{ items: Paper[]; total: number }>(`/api/library/folders/${kind}/${id}/papers`),
   addFolderPapers: (kind: 'group' | 'collection', id: string, ids: string[]) => request<any>(`/api/library/folders/${kind}/${id}/papers`, {
