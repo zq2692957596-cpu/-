@@ -146,8 +146,9 @@ def _migrate(connection: sqlite3.Connection) -> None:
             f"CREATE INDEX IF NOT EXISTS idx_documents_{column} ON documents({column})"
         )
     gap_columns = {row["name"] for row in connection.execute("PRAGMA table_info(gaps)")}
-    if "created_at" not in gap_columns:
-        connection.execute("ALTER TABLE gaps ADD COLUMN created_at TEXT DEFAULT ''")
+    for name, column_type in {"created_at": "TEXT DEFAULT ''", **GAP_EXTRA_COLUMNS}.items():
+        if name not in gap_columns:
+            connection.execute(f"ALTER TABLE gaps ADD COLUMN {name} {column_type}")
 
 
 def init() -> None:
@@ -446,15 +447,29 @@ def list_topics() -> List[Topic]:
     ) for row in rows]
 
 
+GAP_EXTRA_COLUMNS: Dict[str, str] = {
+    "name": "TEXT DEFAULT ''",
+    "progress": "TEXT DEFAULT ''",
+    "unresolved": "TEXT DEFAULT ''",
+    "support_evidence": "TEXT DEFAULT '[]'",
+    "counter_evidence": "TEXT DEFAULT '[]'",
+    "potential_direction": "TEXT DEFAULT ''",
+    "evidence_level": "TEXT DEFAULT '低'",
+    "human_status": "TEXT DEFAULT '待人工核验'",
+    "search_scope": "TEXT DEFAULT ''",
+}
 GAP_COLUMNS = (
     "id", "question", "type", "topic_id", "status", "evidence_sentence",
     "source_doc_id", "source_title", "doi", "match_count", "verification_note",
-    "created_at",
+    "created_at", *GAP_EXTRA_COLUMNS,
 )
+GAP_JSON_COLUMNS = ("support_evidence", "counter_evidence")
 
 
 def _row_to_gap(row: sqlite3.Row) -> GapCandidate:
     item = dict(row)
+    for key in GAP_JSON_COLUMNS:
+        item[key] = _load(item.get(key), [])
     allowed = set(GapCandidate.model_fields)
     return GapCandidate(**{key: value for key, value in item.items() if key in allowed})
 
@@ -475,7 +490,11 @@ def save_gaps(gaps: List[GapCandidate]) -> None:
                 f"ON CONFLICT(id) DO UPDATE SET {updates}",
                 (gap.id, gap.question, gap.type, gap.topic_id, gap.status,
                  gap.evidence_sentence, gap.source_doc_id, gap.source_title, gap.doi,
-                 gap.match_count, gap.verification_note, gap.created_at),
+                 gap.match_count, gap.verification_note, gap.created_at,
+                 gap.name, gap.progress, gap.unresolved,
+                 _dump(gap.support_evidence), _dump(gap.counter_evidence),
+                 gap.potential_direction, gap.evidence_level, gap.human_status,
+                 gap.search_scope),
             )
 
 
@@ -490,8 +509,14 @@ def set_gap_status(gap_id: str, status: str, note: str = "") -> Optional[GapCand
         row = connection.execute("SELECT * FROM gaps WHERE id=?", (gap_id,)).fetchone()
         if not row:
             return None
+        human_status = (
+            "已人工核验" if status == "已核验"
+            else "待复核" if status == "存在疑问"
+            else "待人工核验"
+        )
         connection.execute(
-            "UPDATE gaps SET status=?, verification_note=? WHERE id=?", (status, note, gap_id)
+            "UPDATE gaps SET status=?, verification_note=?, human_status=? WHERE id=?",
+            (status, note, human_status, gap_id),
         )
         updated = connection.execute("SELECT * FROM gaps WHERE id=?", (gap_id,)).fetchone()
     return _row_to_gap(updated) if updated else None

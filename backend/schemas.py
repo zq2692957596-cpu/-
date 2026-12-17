@@ -85,6 +85,17 @@ class GapCandidate(BaseModel):
     verification_note: str = ""
     created_at: str = ""
 
+    # V2.0 研究空白候选卡：不覆盖原有 question/status 字段
+    name: str = ""
+    progress: str = ""
+    unresolved: str = ""
+    support_evidence: List[Dict[str, Any]] = Field(default_factory=list)
+    counter_evidence: List[Dict[str, Any]] = Field(default_factory=list)
+    potential_direction: str = ""
+    evidence_level: str = "低"
+    human_status: str = "待人工核验"
+    search_scope: str = ""
+
 
 class LibraryFolder(BaseModel):
     """文献分组与收藏夹共用结构，kind 区分来源表。"""

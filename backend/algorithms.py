@@ -9,7 +9,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -199,15 +199,36 @@ def build_package(documents: List[Dict[str, Any]], topics: List[Dict[str, Any]],
     return "\n".join(lines)
 
 
-def find_gaps(documents: List[Dict[str, Any]], topics: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def find_gaps(documents: List[Dict[str, Any]], topics: List[Dict[str, Any]],
+              reports: Optional[Dict[str, Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """融合摘要、聚类主题与 AI 精读结果，输出至多 5 条可核验候选。"""
+    if len(documents) < 2:
+        return []
+    reports = reports or {}
     candidates: List[Dict[str, Any]] = []
     seen: set[str] = set()
     topic_of = {doc["id"]: topic["id"] for topic in topics for doc in documents
                 if doc["id"] in topic["representative_docs"] or topic["id"] == doc.get("topic_id")}
+    topic_labels = {topic["id"]: topic.get("label", "") for topic in topics}
+    directions = {
+        "limitation": "补充对照实验或长期稳定性验证",
+        "challenge": "建立标准化测试与可重复实验条件",
+        "future work": "按作者建议开展后续验证",
+        "research gap": "系统检索相关文献并设计针对性研究",
+    }
+
     for doc in documents:
-        sentences = re.split(r"[。；;！？\n]", doc.get("abstract", ""))
-        for sentence in sentences:
-            sentence = sentence.strip()
+        report = reports.get(doc["id"]) or {}
+        fields = report.get("fields") or {}
+        materials: List[tuple] = [
+            (sentence.strip(), "摘要") for sentence in re.split(r"[。；;！？\n]", doc.get("abstract", ""))
+        ]
+        for key in ("limitations", "future_work"):
+            value = str(fields.get(key) or "").strip()
+            if value and value != "未提及":
+                materials.append((value, f"AI精读·{key}"))
+
+        for sentence, origin in materials:
             if len(sentence) < 8:
                 continue
             matched = [name for name, pattern in GAP_PATTERNS.items() if re.search(pattern, sentence)]
@@ -217,16 +238,56 @@ def find_gaps(documents: List[Dict[str, Any]], topics: List[Dict[str, Any]]) -> 
             if key in seen:
                 continue
             seen.add(key)
+            patterns = [GAP_PATTERNS[name] for name in matched]
             match_count = sum(
                 1 for other in documents
-                if any(re.search(pattern, other.get("abstract", "")) for pattern in
-                       [GAP_PATTERNS[name] for name in matched])
+                if any(re.search(pattern, other.get("abstract", "")) for pattern in patterns)
             )
+            support = [{
+                "doc_id": doc["id"],
+                "paper_id": doc.get("paper_id") or doc["id"],
+                "title": doc["title"],
+                "quote": sentence,
+                "locator": origin,
+                "page": 0,
+            }]
+            for evidence in report.get("evidence") or []:
+                if evidence.get("field") in ("limitations", "future_work", "results"):
+                    page = int(evidence.get("page") or 0)
+                    support.append({
+                        "doc_id": doc["id"],
+                        "paper_id": doc.get("paper_id") or doc["id"],
+                        "title": doc["title"],
+                        "quote": str(evidence.get("quote") or ""),
+                        "locator": f"第{page}页" if page else "AI精读证据",
+                        "page": page,
+                    })
+            counter = []
+            for other in documents:
+                if other["id"] == doc["id"]:
+                    continue
+                other_report = reports.get(other["id"]) or {}
+                for evidence in other_report.get("evidence") or []:
+                    if evidence.get("field") in ("results", "conclusion") and evidence.get("quote"):
+                        page = int(evidence.get("page") or 0)
+                        counter.append({
+                            "doc_id": other["id"],
+                            "paper_id": other.get("paper_id") or other["id"],
+                            "title": other["title"],
+                            "quote": str(evidence["quote"]),
+                            "locator": f"第{page}页" if page else "AI精读证据",
+                            "page": page,
+                        })
+                        break
+                if len(counter) >= 2:
+                    break
+            topic_id = doc.get("topic_id") or topic_of.get(doc["id"])
+            level = "高" if match_count >= 3 or len(support) >= 3 else "中" if match_count == 2 or len(support) == 2 else "低"
             candidates.append({
-                "id": "gap-" + _make_id(sentence)[:10],
+                "id": "gap-" + _make_id(doc["id"] + sentence)[:10],
                 "question": sentence + "？",
                 "type": matched[0],
-                "topic_id": doc.get("topic_id") or topic_of.get(doc["id"]),
+                "topic_id": topic_id,
                 "status": "待核验",
                 "evidence_sentence": sentence,
                 "source_doc_id": doc["id"],
@@ -234,9 +295,19 @@ def find_gaps(documents: List[Dict[str, Any]], topics: List[Dict[str, Any]]) -> 
                 "doi": doc.get("doi", ""),
                 "match_count": match_count,
                 "verification_note": "",
+                "name": sentence[:24] + ("…" if len(sentence) > 24 else ""),
+                "progress": str(fields.get("overview") or doc.get("abstract", ""))[:200],
+                "unresolved": sentence,
+                "support_evidence": support[:6],
+                "counter_evidence": counter,
+                "potential_direction": directions.get(matched[0], "结合原文进一步验证"),
+                "evidence_level": level,
+                "human_status": "待人工核验",
+                "search_scope": f"{len(documents)} 篇文献" + (
+                    f" · {topic_labels.get(topic_id, '')}" if topic_id else ""),
             })
-    candidates.sort(key=lambda item: item["match_count"], reverse=True)
-    return candidates[:30]
+    candidates.sort(key=lambda item: (len(item["support_evidence"]), item["match_count"]), reverse=True)
+    return candidates[:5]
 
 
 def _keywords(doc: Dict[str, Any]) -> List[str]:

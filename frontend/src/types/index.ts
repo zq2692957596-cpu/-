@@ -36,6 +36,15 @@ export interface Gap {
   match_count: number
   verification_note: string
   created_at?: string
+  name?: string
+  progress?: string
+  unresolved?: string
+  support_evidence?: { doc_id: string; title: string; quote: string; locator: string; page: number }[]
+  counter_evidence?: { doc_id: string; title: string; quote: string; locator: string; page: number }[]
+  potential_direction?: string
+  evidence_level?: '高' | '中' | '低'
+  human_status?: string
+  search_scope?: string
 }
 
 export interface GraphNode {

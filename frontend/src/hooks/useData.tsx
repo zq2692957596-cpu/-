@@ -15,7 +15,7 @@ interface DataState {
   refresh: () => Promise<void>
   loadDemo: () => Promise<void>
   runCluster: (n?: number) => Promise<void>
-  runGaps: () => Promise<void>
+  runGaps: (docIds?: string[]) => Promise<void>
 }
 
 const Ctx = createContext<DataState | null>(null)
@@ -56,9 +56,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     try { await api.cluster(n); await refresh() } finally { setLoading(false) }
   }, [refresh])
 
-  const runGaps = useCallback(async () => {
+  const runGaps = useCallback(async (docIds: string[] = []) => {
     setLoading(true)
-    try { await api.analyzeGaps(); await refresh() } finally { setLoading(false) }
+    try { await api.analyzeGaps(docIds); await refresh() } finally { setLoading(false) }
   }, [refresh])
 
   return <Ctx.Provider value={{ documents, topics, gaps, nodes, links, trends, mode, loading, error, refresh, loadDemo, runCluster, runGaps }}>

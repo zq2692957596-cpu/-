@@ -48,18 +48,38 @@ class GapScopeTest(unittest.TestCase):
         ])
 
     def test_selected_scope_only_returns_selected_sources(self) -> None:
-        response = self.client.post("/api/gaps/analyze", json={"doc_ids": ["d1"]})
+        response = self.client.post("/api/gaps/analyze", json={"doc_ids": ["d1", "d2"]})
         self.assertEqual(response.status_code, 200)
         payload = response.json()
-        self.assertTrue(payload["count"] > 0)
+        self.assertTrue(0 < payload["count"] <= 5)
         self.assertTrue(payload["scope"]["limited"])
-        self.assertEqual(payload["scope"]["doc_ids"], ["d1"])
-        self.assertEqual({gap["source_doc_id"] for gap in payload["gaps"]}, {"d1"})
+        self.assertEqual(payload["scope"]["doc_ids"], ["d1", "d2"])
+        self.assertTrue({"d1", "d2"}.issuperset(
+            {gap["source_doc_id"] for gap in payload["gaps"]}))
+
+    def test_single_document_is_rejected(self) -> None:
+        response = self.client.post("/api/gaps/analyze", json={"doc_ids": ["d1"]})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("至少", response.json()["detail"])
 
     def test_unknown_selected_documents_are_rejected(self) -> None:
         response = self.client.post("/api/gaps/analyze", json={"doc_ids": ["missing"]})
         self.assertEqual(response.status_code, 400)
         self.assertIn("不在当前文献库", response.json()["detail"])
+
+    def test_gap_candidates_carry_evidence_and_human_status(self) -> None:
+        response = self.client.post("/api/gaps/analyze", json={"doc_ids": ["d1", "d2"]})
+        self.assertEqual(response.status_code, 200, response.text)
+        candidate = response.json()["gaps"][0]
+        for key in ("name", "progress", "unresolved", "support_evidence",
+                    "counter_evidence", "potential_direction", "evidence_level", "human_status"):
+            self.assertIn(key, candidate)
+        self.assertEqual(candidate["human_status"], "待人工核验")
+        verified = self.client.patch(f"/api/gaps/{candidate['id']}/verify", json={
+            "status": "已核验", "note": "人工确认",
+        })
+        self.assertEqual(verified.status_code, 200, verified.text)
+        self.assertEqual(verified.json()["human_status"], "已人工核验")
 
     def test_default_scope_still_scans_whole_library(self) -> None:
         response = self.client.post("/api/gaps/analyze")

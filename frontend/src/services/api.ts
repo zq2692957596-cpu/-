@@ -92,7 +92,8 @@ export const api = {
     request<any>('/api/analysis/evidence/manual', write('POST', {
       report_id: reportId, index, status, note,
     })),
-  analyzeGaps: () => request<any>('/api/gaps/analyze', { method: 'POST' }),
+  analyzeGaps: (docIds: string[] = []) =>
+    request<any>('/api/gaps/analyze', write('POST', { doc_ids: docIds })),
   review: () => request<{ markdown: string }>('/api/review/package', { method: 'POST' }),
   aiStatus: () => request<AiStatus>('/api/ai/status'),
   aiModels: () => request<{ models: AiModel[] }>('/api/ai/models'),

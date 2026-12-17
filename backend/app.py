@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from . import ai, algorithms, auth, compare, feed, literature, papers, store
 from .analysis import literature_comparison_service as analysis_comparison
+from .analysis import literature_report_service as analysis_reports
 from .analysis.router import router as analysis_router
 from .auth import require_user
 from .demo_data import DEMO_DOCUMENTS
@@ -946,7 +947,7 @@ def review_package(_user: Optional[Dict[str, Any]] = Depends(require_login_if_en
 @app.post("/api/gaps/analyze")
 def analyze_gaps(request: Optional[SelectedDocsRequest] = None,
                  _user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, Any]:
-    """可传 doc_ids 只扫描勾选文献；不传时保持原有全库分析。"""
+    """融合聚类与 AI 精读结果；传 doc_ids 只扫描勾选文献，至少 2 篇。"""
     docs = store.list_documents()
     if not docs:
         raise HTTPException(status_code=400, detail="请先导入文献")
@@ -954,16 +955,29 @@ def analyze_gaps(request: Optional[SelectedDocsRequest] = None,
     if request and request.doc_ids:
         docs = _selected_documents(request.doc_ids)
         selected_ids = [doc.id for doc in docs]
-    topics = [topic.model_dump() for topic in store.list_topics()]
-    gaps = algorithms.find_gaps([doc.model_dump() for doc in docs], topics)
+    if len(docs) < 2:
+        raise HTTPException(status_code=400, detail="研究空白分析至少需要 2 篇文献")
+
+    payloads = [doc.model_dump() for doc in docs]
+    topics = algorithms.cluster_abstracts(payloads, 4)
+    reports = {doc.id: analysis_reports.get_cached_report(doc.id) for doc in docs}
+    gaps = algorithms.find_gaps(payloads, topics, reports)
     existing = {gap.id for gap in store.list_gaps()}
     from .schemas import GapCandidate
     store.save_gaps([GapCandidate(**gap) for gap in gaps])
     fresh = len({gap["id"] for gap in gaps} - existing)
     if fresh:
         store.record_event("gap_saved", amount=float(fresh))
-    return {"count": len(gaps), "new_count": fresh, "gaps": store.list_gaps(),
-            "scope": {"doc_ids": selected_ids, "limited": bool(selected_ids)}}
+    candidate_ids = {gap["id"] for gap in gaps}
+    saved = {gap.id: gap.model_dump() for gap in store.list_gaps() if gap.id in candidate_ids}
+    ordered = [saved[gap_id] for gap_id in candidate_ids if gap_id in saved]
+    return {
+        "count": len(ordered),
+        "new_count": fresh,
+        "gaps": ordered,
+        "clusters": topics,
+        "scope": {"doc_ids": selected_ids, "limited": bool(selected_ids)},
+    }
 
 
 @app.get("/api/gaps")
