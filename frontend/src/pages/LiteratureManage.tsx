@@ -50,6 +50,9 @@ const pdfState = (paper: Paper) => {
 
 type Filter = { kind: 'group' | 'collection'; id: string; name: string } | null
 
+/** 把勾选的文献 id 编成 ?doc= 查询串，交给分析页预选，避免到分析页再次勾选 */
+const docQuery = (ids: string[]) => new URLSearchParams(ids.map(id => ['doc', id])).toString()
+
 export default function LiteratureManage() {
   const [params] = useSearchParams()
   const [items, setItems] = useState<Paper[]>([])
@@ -330,30 +333,6 @@ export default function LiteratureManage() {
     } finally { setBusy('') }
   }
 
-  const analyzeIds = async (ids: string[]) => {
-    if (!ids.length) return
-    if (aiConfigured !== true) {
-      setError('请先配置 DeepSeek：AI 分析不可用；导入、检索、管理与回收站不受影响')
-      return
-    }
-    setBusy('analyze'); setError(''); setMessage('')
-    let done = 0
-    const failures: string[] = []
-    for (const id of ids) {
-      try {
-        const paper = await api.analyzePaper(id)
-        if (detail?.id === id) { setDetail(paper); setEdit(emptyEdit(paper)) }
-        done += 1
-      } catch (exc) {
-        failures.push(`${id}：${exc instanceof Error ? exc.message : '分析失败'}`)
-      }
-    }
-    setMessage(`AI 分析完成 ${done}/${ids.length} 篇`)
-    if (failures.length) setError(failures.join('；'))
-    await load()
-    setBusy('')
-  }
-
   const saveDetail = async () => {
     if (!detail || !edit) return
     setBusy('save'); setError('')
@@ -429,6 +408,8 @@ export default function LiteratureManage() {
   })
 
   const visible: Paper[] = trashMode ? trash : items
+  const singleSelected = selected.size === 1 ? items.find(item => selected.has(item.id)) : undefined
+  const canReadSelected = Boolean(singleSelected?.pdf_path)
   const allSelected = visible.length > 0 && visible.every(item => selected.has(item.id))
   const toggleAll = () => setSelected(allSelected ? new Set() : new Set(visible.map(item => item.id)))
   const totalPages = Math.max(1, Math.ceil(total / 20))
@@ -465,11 +446,11 @@ export default function LiteratureManage() {
     {message && <div className="panel" style={{ marginBottom: 10 }}>{message}</div>}
     {error && <div className="panel notice" style={{ marginBottom: 10 }}>{error}</div>}
     {aiConfigured === false && <div className="panel" style={{ marginBottom: 10 }}>
-      <p className="small" style={{ margin: 0 }}>请先配置 DeepSeek（DEEPSEEK_API_KEY）后使用 AI 分析；文献导入、检索、管理与回收站不受影响。</p>
+      <p className="small" style={{ margin: 0 }}>请先在仓库根目录 .env 配置 DeepSeek（DEEPSEEK_API_KEY）并重启后端，再进行文献解读、对比或研究空白分析；导入、检索与管理不受影响。</p>
     </div>}
     {params.get('guide') === 'compare' && <div className="panel" style={{ marginBottom: 10 }}>
       <p className="small" style={{ margin: 0 }}>
-        <strong>比较多篇文献：</strong>先在下方列表勾选 2 篇以上文献。再点「对比所选」，在文献分析中发起比较。
+        <strong>比较多篇文献：</strong>先在下方列表勾选 2 篇以上文献，再点「对比所选」，所选文献会自动带入文献分析，无需再次勾选。
       </p>
     </div>}
 
@@ -594,14 +575,15 @@ export default function LiteratureManage() {
           <label className="small"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> 全选当前页</label>
           <span className="small muted">已选 {selected.size} 篇</span>
           {iconButton('取消选择', <X size={15} />, () => setSelected(new Set()), '', selected.size === 0)}
-          <button className="primary" disabled={selected.size === 0 || busy !== '' || aiConfigured !== true}
-            title={aiConfigured === true ? '对所选文献执行 AI 分析' : '请先配置 DeepSeek（DEEPSEEK_API_KEY）'}
-            onClick={() => void analyzeIds([...selected])}>
-            {busy === 'analyze' ? '分析中…' : '分析所选'}
-          </button>
+          {canReadSelected && singleSelected
+            ? <Link className="primary" to={`/analysis/pdf?doc=${encodeURIComponent(singleSelected.id)}`}>精读所选</Link>
+            : <button className="primary" disabled title="勾选 1 篇带 PDF 的文献后可精读">精读所选</button>}
           <Link to={selected.size >= 2 && selected.size <= 10
-            ? `/analysis/compare?${new URLSearchParams([...selected].map(id => ['doc', id])).toString()}`
+            ? `/analysis/compare?${docQuery([...selected])}`
             : '/analysis/compare'}>对比所选</Link>
+          <Link to={selected.size >= 2 && selected.size <= 10
+            ? `/gaps?${docQuery([...selected])}`
+            : '/gaps'}>研究空白</Link>
           {iconButton('收藏所选', <Star size={15} fill="none" />, () => void setStars([...selected], true), '', selected.size === 0 || busy === 'star')}
           {iconButton('取消收藏', <StarOff size={15} />, () => void setStars([...selected], false), '', selected.size === 0 || busy === 'star')}
           {iconButton('删除所选', <Trash2 size={15} />, () => setConfirmDelete([...selected]), 'danger', selected.size === 0)}
@@ -764,8 +746,10 @@ export default function LiteratureManage() {
               {!trashMode && !detail.pdf_path && iconButton('补充附件', <Plus size={15} />,
                 () => attachRef.current?.click(), '', busy === 'attach')}
               {!trashMode && iconButton('重新解析', <RotateCcw size={15} />, () => void reparseDetail(), '', busy === 'reparse' || !detail.pdf_path)}
-              {!trashMode && iconButton(aiConfigured === true ? 'AI 分析' : '请先配置 DeepSeek',
-                <Sparkles size={15} />, () => void analyzeIds([detail.id]), '', busy === 'analyze' || aiConfigured !== true)}
+              {!trashMode && detail.pdf_path && <Link className="icon-btn" data-tip="去文献解读" aria-label="去文献解读"
+                title="去文献解读（携带当前文献）" to={`/analysis/pdf?doc=${encodeURIComponent(detail.id)}`}>
+                <Sparkles size={15} />
+              </Link>}
             </div>
             <input ref={attachRef} type="file" accept=".pdf" style={{ display: 'none' }}
               onChange={event => {

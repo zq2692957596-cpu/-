@@ -44,7 +44,14 @@ interface SessionItem {
   mode: 'upload' | 'online'
   status: string
   detail: string
+  /** 入库后的文献 id：用于把本次导入结果直接送进分析页，免去再次勾选 */
+  docId?: string
+  /** 是否带 PDF 全文：只有这类文献能直接进入「文献解读」 */
+  hasPdf?: boolean
 }
+
+/** 把文献 id 编码成 ?doc= 查询串，供解读 / 对比 / 研究空白页预选 */
+const docQuery = (ids: string[]) => new URLSearchParams(ids.map(id => ['doc', id])).toString()
 
 const statusTone = (status: string) =>
   status === 'created' ? 'ok' : status === 'attached' ? 'warn' : status === 'duplicate' ? 'warn' : 'err'
@@ -203,6 +210,11 @@ export default function LiteratureImport() {
 
   const results = response?.results || []
   const selectedResults = results.filter(item => selected.has(resultKey(item)))
+  // 本次会话里真正入库、可直接分析的文献（去重，最多 10 篇，与分析页上限一致）
+  const analysisIds = [...new Set(session.map(item => item.docId).filter((id): id is string => Boolean(id)))].slice(0, 10)
+  const pdfReadyIds = [...new Set(session
+    .filter(item => item.docId && item.hasPdf && item.status !== 'error')
+    .map(item => item.docId as string))].slice(0, 10)
 
   const importSelected = async () => {
     if (!selectedResults.length) return
@@ -213,6 +225,8 @@ export default function LiteratureImport() {
         key: `${item.document?.id || item.title || index}-${Date.now()}-${index}`,
         title: item.document?.title || item.title || selectedResults[index]?.title || '未命名文献',
         mode: 'online',
+        docId: item.document?.id || item.duplicate_of?.id || '',
+        hasPdf: Boolean(item.document?.pdf_path || item.document?.pdf_name),
         status: item.status || 'error',
         detail: item.status === 'duplicate'
           ? `与 ${item.duplicate_of?.label || item.duplicate_of?.id || '库内记录'} 重复（${item.duplicate_of?.reason || '同篇文献'}）`
@@ -261,6 +275,10 @@ export default function LiteratureImport() {
         key: `upload-${Date.now()}-${index}`,
         title: (result.results || [])[index]?.document?.title || row.name,
         mode: 'upload',
+        docId: (result.results || [])[index]?.document?.id
+          || (result.results || [])[index]?.duplicate_of?.id || '',
+        hasPdf: Boolean((result.results || [])[index]?.document?.pdf_path
+          || (result.results || [])[index]?.document?.pdf_name),
         status: row.status,
         detail: row.message,
       }))
@@ -465,14 +483,25 @@ export default function LiteratureImport() {
           </div>
           {session.length === 0
             ? <div className="empty">本次会话还没有导入记录。上传 PDF 或在线导入后，这里会列出每篇的处理结果。</div>
-            : <div className="session-list">
-              {session.map(item => <div className="session-row" key={item.key}>
-                <span className={`status-dot ${statusTone(item.status)}`} />
-                <span className="session-title">{item.title}</span>
-                <span className="badge">{item.mode === 'upload' ? 'PDF 上传' : '在线导入'}</span>
-                <span className="small muted">{statusLabel(item.status)} · {item.detail}</span>
-              </div>)}
-            </div>}
+            : <>
+              <div className="session-list">
+                {session.map(item => <div className="session-row" key={item.key}>
+                  <span className={`status-dot ${statusTone(item.status)}`} />
+                  <span className="session-title">{item.title}</span>
+                  <span className="badge">{item.mode === 'upload' ? 'PDF 上传' : '在线导入'}</span>
+                  <span className="small muted">{statusLabel(item.status)} · {item.detail}</span>
+                  {item.docId && item.hasPdf && <Link className="small" to={`/analysis/pdf?doc=${encodeURIComponent(item.docId)}`}>解读</Link>}
+                </div>)}
+              </div>
+              {analysisIds.length > 0 && <div className="row" style={{ marginTop: 10, flexWrap: 'wrap', gap: 6 }}>
+                <span className="small muted">直接分析本次导入的 {analysisIds.length} 篇：</span>
+                {pdfReadyIds.length === 1
+                  ? <Link className="badge ok" to={`/analysis/pdf?doc=${encodeURIComponent(pdfReadyIds[0])}`}>精读这篇 PDF</Link>
+                  : analysisIds.length >= 2 && <Link className="badge ok" to={`/analysis/compare?${docQuery(analysisIds)}`}>对比这些文献</Link>}
+                {analysisIds.length >= 2 && <Link className="badge" to={`/gaps?${docQuery(analysisIds)}`}>找研究空白</Link>}
+                <Link className="badge" to="/papers/manage">更多管理操作</Link>
+              </div>}
+            </>}
         </section>
       </div>
     </div>
