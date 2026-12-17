@@ -30,10 +30,15 @@
 - 前后端共享 `Document / Topic / Gap / GraphNode / TrendSeries` 模型
 - 所有页面读取同一 SQLite 数据源；演示数据集中管理
 
-## 阶段六：测试与交付 🔄
+## 阶段六：测试与交付 ✅（自动化验收）/ 🔄（人工项）
 
 - 已完成：TypeScript 构建、后端算法单元验证、API 端到端流程（加载演示→聚类→空白→图谱→趋势→综述→核验）
-- 待完成：真实用户测试、多浏览器测试、更多真实 PDF 样本、BERTopic 与 Crossref 接入
+- 2026-12-17 三人合并验收（默认分支 `main`）：
+  - 后端 `py -m unittest discover -s backend/tests -t . -v`：**138 项通过，跳过 3 项**（跳过的为真实 DeepSeek 调用，未配置 `DEEPSEEK_API_KEY`，属预期）
+  - 前端 `npm run build`（`tsc -b && vite build`）：**通过**，1609 模块，无类型错误
+  - 后端导入自检：`backend.app` 正常导入，注册 **64 个路由**
+  - `integration/v2.0`（18 个合并提交）已合入默认分支 `main`
+- 待完成（需人工 / 外部条件）：真实用户测试、多浏览器测试、更多真实 PDF 样本、BERTopic 与 Crossref 接入、真实 DeepSeek 联调
 
 ## 技术限制
 
