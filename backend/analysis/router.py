@@ -1,4 +1,4 @@
-"""文献精读 API：PDF 解析、AI 精读、报告缓存、任务状态与费用查询。"""
+"""文献精读 API：PDF 解析、AI 精读、报告缓存、任务状态、费用查询与知识图谱。"""
 from __future__ import annotations
 
 import json
@@ -11,9 +11,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from .. import auth, papers, store
-from . import (config, literature_analysis_service, literature_comparison_service,
-               literature_evidence_verify_service, literature_report_service,
-               literature_task_service)
+from . import (config, knowledge_graph_service, literature_analysis_service,
+               literature_comparison_service, literature_evidence_verify_service,
+               literature_report_service, literature_task_service)
 from . import pdf_advanced_service
 from .ai_budget_service import get_budget_status
 from .database import init_all
@@ -49,6 +49,13 @@ class ManualReviewRequest(BaseModel):
     index: int
     status: str
     note: str = ""
+
+
+class KnowledgeGraphRequest(BaseModel):
+    doc_ids: List[str]
+    top_n: int = Field(default=15, ge=5, le=20)
+    min_cooccurrence: int = Field(default=2, ge=1, le=10)
+    source_mode: str = "auto"
 
 
 def _utc_now() -> str:
@@ -233,4 +240,18 @@ def manual_review(request: ManualReviewRequest,
             request.report_id, request.index, request.status, request.note
         )}
     except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/knowledge-graph")
+def knowledge_graph(request: KnowledgeGraphRequest,
+                    _user: Optional[Dict[str, Any]] = Depends(_require_user)) -> Dict[str, Any]:
+    """多文献关键词图谱：只读本地文本，不调用大模型。"""
+    init_all()
+    try:
+        return knowledge_graph_service.build_graph(
+            request.doc_ids, top_n=request.top_n,
+            min_cooccurrence=request.min_cooccurrence, source_mode=request.source_mode,
+        )
+    except knowledge_graph_service.KnowledgeGraphError as exc:
         raise HTTPException(400, str(exc)) from exc

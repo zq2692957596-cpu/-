@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../services/api'
 import { AnalysisActionButton } from '../components/AnalysisActionButton'
+import LiteratureGraph from '../components/analysis/LiteratureGraph'
 import type { Document, Paper } from '../types'
 import type { PdfPage } from '../types/workspace'
 
@@ -83,7 +84,7 @@ function EvidenceTable({ items, onPage }: { items: any[]; onPage: (page: number)
 }
 
 type PdfTab = 'synthesis' | 'materials' | 'performance' | 'mechanism' | 'outlook'
-  | 'evidence' | 'download' | 'review' | 'fulltext' | 'topics'
+  | 'evidence' | 'download' | 'review' | 'fulltext' | 'topics' | 'graph'
 
 /** 文献下拉里的占位项：选它就跳到文献导入页新增文献 */
 const IMPORT_OPTION = '__import__'
@@ -99,6 +100,7 @@ const PDF_TABS: { key: PdfTab; label: string }[] = [
   { key: 'review', label: '证据复核' },
   { key: 'fulltext', label: '全文解析' },
   { key: 'topics', label: '主题分析' },
+  { key: 'graph', label: '知识图谱' },
 ]
 
 function reportMarkdown(report: any): string {
@@ -428,7 +430,7 @@ export function PdfAnalysis() {
 
     <Tabs tabs={PDF_TABS} value={tab} onChange={setTab} />
 
-    {!report && tab !== 'fulltext' && tab !== 'topics' && <p className="muted">
+    {!report && tab !== 'fulltext' && tab !== 'topics' && tab !== 'graph' && <p className="muted">
       尚无科研报告，请先在上方完成智能分析。
     </p>}
 
@@ -566,10 +568,19 @@ export function PdfAnalysis() {
       </article>)}
       {!topics && <p className="muted">点击上方「主题分析」生成结果。</p>}
     </div>}
+
+    {tab === 'graph' && <div className="panel research-stack">
+      <h2>关键词知识图谱</h2>
+      <p className="muted small">
+        统计本篇文献 PDF 原文与精读条目中的高频术语，并列出在同一句或同一段中共现的关键词对。
+        只读本地文本，不调用大模型；词频与共现只反映文本出现情况，不代表因果或已验证结论。
+      </p>
+      <LiteratureGraph docIds={selected ? [selected] : []} title="单篇关键词图谱" />
+    </div>}
   </section>
 }
 
-type CompareTab = 'content' | 'performance' | 'conditions' | 'evidence' | 'export'
+type CompareTab = 'content' | 'performance' | 'conditions' | 'evidence' | 'export' | 'graph'
 type CompareGroup = 'research' | 'performance' | 'conditions' | 'evidence'
 
 const COMPARE_TABS: { key: CompareTab; label: string }[] = [
@@ -578,6 +589,7 @@ const COMPARE_TABS: { key: CompareTab; label: string }[] = [
   { key: 'conditions', label: '实验条件' },
   { key: 'evidence', label: '原文证据' },
   { key: 'export', label: '结果导出' },
+  { key: 'graph', label: '知识图谱' },
 ]
 
 function rowsOf(comparison: any, group: CompareGroup): any[] {
@@ -942,6 +954,16 @@ export function LiteratureAnalysis() {
           <button onClick={() => void saveComparisonAsMaterial()}>存为综述素材</button>
         </div>
         <p className="muted small">CSV 采用 UTF-8 编码；导出的论文内容可能受版权或保密约束，请仅作授权范围内的科研使用。下载不写入数据库。</p>
+      </div>}
+
+      {tab === 'graph' && <div className="panel research-stack">
+        <h2>多文献关键词图谱</h2>
+        <p className="muted small">
+          统计所选 {ids.length} 篇文献 PDF 原文与精读条目中的高频术语，深色节点表示在多篇文献中共同出现，
+          虚线表示两个词在同一句或同一段中共现。只读本地文本，不调用大模型；
+          词频与共现只反映文本出现情况，不代表因果或已验证结论。
+        </p>
+        <LiteratureGraph docIds={ids} title="多文献关键词图谱" />
       </div>}
     </>}
   </section>

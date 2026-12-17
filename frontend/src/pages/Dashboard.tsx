@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
-  ArrowUp, BookOpen, Check, ChevronLeft, ChevronRight, ExternalLink, FileUp,
+  ArrowRight, ArrowUp, BookOpen, Check, ChevronLeft, ChevronRight, ExternalLink, FileUp,
   FolderInput, Plus, RefreshCw, Search, X,
 } from 'lucide-react'
 import { api } from '../services/api'
@@ -15,6 +15,14 @@ const DOI_PATTERN = /^\s*(?:doi:\s*)?10\.\d{4,9}\/\S+\s*$/i
 const PAGE_SIZE = 6
 const BACKGROUND_REFRESH_DELAY = 10000
 const BACKGROUND_REFRESH_MAX = 3
+
+/** 欢迎引导页的快捷提问：点击后填入输入框并直接发送 */
+const QUICK_PROMPTS = [
+  '帮我做智能纺织品方向的文献综述',
+  '对比几篇电致发光纤维文献的技术路线',
+  '梳理该方向的研究空白',
+  '总结传感器课程建设思路',
+]
 
 /** 工作模式的检索类型：DOI 走精确检索，研究主题与论文标题都走综合检索。 */
 const queryTypeOf = (text: string) => (DOI_PATTERN.test(text) ? 'doi' : 'natural')
@@ -99,7 +107,6 @@ export default function Dashboard() {
   const [page, setPage] = useState(1)
   const [refreshing, setRefreshing] = useState(false)
   const [refreshNote, setRefreshNote] = useState('')
-  const [takeaways, setTakeaways] = useState<Record<string, { text: string; state: 'loading' | 'ready' | 'error' }>>({})
   const [addedKeys, setAddedKeys] = useState<Record<string, { status: 'working' | 'in' | 'error'; docId?: string }>>({})
   // 接口已返回图片但浏览器加载失败的条目：主题、翻页或数据更新后重置，允许重试
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({})
@@ -326,26 +333,6 @@ export default function Dashboard() {
     })
   }
 
-  // 当前页条目的中文要点：并行向后端请求，后端负责生成与缓存
-  useEffect(() => {
-    if (!feed) return
-    const missing = pageItems.filter(item => !takeaways[item.key])
-    if (!missing.length) return
-    setTakeaways(current => {
-      const next = { ...current }
-      missing.forEach(item => { next[item.key] = { text: '', state: 'loading' } })
-      return next
-    })
-    missing.forEach(item => {
-      api.feedTakeaway(feedTopic, item.key)
-        .then(outcome => setTakeaways(current => ({
-          ...current,
-          [item.key]: { text: outcome.takeaway, state: outcome.takeaway ? 'ready' : 'error' },
-        })))
-        .catch(() => setTakeaways(current => ({ ...current, [item.key]: { text: '', state: 'error' } })))
-    })
-  }, [feed, page, feedTopic])  // eslint 需要的话由构建检查，不影响行为
-
   const manualRefresh = async () => {
     if (refreshing || feedLoading) return
     setRefreshing(true)
@@ -383,32 +370,14 @@ export default function Dashboard() {
     }
   }
 
-  // 摘要以来源为准：优先原文摘要，其次 AI 中文要点；两者都没有时返回空串（极简题录卡片）
-  const takeawayText = (item: FeedItem) => {
-    const source = (item.abstract || '').trim()
-    if (source) return source
-    const entry = takeaways[item.key]
-    if (entry?.state === 'ready' && entry.text) return entry.text
-    return ''
-  }
-
   const chatReady = aiConfigured !== false
   const failedMessage = chatMessages.find(item => item.failed)
+  // 没有任何消息时渲染欢迎引导页；一旦产生消息就切回常规对话消息流
+  const chatHasMessages = chatMessages.length > 0 || chatBusy
 
-  return <div className="home">
-    <div className="home-head">
-      {mode === 'chat'
-        ? <h1 className="home-title">有什么我能帮你的吗？</h1>
-        : <h1 className="home-title work-title"><ExploreIcon size={44} />探索未知</h1>}
-      <div className="mode-switch" role="tablist" aria-label="首页模式">
-        <button type="button" role="tab" aria-selected={mode === 'chat'}
-          className={mode === 'chat' ? 'active' : ''} onClick={() => setMode('chat')}>对话</button>
-        <button type="button" role="tab" aria-selected={mode === 'work'}
-          className={mode === 'work' ? 'active' : ''} onClick={() => setMode('work')}>工作</button>
-      </div>
-    </div>
-
-    <form className="home-ask" onSubmit={event => {
+  // 提问框：对话模式固定在页面底部常驻，工作模式仍留在标题下方
+  const askForm = (
+    <form className={`home-ask${mode === 'chat' ? ' is-chat' : ''}`} onSubmit={event => {
       event.preventDefault()
       if (mode === 'chat') void sendChat(chatDraft)
       else submitSearch()
@@ -416,7 +385,7 @@ export default function Dashboard() {
       <textarea rows={3}
         aria-label={mode === 'chat' ? '问问 Light' : '研究主题、论文标题或 DOI'}
         placeholder={mode === 'chat'
-          ? (chatReady ? '问问 Light' : '请先配置 DeepSeek')
+          ? (chatReady ? '输入你的文献问题，或者点击上方示例提问。' : '请先配置 DeepSeek')
           : '输入研究主题、论文标题或 DOI，例如：织物基柔性应变传感器的耐洗性'}
         value={mode === 'chat' ? chatDraft : question}
         onChange={event => mode === 'chat' ? setChatDraft(event.target.value) : setQuestion(event.target.value)}
@@ -458,19 +427,52 @@ export default function Dashboard() {
           </button>}
       </div>
     </form>
+  )
 
-    {mode === 'chat' && (chatMessages.length > 0 || chatBusy || chatError || !chatReady) && <div className="home-chat">
-      <div className="home-chat-log">
-        {chatMessages.map(message => <div key={message.id}>
-          <div className={`home-chat-msg ${message.role}${message.failed ? ' failed' : ''}`}>{message.content}</div>
-          {message.documents && message.documents.length > 0 && <div className="home-chat-sources">
-            <span className="small muted">来源：</span>
-            {message.documents.map(doc => <Link className="home-chat-source" key={doc.id}
-              to={`/papers/manage?doc=${doc.id}`} title={doc.title}>{doc.label} {doc.title}</Link>)}
-          </div>}
-        </div>)}
-        {chatBusy && <div className="home-chat-msg pending">正在查阅文献…</div>}
+  // 顶部：对话模式把「问问 Light」主标题放在模式切换上方，工作模式保留「探索未知」
+  const headBlock = (
+    <div className="home-head">
+      {mode === 'chat'
+        ? <h1 className="home-title home-chat-title">问问 Light</h1>
+        : <h1 className="home-title work-title"><ExploreIcon size={44} />探索未知</h1>}
+      <div className="mode-switch" role="tablist" aria-label="首页模式">
+        <button type="button" role="tab" aria-selected={mode === 'chat'}
+          className={mode === 'chat' ? 'active' : ''} onClick={() => setMode('chat')}>对话</button>
+        <button type="button" role="tab" aria-selected={mode === 'work'}
+          className={mode === 'work' ? 'active' : ''} onClick={() => setMode('work')}>工作</button>
       </div>
+    </div>
+  )
+
+  // 对话区：没有消息时是欢迎引导页，有消息后是常规消息流；来源只跟在真实回复下方
+  const chatRegion = (
+    <section className={`home-chat-region${chatHasMessages ? '' : ' is-welcome'}`} aria-label="对话区">
+      {chatHasMessages
+        ? <div className="home-chat-panel">
+            <div className="home-chat-log">
+              {chatMessages.map(message => <div key={message.id}>
+                <div className={`home-chat-msg ${message.role}${message.failed ? ' failed' : ''}`}>{message.content}</div>
+                {message.documents && message.documents.length > 0 && <div className="home-chat-sources">
+                  <span className="small muted">来源：</span>
+                  {message.documents.map(doc => <Link className="home-chat-source" key={doc.id}
+                    to={`/papers/manage?doc=${doc.id}`} title={doc.title}>{doc.label} {doc.title}</Link>)}
+                </div>}
+              </div>)}
+              {chatBusy && <div className="home-chat-msg pending">正在查阅文献…</div>}
+            </div>
+          </div>
+        : <div className="home-welcome">
+            <p className="home-welcome-sub">纺织科研文献综述助手</p>
+            <p className="home-welcome-desc">基于你上传的文献库，输出带出处标注的文献归纳、对比与综述。</p>
+            <p className="home-welcome-note">仅依据库内已有文献作答，不编造文献、数据、DOI。</p>
+            <div className="home-quick">
+              {QUICK_PROMPTS.map(text => <button key={text} type="button" className="home-quick-chip"
+                disabled={!chatReady || chatBusy}
+                onClick={() => { setChatDraft(text); void sendChat(text) }}>
+                <span>{text}</span><ArrowRight size={15} />
+              </button>)}
+            </div>
+          </div>}
       {chatError && <div className="panel notice" style={{ marginTop: 10 }}>
         <p className="small" style={{ margin: '0 0 6px' }}>{chatError}</p>
         {failedMessage && <button type="button" onClick={() => retryChat(failedMessage)}>重试</button>}
@@ -478,24 +480,36 @@ export default function Dashboard() {
       {!chatReady && <p className="home-chat-note">
         请先配置 DeepSeek（DEEPSEEK_API_KEY）后使用对话；文献检索与文献库功能不受影响。
       </p>}
-    </div>}
+    </section>
+  )
 
-    {(uploadSummary || uploadError) && <div className="home-status">
-      {uploadSummary && <div className="panel">
-        <p className="small" style={{ margin: '0 0 4px' }}>{uploadSummary}</p>
-        {uploads.map((row, index) => <div className="home-upload-row" key={`${row.name}-${index}`}>
-          <span className={`status-dot ${row.status === 'error' ? 'err' : row.status === 'created' ? 'ok' : 'warn'}`} />
-          <span className="home-upload-name" title={row.title}>{row.title}</span>
-          <span className="small muted">{row.message}</span>
-          {row.documentId && <Link className="small" to={`/papers/manage?doc=${row.documentId}`}>查看文献</Link>}
-        </div>)}
-      </div>}
-      {uploadError && <div className="panel notice">
-        <p className="small" style={{ margin: '0 0 6px' }}>{uploadError}</p>
-        {retryFiles.current.length > 0 && <button type="button" disabled={uploading}
-          onClick={() => void handleFiles(retryFiles.current)}>重试上传</button>}
-      </div>}
+  // 上传结果：对话模式贴在输入条上方，工作模式留在提问框下方
+  const uploadStatus = (uploadSummary || uploadError) ? <div className="home-status">
+    {uploadSummary && <div className="panel">
+      <p className="small" style={{ margin: '0 0 4px' }}>{uploadSummary}</p>
+      {uploads.map((row, index) => <div className="home-upload-row" key={`${row.name}-${index}`}>
+        <span className={`status-dot ${row.status === 'error' ? 'err' : row.status === 'created' ? 'ok' : 'warn'}`} />
+        <span className="home-upload-name" title={row.title}>{row.title}</span>
+        <span className="small muted">{row.message}</span>
+        {row.documentId && <Link className="small" to={`/papers/manage?doc=${row.documentId}`}>查看文献</Link>}
+      </div>)}
     </div>}
+    {uploadError && <div className="panel notice">
+      <p className="small" style={{ margin: '0 0 6px' }}>{uploadError}</p>
+      {retryFiles.current.length > 0 && <button type="button" disabled={uploading}
+        onClick={() => void handleFiles(retryFiles.current)}>重试上传</button>}
+    </div>}
+  </div> : null
+
+  return <div className={`home${mode === 'chat' ? ' is-chat' : ''}`}>
+    {mode === 'chat'
+      ? <div className="home-chat-screen">
+          {headBlock}
+          {chatRegion}
+          {uploadStatus}
+          {askForm}
+        </div>
+      : <>{headBlock}{askForm}{uploadStatus}</>}
 
     <section className="home-feed" aria-label="纺织研究动态">
       <div className="feed-head">
@@ -544,36 +558,13 @@ export default function Dashboard() {
               {pageItems.map(item => {
                 const added = addedKeys[item.key]?.status === 'in' || item.in_library
                 const working = addedKeys[item.key]?.status === 'working'
-                const summary = takeawayText(item)
-                // 三态：有图且未失败→显示图；图失败→收起图片区；无图→紧凑题录（不渲染图片区）
-                const showImage = Boolean(item.image_url) && !failedImages[item.key]
-                return <article className={`feed-card${showImage ? ' has-image' : ''}${summary ? '' : ' compact'}`} key={item.key}>
-                  {showImage && <div className="feed-figure">
-                    <button type="button" className="feed-figure-btn" title="查看大图"
-                      aria-label={`查看《${item.title}》图文摘要大图`}
-                      onClick={() => setLightbox({
-                        src: api.assetUrl(item.image_url),
-                        title: item.title,
-                        sourceUrl: item.image_source_url || item.landing_url || '',
-                        source: item.image_source || '',
-                      })}>
-                      <img src={api.assetUrl(item.image_url)} alt={`《${item.title}》图文摘要`} loading="lazy"
-                        onError={() => setFailedImages(current => ({ ...current, [item.key]: true }))} />
-                    </button>
-                    {item.image_source && <span className="feed-figure-source" title={item.image_license || undefined}>{item.image_source}</span>}
-                  </div>}
+                // 紧凑题录：只保留标题与来源/时间，图文与摘要放在详情抽屉里
+                return <article className="feed-card is-compact" key={item.key}>
                   <h3 className="feed-title" title={item.title}>{item.title}</h3>
-                  {item.authors.length > 0 && <p className="feed-authors" title={item.authors.join('；')}>
-                    {item.authors.slice(0, 3).join('；')}{item.authors.length > 3 ? ' 等' : ''}
-                  </p>}
-                  {(item.journal || item.published_at) && <p className="feed-meta">
-                    {item.journal || '期刊未知'}
+                  <p className="feed-meta">
+                    {item.journal || item.provider || '来源未知'}
                     {item.published_at && ` · ${item.published_at}`}
-                  </p>}
-                  {summary && <p className="feed-takeaway">{summary}</p>}
-                  {item.keywords.length > 0 && <p className="feed-keywords" title={item.keywords.join('；')}>
-                    {item.keywords.slice(0, 6).join('；')}
-                  </p>}
+                  </p>
                   <div className="feed-actions">
                     <button type="button" className="icon-btn feed-action"
                       data-tip="查看详情" aria-label={`查看《${item.title}》详情`} title="查看详情"
@@ -626,8 +617,16 @@ export default function Dashboard() {
             title="关闭详情" onClick={closeDetail}><X size={16} /></button>
         </div>
         {detail.image_url && !failedImages[detail.key] && <div className="feed-figure feed-figure-detail">
-          <img src={api.assetUrl(detail.image_url)} alt={`《${detail.title}》图文摘要`}
-            onError={() => setFailedImages(current => ({ ...current, [detail.key]: true }))} />
+          <button type="button" className="feed-figure-btn" title="查看大图" aria-label="查看图文摘要大图"
+            onClick={() => setLightbox({
+              src: api.assetUrl(detail.image_url),
+              title: detail.title,
+              sourceUrl: detail.image_source_url || detail.landing_url || '',
+              source: detail.image_source || '',
+            })}>
+            <img src={api.assetUrl(detail.image_url)} alt={`《${detail.title}》图文摘要`}
+              onError={() => setFailedImages(current => ({ ...current, [detail.key]: true }))} />
+          </button>
           {detail.image_source && <span className="feed-figure-source" title={detail.image_license || undefined}>{detail.image_source}</span>}
         </div>}
         <h3 className="feed-detail-title">{detail.title}</h3>

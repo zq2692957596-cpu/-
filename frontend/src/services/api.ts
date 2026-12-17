@@ -112,6 +112,10 @@ export const api = {
     request<any>('/api/analysis/evidence/manual', write('POST', {
       report_id: reportId, index, status, note,
     })),
+  knowledgeGraph: (docIds: string[], topN = 15, minCooccurrence = 2) =>
+    request<any>('/api/analysis/knowledge-graph', write('POST', {
+      doc_ids: docIds, top_n: topN, min_cooccurrence: minCooccurrence, source_mode: 'auto',
+    })),
   analyzeGaps: (docIds: string[] = []) =>
     request<any>('/api/gaps/analyze', write('POST', { doc_ids: docIds })),
   review: () => request<{ markdown: string }>('/api/review/package', { method: 'POST' }),
