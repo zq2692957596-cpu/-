@@ -14,7 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import ai, algorithms, auth, compare, feed, literature, papers, store
+from . import ai, algorithms, auth, compare, feed, knowledge, literature, papers, store
 from .analysis import literature_comparison_service as analysis_comparison
 from .analysis import literature_report_service as analysis_reports
 from .analysis.router import router as analysis_router
@@ -31,6 +31,7 @@ app.add_middleware(
 
 app.include_router(workspace_router)
 app.include_router(analysis_router)
+app.include_router(knowledge.router)
 
 
 @app.on_event("startup")
@@ -96,13 +97,7 @@ def auth_config() -> Dict[str, Any]:
 
 def require_login_if_enforced(authorization: Optional[str] = Header(default=None)) -> Optional[Dict[str, Any]]:
     """K04_REQUIRE_LOGIN=1 时要求 Bearer token；默认放行以兼容离线测试与旧部署。"""
-    if os.getenv("K04_REQUIRE_LOGIN", "0") != "1":
-        return None
-    token = authorization[7:].strip() if authorization and authorization.lower().startswith("bearer ") else None
-    user = auth.current_user(token)
-    if not user:
-        raise HTTPException(401, "请先登录后再执行此操作")
-    return user
+    return auth.require_login_if_enforced(authorization)
 
 
 class SelectedDocsRequest(BaseModel):

@@ -6,6 +6,7 @@ import Graph from './pages/Graph'
 import Trends from './pages/Trends'
 import { LiteratureAnalysis, PdfAnalysis } from './pages/ResearchWorkspace'
 import { KnowledgeEditor, MaterialExport } from './pages/KnowledgeLibrary'
+import Gaps from './pages/Gaps'
 import Review from './pages/Review'
 import LiteratureImport from './pages/LiteratureImport'
 import LiteratureManage from './pages/LiteratureManage'
@@ -27,8 +28,8 @@ export default function App() {
       <Route path="/graph" element={<Graph />} />
       <Route path="/trends" element={<Trends />} />
       <Route path="/analysis/pdf" element={<PdfAnalysis />} />
-      <Route path="/analysis/compare" element={<LiteratureAnalysis key="compare" action="compare" />} />
-      <Route path="/gaps" element={<LiteratureAnalysis key="gaps" action="gaps" />} />
+      <Route path="/analysis/compare" element={<LiteratureAnalysis />} />
+      <Route path="/gaps" element={<Gaps />} />
       <Route path="/knowledge/materials" element={<KnowledgeEditor key="material" kind="material" />} />
       <Route path="/knowledge/export" element={<MaterialExport />} />
       <Route path="/knowledge/cards" element={<KnowledgeEditor key="card" kind="card" />} />

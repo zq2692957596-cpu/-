@@ -1,16 +1,17 @@
 """Research workflow on the existing library and DeepSeek service."""
 import json
 from io import BytesIO
-from typing import Literal
+from typing import Any, Dict, List, Literal, Optional
 from uuid import uuid4
 
 import pymupdf
 import pymupdf4llm
 from docx import Document as WordDocument
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
-from . import ai, papers, store
+from . import ai, auth, papers, store
+from .analysis import literature_report_service as analysis_reports
 
 router = APIRouter(prefix="/api/workspace")
 Kind = Literal["material", "card", "package"]
@@ -25,6 +26,11 @@ class Entry(BaseModel):
     body: str = Field(default="", max_length=50000)
     doc_ids: list[str] = Field(default_factory=list, max_length=100)
     item_ids: list[str] = Field(default_factory=list, max_length=100)
+
+
+class MaterialExtractRequest(BaseModel):
+    ids: List[str] = Field(default_factory=list, max_length=20)
+    title: str = ""
 
 
 def get_paper(doc_id):
@@ -109,7 +115,8 @@ def excerpts(doc):
 
 
 @router.post("/analyze/{action}")
-def analyze(action: Literal["compare", "gaps", "organize"], selection: Selection):
+def analyze(action: Literal["compare", "gaps", "organize"], selection: Selection,
+            _user: Optional[Dict[str, Any]] = Depends(auth.require_login_if_enforced)):
     docs = [get_paper(doc_id) for doc_id in dict.fromkeys(selection.ids)]
     cap = 20 if action == "organize" else 10
     minimum = 1 if action == "organize" else 2
@@ -205,17 +212,20 @@ def persist(kind, entry, entry_id=None):
 
 
 @router.post("/entries/{kind}")
-def create_entry(kind: Kind, entry: Entry):
+def create_entry(kind: Kind, entry: Entry,
+                 _user: Optional[Dict[str, Any]] = Depends(auth.require_login_if_enforced)):
     return persist(kind, entry)
 
 
 @router.put("/entries/{kind}/{entry_id}")
-def edit_entry(kind: Kind, entry_id: str, entry: Entry):
+def edit_entry(kind: Kind, entry_id: str, entry: Entry,
+               _user: Optional[Dict[str, Any]] = Depends(auth.require_login_if_enforced)):
     return persist(kind, entry, entry_id)
 
 
 @router.delete("/entries/{kind}/{entry_id}")
-def delete_entry(kind: Kind, entry_id: str):
+def delete_entry(kind: Kind, entry_id: str,
+                 _user: Optional[Dict[str, Any]] = Depends(auth.require_login_if_enforced)):
     with store.connect() as db:
         if not db.execute("DELETE FROM research_entries WHERE id=? AND kind=?", (entry_id, kind)).rowcount:
             raise HTTPException(404, "记录不存在")
@@ -258,3 +268,50 @@ def export_entry(kind: Kind, entry_id: str, fmt: Literal["md", "docx"]):
         mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     return Response(content, media_type=mime,
                     headers={"Content-Disposition": f'attachment; filename="k04-{kind}.{fmt}"'})
+
+
+@router.post("/materials/extract")
+def extract_materials(request: MaterialExtractRequest,
+                      _user: Optional[Dict[str, Any]] = Depends(auth.require_login_if_enforced)):
+    """从已入库文献、AI 精读报告与候选空白本地抽取综述素材，不调用模型。"""
+    ids = list(dict.fromkeys(request.ids or []))
+    if not ids:
+        raise HTTPException(400, "请先选择文献")
+    sections = []
+    for doc_id in ids:
+        doc = store.get_document(doc_id)
+        if not doc:
+            raise HTTPException(404, f"文献不可用：{doc_id}")
+        report = analysis_reports.get_cached_report(doc_id) or {}
+        fields = report.get("fields") or {}
+        lines = [
+            f"## {doc.title}",
+            f"摘要：{doc.abstract or '未提及'}",
+            f"材料：{fields.get('materials') or '未提及'}",
+            f"方法：{fields.get('methods') or '未提及'}",
+            f"结果：{fields.get('results') or '未提及'}",
+            f"局限：{fields.get('limitations') or '未提及'}",
+        ]
+        evidence = report.get("evidence") or []
+        if evidence:
+            lines.append("原文证据：")
+            lines.extend(f"- {item.get('quote', '')}（第 {item.get('page', 0)} 页）" for item in evidence[:5])
+        related = [gap.question for gap in store.list_gaps() if gap.source_doc_id == doc_id][:3]
+        if related:
+            lines.append("相关候选空白：")
+            lines.extend(f"- {question}" for question in related)
+        sections.append("\n".join(lines))
+    title = request.title.strip() or f"综述素材 · {len(ids)} 篇文献"
+    return persist("material", Entry(title=title, body="\n\n".join(sections), doc_ids=ids))
+
+
+@router.patch("/materials/{entry_id}")
+def correct_material(entry_id: str, entry: Entry,
+                     _user: Optional[Dict[str, Any]] = Depends(auth.require_login_if_enforced)):
+    return persist("material", entry, entry_id)
+
+
+@router.delete("/materials/{entry_id}")
+def delete_material(entry_id: str,
+                    _user: Optional[Dict[str, Any]] = Depends(auth.require_login_if_enforced)):
+    return delete_entry("material", entry_id)

@@ -131,6 +131,17 @@ def require_user(authorization: Optional[str] = Header(default=None)) -> Dict[st
     return user
 
 
+def require_login_if_enforced(authorization: Optional[str] = Header(default=None)) -> Optional[Dict[str, Any]]:
+    """K04_REQUIRE_LOGIN=1 时要求 Bearer token；默认放行以兼容离线测试与旧部署。"""
+    if os.getenv("K04_REQUIRE_LOGIN", "0") != "1":
+        return None
+    token = authorization[7:].strip() if authorization and authorization.lower().startswith("bearer ") else None
+    user = current_user(token)
+    if not user:
+        raise HTTPException(401, "请先登录后再执行此操作")
+    return user
+
+
 def update_profile(token: str, display_name: str) -> Dict[str, Any]:
     user = current_user(token)
     if not user:

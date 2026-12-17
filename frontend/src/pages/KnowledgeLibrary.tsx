@@ -8,6 +8,54 @@ const labels = { material: '综述素材整理', card: '知识卡片', package: 
 const empty: EntryInput = { title: '', body: '', doc_ids: [], item_ids: [] }
 const entryKey = (entry: Entry) => `${entry.kind}:${entry.id}`
 
+type Overview = {
+  entries: Record<string, number>; materials: number; cards: number; packages: number
+  documents: number; gaps: number; reports: number
+}
+
+/** 科研知识库总览：只统计真实记录，不补造数字。 */
+function KnowledgeOverview({ onSynced }: { onSynced?: () => void }) {
+  const [overview, setOverview] = useState<Overview | null>(null)
+  const [status, setStatus] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    api.knowledgeOverview().then(setOverview).catch(err => setError(err.message))
+  }, [])
+
+  async function sync() {
+    setBusy(true)
+    setStatus('')
+    setError('')
+    try {
+      const result = await api.knowledgeSync()
+      setStatus(`已同步 ${result.created} 条精读结果为综述素材`)
+      setOverview(await api.knowledgeOverview())
+      onSynced?.()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <div className="panel research-stack">
+    <h2>知识库总览</h2>
+    {overview && <p className="small muted">
+      研究素材 {overview.materials} · 知识卡片 {overview.cards} · 专题汇编 {overview.packages}
+      {' '}· 文献 {overview.documents} · 候选空白 {overview.gaps} · AI 精读报告 {overview.reports}
+    </p>}
+    {!overview && !error && <p className="small muted">正在统计知识库…</p>}
+    <div className="row">
+      <button disabled={busy} onClick={() => void sync()}>{busy ? '同步中…' : '同步 AI 精读结果为素材'}</button>
+      <Link to="/knowledge/export">导出素材与专题</Link>
+    </div>
+    {status && <p role="status">{status}</p>}
+    {error && <p role="alert">{error}</p>}
+  </div>
+}
+
 function DownloadLinks({ entry }: { entry: Entry }) {
   return <div className="row">
     <a href={api.exportEntry(entry.kind, entry.id, 'docx')} download>下载 Word</a>
@@ -119,8 +167,20 @@ export function KnowledgeEditor({ kind }: { kind: EntryKind }) {
     })
   }
 
+  function extract() {
+    void run(async () => {
+      const item = await api.extractMaterials(form.doc_ids, form.title.trim())
+      setEntries(list => [item, ...list.filter(value => value.id !== item.id)])
+      open(item)
+      setStatus('已从所选文献抽取并保存综述素材，请核验内容。')
+    })
+  }
+
   return <section className="research-page">
     <h1>{labels[kind]}</h1>
+    <KnowledgeOverview onSynced={() => {
+      api.entries(kind).then(setEntries).catch(() => undefined)
+    }} />
     <div className="knowledge-grid">
       <aside className="panel research-stack">
         <div className="row"><h2>已保存</h2><button disabled={busy} onClick={() => open()}>新建</button></div>
@@ -151,6 +211,7 @@ export function KnowledgeEditor({ kind }: { kind: EntryKind }) {
             setIds={doc_ids => setForm(value => ({ ...value, doc_ids }))} />}
           <div className="row">
             <button className="primary" type="submit" disabled={!form.title.trim() || (kind === 'package' && !form.item_ids.length)}>保存</button>
+            {kind === 'material' && <button type="button" disabled={!form.doc_ids.length} onClick={extract}>从文献抽取素材</button>}
             {kind === 'material' && <button type="button" disabled={!form.doc_ids.length} onClick={organize}>用 DeepSeek 整理</button>}
             {entry && <button type="button" onClick={remove}>删除</button>}
           </div>
@@ -165,7 +226,7 @@ export function KnowledgeEditor({ kind }: { kind: EntryKind }) {
           {item.sources.map(source => <Link key={source.id}
             to={`/papers/manage?doc=${encodeURIComponent(source.id)}`}>{source.title}</Link>)}
         </details>)}
-        {entry && kind === 'package' && <DownloadLinks entry={entry} />}
+        {entry && <DownloadLinks entry={entry} />}
       </form>
     </div>
   </section>

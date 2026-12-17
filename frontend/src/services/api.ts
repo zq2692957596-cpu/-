@@ -63,6 +63,26 @@ export const api = {
     request<{ deleted: boolean }>(`${workspace}/entries/${kind}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   exportEntry: (kind: EntryKind, id: string, format: 'md' | 'docx') =>
     `${BASE}${workspace}/export/${kind}/${encodeURIComponent(id)}/${format}`,
+  extractMaterials: (ids: string[], title = '') =>
+    request<Entry>(`${workspace}/materials/extract`, write('POST', { ids, title })),
+  correctMaterial: (id: string, entry: EntryInput) =>
+    request<Entry>(`${workspace}/materials/${encodeURIComponent(id)}`, write('PATCH', entry)),
+  deleteMaterial: (id: string) =>
+    request<{ deleted: boolean }>(`${workspace}/materials/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // ---- 科研知识库 ----
+  knowledgeOverview: () => request<{
+    entries: Record<string, number>; materials: number; cards: number; packages: number
+    documents: number; gaps: number; reports: number
+  }>('/api/knowledge/overview'),
+  knowledgeResults: (docId = '') =>
+    request<{ entries: Entry[]; reports: any[] }>(`/api/knowledge/results${docId ? `?doc_id=${encodeURIComponent(docId)}` : ''}`),
+  knowledgeSync: () => request<{ created: number; entry: Entry }>(
+    '/api/knowledge/sync', { method: 'POST' }),
+  knowledgeToMaterial: (entry: EntryInput) =>
+    request<Entry>('/api/knowledge/to-material', write('POST', entry)),
+  knowledgeToCard: (entry: EntryInput) =>
+    request<Entry>('/api/knowledge/to-card', write('POST', entry)),
 
   health: () => request<any>('/api/health'),
   mode: () => request<{ mode: string }>('/api/mode'),

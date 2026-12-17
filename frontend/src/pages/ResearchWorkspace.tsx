@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../services/api'
 import type { Document } from '../types'
-import type { Finding, PdfPage } from '../types/workspace'
+import type { PdfPage } from '../types/workspace'
 
 export function useLibraryDocuments() {
   const [docs, setDocs] = useState<(Document & { pdf_name: string })[]>([])
@@ -158,13 +158,32 @@ export function PdfAnalysis() {
         .map(([key, value]) => `${key}：${String(value)}`).join('\n\n')
       const evidenceText = (report.evidence || [])
         .map((item: any) => `[第${item.page}页] ${item.quote}`).join('\n')
-      await api.saveEntry('card', {
+      await api.knowledgeToCard({
         title: report.file_name || 'AI 精读报告',
         body: [fieldText, evidenceText].filter(Boolean).join('\n\n'),
         doc_ids: [selected],
         item_ids: [],
       })
       setFeedback('已保存到知识卡片')
+    } catch (error) {
+      setError((error as Error).message)
+    }
+  }
+
+  async function saveReportAsMaterial() {
+    if (!report) return
+    try {
+      const fieldText = Object.entries(report.fields || {})
+        .map(([key, value]) => `${key}：${String(value)}`).join('\n\n')
+      const evidenceText = (report.evidence || [])
+        .map((item: any) => `[第${item.page}页] ${item.quote}`).join('\n')
+      await api.knowledgeToMaterial({
+        title: `${report.file_name || 'AI 精读报告'} · 综述素材`,
+        body: [fieldText, evidenceText].filter(Boolean).join('\n\n'),
+        doc_ids: [selected],
+        item_ids: [],
+      })
+      setFeedback('已保存为综述素材')
     } catch (error) {
       setError((error as Error).message)
     }
@@ -203,7 +222,8 @@ export function PdfAnalysis() {
         <button disabled={!selected || reportBusy} onClick={() => runInterpret(true)}>
           {reportBusy ? '分析中…' : '重新分析'}
         </button>
-        <button disabled={!report} onClick={() => void saveReport()}>保存知识库</button>
+        <button disabled={!report} onClick={() => void saveReport()}>保存知识卡片</button>
+        <button disabled={!report} onClick={() => void saveReportAsMaterial()}>存为综述素材</button>
         <button disabled={!report} onClick={exportReport}>导出报告</button>
       </div>
     </div>
@@ -308,17 +328,17 @@ export function PdfAnalysis() {
   </section>
 }
 
-export function LiteratureAnalysis({ action }: { action: 'compare' | 'gaps' }) {
+export function LiteratureAnalysis() {
   const { docs, issue } = useLibraryDocuments()
   const [params] = useSearchParams()
   const [ids, setIds] = useState<string[]>(() => [...new Set(params.getAll('doc'))].slice(0, 10))
-  const [results, setResults] = useState<Finding[] | null>(null)
   const [comparison, setComparison] = useState<any>(null)
   const [tab, setTab] = useState<'content' | 'performance' | 'conditions' | 'evidence'>('content')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [verifying, setVerifying] = useState(false)
-  const heading = action === 'compare' ? '文献对比' : '研究空白分析'
+  const [status, setStatus] = useState('')
+  const heading = '文献对比'
 
   function currentReportId(): string {
     return comparison?.papers?.find((paper: any) => paper.report_id)?.report_id || ''
@@ -327,16 +347,12 @@ export function LiteratureAnalysis({ action }: { action: 'compare' | 'gaps' }) {
   async function analyze() {
     setBusy(true)
     setError('')
-    setResults(null)
+    setStatus('')
     setComparison(null)
     try {
-      if (action === 'compare') {
-        const dimension = tab === 'performance' ? 'performance'
-          : tab === 'conditions' ? 'conditions' : 'research'
-        setComparison(await api.compareReports(ids, dimension))
-      } else {
-        setResults((await api.workspaceAnalysis(action, ids)).items)
-      }
+      const dimension = tab === 'performance' ? 'performance'
+        : tab === 'conditions' ? 'conditions' : 'research'
+      setComparison(await api.compareReports(ids, dimension))
     } catch (error) {
       setError((error as Error).message)
     } finally {
@@ -414,6 +430,35 @@ export function LiteratureAnalysis({ action }: { action: 'compare' | 'gaps' }) {
     download('k04-comparison.csv', csv, 'text/csv')
   }
 
+  /** 对比结果转综述素材：保存到知识库并给出跳转入口。 */
+  async function saveComparisonAsMaterial() {
+    if (!comparison) return
+    const matrix = comparison.comparison_matrix || {}
+    const lines: string[] = []
+    for (const [group, groupRows] of Object.entries(matrix)) {
+      lines.push(`## ${group}`)
+      for (const row of groupRows as any[]) {
+        lines.push(`### ${row.paper_id || row.doc_id}`)
+        for (const item of row.items || []) {
+          if (item.content !== undefined) lines.push(`- ${item.label || item.field}：${item.content}`)
+          else lines.push(`- ${item.field}：${item.quote}（${item.locator}）`)
+        }
+      }
+      lines.push('')
+    }
+    try {
+      await api.knowledgeToMaterial({
+        title: `文献对比 · ${ids.length} 篇`,
+        body: lines.join('\n'),
+        doc_ids: ids,
+        item_ids: [],
+      })
+      setStatus('对比结果已存为综述素材')
+    } catch (error) {
+      setError((error as Error).message)
+    }
+  }
+
   function renderMatrix(group: string) {
     const rows = comparison?.comparison_matrix?.[group] || []
     return rows.map((row: any) => <article className="panel" key={row.doc_id}>
@@ -430,37 +475,6 @@ export function LiteratureAnalysis({ action }: { action: 'compare' | 'gaps' }) {
     </article>)
   }
 
-  if (action === 'gaps') {
-    return <section className="research-page">
-      <h1>{heading}</h1>
-      <div className="panel research-stack">
-        <PaperPicker docs={docs} ids={ids} setIds={setIds} limit={10} />
-        <button className="primary" disabled={busy || ids.length < 2} onClick={analyze}>
-          {busy ? '分析中…' : `开始${heading}`}
-        </button>
-        {(error || issue) && <p role="alert">{error || issue}</p>}
-      </div>
-      {results && <div className="research-stack">
-        <h2>候选研究空白</h2>
-        {!results.length && <p>本次没有生成可回查证据的条目。</p>}
-        {results.map((result, index) => <article className="panel" key={index}>
-          <h3>{result.title} <span className="badge">{result.status}</span></h3>
-          <p>{result.summary}</p>
-          {result.evidence.map((item, i) => <blockquote key={i}>
-            <p>{item.quote}</p>
-            <Link to={item.page ? `/analysis/pdf?doc=${encodeURIComponent(item.doc_id)}&page=${item.page}`
-              : `/papers/manage?doc=${encodeURIComponent(item.doc_id)}`}>{item.title} · {item.locator}</Link>
-          </blockquote>)}
-          <Link to="/knowledge/materials" state={{
-            title: result.title,
-            body: [result.summary, ...result.evidence.map(item => `${item.title} · ${item.locator}\n${item.quote}`)].join('\n\n'),
-            doc_ids: [...new Set(result.evidence.map(item => item.doc_id))],
-          }}>加入综述素材</Link>
-        </article>)}
-      </div>}
-    </section>
-  }
-
   return <section className="research-page">
     <h1>{heading}</h1>
     <div className="panel research-stack">
@@ -471,9 +485,11 @@ export function LiteratureAnalysis({ action }: { action: 'compare' | 'gaps' }) {
         </button>
         <button onClick={() => exportComparison('csv')} disabled={!comparison}>导出 CSV</button>
         <button onClick={() => exportComparison('md')} disabled={!comparison}>导出 Markdown</button>
+        <button onClick={() => void saveComparisonAsMaterial()} disabled={!comparison}>存为综述素材</button>
         <Link to={`/gaps?${ids.map(id => `doc=${encodeURIComponent(id)}`).join('&')}`}>传给研究空白分析</Link>
       </div>
       {(error || issue) && <p role="alert">{error || issue}</p>}
+      {status && <p role="status">{status}</p>}
     </div>
     {comparison && <>
       <div className="row">

@@ -2,37 +2,71 @@ import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../services/api'
 import { useData } from '../hooks/useData'
+import { PaperPicker, useLibraryDocuments } from './ResearchWorkspace'
 
 const LEVEL_STEPS: Record<string, number> = { 低: 1, 中: 2, 高: 3 }
 
 export default function Gaps() {
   const { gaps, runGaps, refresh, loading, mode, documents } = useData()
+  const { docs, issue } = useLibraryDocuments()
   const [params] = useSearchParams()
-  const scopedIds = [...new Set(params.getAll('doc'))].slice(0, 10)
+  const [scoped, setScoped] = useState<string[]>(() => [...new Set(params.getAll('doc'))].slice(0, 10))
   const [filter, setFilter] = useState('全部')
   const [detail, setDetail] = useState<string | null>(null)
   const [note, setNote] = useState('')
-  const [issue, setIssue] = useState('')
+  const [issueText, setIssueText] = useState('')
+  const [status, setStatus] = useState('')
+  const [saving, setSaving] = useState(false)
   const rows = gaps.filter(gap => filter === '全部' || gap.status === filter)
 
   async function extract() {
-    setIssue('')
+    setIssueText('')
+    setStatus('')
     try {
-      await runGaps(scopedIds)
+      await runGaps(scoped)
+      setStatus(scoped.length ? `已按所选 ${scoped.length} 篇文献提取候选线索` : '已按全库文献提取候选线索')
     } catch (error) {
-      setIssue((error as Error).message)
+      setIssueText((error as Error).message)
     }
   }
 
   async function verify(id: string, status: string) {
-    setIssue('')
+    setIssueText('')
     try {
       await api.verifyGap(id, status, note)
       await refresh()
       setDetail(null)
       setNote('')
     } catch (error) {
-      setIssue((error as Error).message)
+      setIssueText((error as Error).message)
+    }
+  }
+
+  async function saveAsCard(gap: (typeof gaps)[number]) {
+    setSaving(true)
+    setIssueText('')
+    setStatus('')
+    try {
+      const support = gap.support_evidence || []
+      const counter = gap.counter_evidence || []
+      await api.knowledgeToCard({
+        title: gap.name || gap.question,
+        body: [
+          `未解决问题：${gap.unresolved || gap.evidence_sentence}`,
+          `现有进展：${gap.progress || '未提及'}`,
+          `潜在方向：${gap.potential_direction || '需人工判断'}`,
+          `证据充分度：${gap.evidence_level || '低'}`,
+          support.length ? `支持证据：\n${support.map(item => `· ${item.title} · ${item.locator}\n${item.quote}`).join('\n')}` : '',
+          counter.length ? `反向证据：\n${counter.map(item => `· ${item.title} · ${item.locator}\n${item.quote}`).join('\n')}` : '',
+        ].filter(Boolean).join('\n\n'),
+        doc_ids: [...new Set([...support, ...counter].map(item => item.doc_id))],
+        item_ids: [],
+      })
+      setStatus('候选空白已转为知识卡片')
+    } catch (error) {
+      setIssueText((error as Error).message)
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -49,19 +83,23 @@ export default function Gaps() {
   return <div className="workbench">
     <div>
       <div className="eyebrow">Discovery / Research Gaps</div>
-      <div className="row"><h1>研究空白发现</h1>{mode === '演示模式' && <span className="badge demo">演示数据</span>}</div>
-      <div className="row" style={{ marginBottom: 16 }}>
-        <button className="primary" disabled={loading || documents.length < 2}
-          onClick={() => void extract()}>
-          {loading ? '分析中…' : scopedIds.length ? `按所选 ${scopedIds.length} 篇提取` : '提取候选研究线索'}
-        </button>
-        <select style={{ maxWidth: 160 }} value={filter} onChange={event => setFilter(event.target.value)}>
-          {['全部', '待核验', '已核验', '存在疑问'].map(status => <option key={status}>{status}</option>)}
-        </select>
+      <div className="row"><h1>研究空白分析</h1>{mode === '演示模式' && <span className="badge demo">演示数据</span>}</div>
+      <div className="panel research-stack">
+        <PaperPicker docs={docs} ids={scoped} setIds={setScoped} limit={10} />
+        <div className="row">
+          <button className="primary" disabled={loading || documents.length < 2}
+            onClick={() => void extract()}>
+            {loading ? '分析中…' : scoped.length ? `按所选 ${scoped.length} 篇提取` : '提取候选研究线索'}
+          </button>
+          <select style={{ maxWidth: 160 }} value={filter} onChange={event => setFilter(event.target.value)}>
+            {['全部', '待核验', '已核验', '存在疑问'].map(status => <option key={status}>{status}</option>)}
+          </select>
+        </div>
+        {(issueText || issue || documents.length < 2) && <p role="alert" className="small">
+          {issueText || issue || '研究空白分析至少需要 2 篇文献。'}
+        </p>}
+        {status && <p role="status" className="small">{status}</p>}
       </div>
-      {(issue || documents.length < 2) && <p role="alert" className="small">
-        {issue || '研究空白分析至少需要 2 篇文献。'}
-      </p>}
       <p className="muted small">候选卡只展示可回查证据与人工核验状态，不生成置信度百分比或空白度评分。</p>
       {documents.length === 0 && <p className="small" style={{ marginBottom: 12 }}>
         文献库还没有文献，提取研究空白需要先有文献。<Link to="/papers/manage">去文献库选择</Link>
@@ -79,7 +117,11 @@ export default function Gaps() {
         </div>
         <p className="small">未解决问题：{gap.unresolved || gap.evidence_sentence}</p>
         <p className="small">潜在方向：{gap.potential_direction || '需人工判断'}</p>
-        <div className="row"><button onClick={() => setDetail(gap.id)}>查看支持与反向证据</button></div>
+        <div className="row">
+          <button onClick={() => setDetail(gap.id)}>查看支持与反向证据</button>
+          <button disabled={saving} onClick={() => void saveAsCard(gap)}>转为知识卡片</button>
+          <Link to="/knowledge/cards">查看知识卡片</Link>
+        </div>
       </div>) : <div className="empty">尚未生成候选线索。请先导入至少 2 篇文献并执行提取。</div>}
     </div>
     <aside><div className="panel">
