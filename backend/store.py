@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, Iterator, List, Optional
 from uuid import uuid4
 
 from .schemas import Document, GapCandidate, LibraryFolder, Topic
@@ -33,6 +34,10 @@ CREATE TABLE IF NOT EXISTS gaps (
     evidence_sentence TEXT, source_doc_id TEXT, source_title TEXT, doi TEXT,
     match_count INTEGER, verification_note TEXT, created_at TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS research_entries (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_research_entries_kind ON research_entries(kind, updated_at);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS groups (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT DEFAULT ''
@@ -83,6 +88,11 @@ EXTRA_COLUMNS: Dict[str, str] = {
     "source_url": "TEXT DEFAULT ''",
     "analysis_basis": "TEXT DEFAULT ''",
     "starred": "INTEGER DEFAULT 0",
+    "paper_id": "TEXT DEFAULT ''",
+    "file_hash": "TEXT DEFAULT ''",
+    "document_id": "TEXT DEFAULT ''",
+    "report_id": "TEXT DEFAULT ''",
+    "evidence_id": "TEXT DEFAULT ''",
 }
 
 JSON_COLUMNS = ("authors", "keywords", "missing_fields")
@@ -92,11 +102,24 @@ def now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def connect() -> sqlite3.Connection:
+@contextmanager
+def connect() -> Iterator[sqlite3.Connection]:
+    """打开数据库连接并在退出时提交、回滚和关闭。
+
+    Python 的 sqlite3.Connection 上下文管理器不会关闭文件句柄；Windows 下
+    测试临时库清理会因此报 WinError 32，所以这里显式管理生命周期。
+    """
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DB_PATH, timeout=10)
     connection.row_factory = sqlite3.Row
-    return connection
+    try:
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 
 def _migrate(connection: sqlite3.Connection) -> None:
@@ -104,9 +127,28 @@ def _migrate(connection: sqlite3.Connection) -> None:
     for name, column_type in EXTRA_COLUMNS.items():
         if name not in existing:
             connection.execute(f"ALTER TABLE documents ADD COLUMN {name} {column_type}")
+    # 新字段回填：不修改原有 id，只给新增列赋稳定值
+    connection.execute("UPDATE documents SET paper_id=id WHERE COALESCE(paper_id,'')=''")
+    connection.execute(
+        "UPDATE documents SET file_hash=pdf_sha1 "
+        "WHERE COALESCE(file_hash,'')='' AND COALESCE(pdf_sha1,'')<>''"
+    )
+    connection.execute(
+        "UPDATE documents SET document_id='pdf-' || substr(file_hash,1,12) "
+        "WHERE COALESCE(document_id,'')='' AND COALESCE(file_hash,'')<>''"
+    )
+    connection.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_paper_id "
+        "ON documents(paper_id) WHERE paper_id<>''"
+    )
+    for column in ("file_hash", "document_id", "report_id", "evidence_id"):
+        connection.execute(
+            f"CREATE INDEX IF NOT EXISTS idx_documents_{column} ON documents({column})"
+        )
     gap_columns = {row["name"] for row in connection.execute("PRAGMA table_info(gaps)")}
-    if "created_at" not in gap_columns:
-        connection.execute("ALTER TABLE gaps ADD COLUMN created_at TEXT DEFAULT ''")
+    for name, column_type in {"created_at": "TEXT DEFAULT ''", **GAP_EXTRA_COLUMNS}.items():
+        if name not in gap_columns:
+            connection.execute(f"ALTER TABLE gaps ADD COLUMN {name} {column_type}")
 
 
 def init() -> None:
@@ -145,21 +187,25 @@ def clear_all() -> None:
 
 
 def save_documents(documents: List[Document]) -> None:
-    """只更新原有 11 个字段，避免覆盖 PDF、状态等文献库扩展字段。"""
+    """更新原有字段并补全统一 ID，不覆盖 PDF、状态等文献库扩展字段。"""
     with connect() as connection:
         for doc in documents:
+            paper_id = doc.paper_id or doc.id
+            file_hash = doc.file_hash or doc.pdf_sha1
             connection.execute(
                 """INSERT INTO documents (id, title, abstract, year, doi, authors, journal,
-                        keywords, source, topic_id, missing_fields)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                        keywords, source, topic_id, missing_fields, paper_id, file_hash)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(id) DO UPDATE SET
                         title=excluded.title, abstract=excluded.abstract, year=excluded.year,
                         doi=excluded.doi, authors=excluded.authors, journal=excluded.journal,
                         keywords=excluded.keywords, source=excluded.source,
-                        topic_id=excluded.topic_id, missing_fields=excluded.missing_fields""",
+                        topic_id=excluded.topic_id, missing_fields=excluded.missing_fields,
+                        paper_id=excluded.paper_id,
+                        file_hash=COALESCE(NULLIF(excluded.file_hash,''), documents.file_hash)""",
                 (doc.id, doc.title, doc.abstract, doc.year, doc.doi, _dump(doc.authors),
                  doc.journal, _dump(doc.keywords), doc.source, doc.topic_id,
-                 _dump(doc.missing_fields)),
+                 _dump(doc.missing_fields), paper_id, file_hash),
             )
 
 
@@ -169,6 +215,10 @@ def save_paper(document: Document) -> None:
     document.updated_at = stamp
     if not document.created_at:
         document.created_at = stamp
+    document.paper_id = document.paper_id or document.id
+    document.file_hash = document.file_hash or document.pdf_sha1
+    if not document.document_id and document.file_hash:
+        document.document_id = f"pdf-{document.file_hash[:12]}"
     columns = BASE_COLUMNS + tuple(EXTRA_COLUMNS)
     values: List[Any] = [
         document.id, document.title, document.abstract, document.year, document.doi,
@@ -183,6 +233,8 @@ def save_paper(document: Document) -> None:
         document.materials, document.results, document.created_at,
         document.updated_at, document.deleted_at, document.source_url,
         document.analysis_basis, int(bool(document.starred)),
+        document.paper_id, document.file_hash, document.document_id,
+        document.report_id, document.evidence_id,
     ]
     placeholders = ",".join("?" * len(columns))
     updates = ",".join(f"{column}=excluded.{column}" for column in columns if column != "id")
@@ -237,6 +289,46 @@ def find_by_sha1(sha1: str) -> Optional[Document]:
     return _row_to_document(row) if row else None
 
 
+IDENTITY_COLUMNS = {"paper_id", "file_hash", "document_id", "report_id", "evidence_id"}
+
+
+def find_by_identity(column: str, value: str, include_deleted: bool = False) -> Optional[Document]:
+    """按统一身份字段反查文献；列名走白名单，避免拼接外部输入。"""
+    if column not in IDENTITY_COLUMNS or not value:
+        return None
+    needle = str(value).strip()
+    if column == "file_hash":
+        needle = needle.lower()
+    query = f"SELECT * FROM documents WHERE {column}=?"
+    params: List[Any] = [needle]
+    if not include_deleted:
+        query += " AND COALESCE(deleted_at,'')=''"
+    query += " LIMIT 1"
+    with connect() as connection:
+        row = connection.execute(query, tuple(params)).fetchone()
+    return _row_to_document(row) if row else None
+
+
+def find_by_paper_id(paper_id: str, include_deleted: bool = False) -> Optional[Document]:
+    return find_by_identity("paper_id", paper_id, include_deleted)
+
+
+def find_by_file_hash(file_hash: str, include_deleted: bool = False) -> Optional[Document]:
+    return find_by_identity("file_hash", file_hash, include_deleted)
+
+
+def find_by_document_id(document_id: str, include_deleted: bool = False) -> Optional[Document]:
+    return find_by_identity("document_id", document_id, include_deleted)
+
+
+def find_by_report_id(report_id: str, include_deleted: bool = False) -> Optional[Document]:
+    return find_by_identity("report_id", report_id, include_deleted)
+
+
+def find_by_evidence_id(evidence_id: str, include_deleted: bool = False) -> Optional[Document]:
+    return find_by_identity("evidence_id", evidence_id, include_deleted)
+
+
 def next_seq() -> int:
     with connect() as connection:
         row = connection.execute(
@@ -250,6 +342,11 @@ def update_paper(doc_id: str, fields: Dict[str, Any]) -> Optional[Document]:
     if not fields:
         return get_document(doc_id)
     fields = dict(fields)
+    if "pdf_sha1" in fields and "file_hash" not in fields:
+        fields["file_hash"] = fields["pdf_sha1"] or ""
+    if "file_hash" in fields and "document_id" not in fields:
+        file_hash = str(fields["file_hash"] or "")
+        fields["document_id"] = f"pdf-{file_hash[:12]}" if file_hash else ""
     fields["updated_at"] = now_iso()
     assignments = ",".join(f"{column}=?" for column in fields)
     values = list(fields.values()) + [doc_id]
@@ -350,15 +447,29 @@ def list_topics() -> List[Topic]:
     ) for row in rows]
 
 
+GAP_EXTRA_COLUMNS: Dict[str, str] = {
+    "name": "TEXT DEFAULT ''",
+    "progress": "TEXT DEFAULT ''",
+    "unresolved": "TEXT DEFAULT ''",
+    "support_evidence": "TEXT DEFAULT '[]'",
+    "counter_evidence": "TEXT DEFAULT '[]'",
+    "potential_direction": "TEXT DEFAULT ''",
+    "evidence_level": "TEXT DEFAULT '低'",
+    "human_status": "TEXT DEFAULT '待人工核验'",
+    "search_scope": "TEXT DEFAULT ''",
+}
 GAP_COLUMNS = (
     "id", "question", "type", "topic_id", "status", "evidence_sentence",
     "source_doc_id", "source_title", "doi", "match_count", "verification_note",
-    "created_at",
+    "created_at", *GAP_EXTRA_COLUMNS,
 )
+GAP_JSON_COLUMNS = ("support_evidence", "counter_evidence")
 
 
 def _row_to_gap(row: sqlite3.Row) -> GapCandidate:
     item = dict(row)
+    for key in GAP_JSON_COLUMNS:
+        item[key] = _load(item.get(key), [])
     allowed = set(GapCandidate.model_fields)
     return GapCandidate(**{key: value for key, value in item.items() if key in allowed})
 
@@ -379,7 +490,11 @@ def save_gaps(gaps: List[GapCandidate]) -> None:
                 f"ON CONFLICT(id) DO UPDATE SET {updates}",
                 (gap.id, gap.question, gap.type, gap.topic_id, gap.status,
                  gap.evidence_sentence, gap.source_doc_id, gap.source_title, gap.doi,
-                 gap.match_count, gap.verification_note, gap.created_at),
+                 gap.match_count, gap.verification_note, gap.created_at,
+                 gap.name, gap.progress, gap.unresolved,
+                 _dump(gap.support_evidence), _dump(gap.counter_evidence),
+                 gap.potential_direction, gap.evidence_level, gap.human_status,
+                 gap.search_scope),
             )
 
 
@@ -394,8 +509,14 @@ def set_gap_status(gap_id: str, status: str, note: str = "") -> Optional[GapCand
         row = connection.execute("SELECT * FROM gaps WHERE id=?", (gap_id,)).fetchone()
         if not row:
             return None
+        human_status = (
+            "已人工核验" if status == "已核验"
+            else "待复核" if status == "存在疑问"
+            else "待人工核验"
+        )
         connection.execute(
-            "UPDATE gaps SET status=?, verification_note=? WHERE id=?", (status, note, gap_id)
+            "UPDATE gaps SET status=?, verification_note=?, human_status=? WHERE id=?",
+            (status, note, human_status, gap_id),
         )
         updated = connection.execute("SELECT * FROM gaps WHERE id=?", (gap_id,)).fetchone()
     return _row_to_gap(updated) if updated else None

@@ -10,13 +10,24 @@
 
 ## 三人合并（当前主线，2026-12-16 起）
 
-开发分支为 `integration/v2.0`（从 `develop/v2.0` 切出），原始版本一律只读、不修改。
+本分支 `integration/v2.0` 是三人合并的**唯一开发分支**，从 `develop/v2.0` 切出。原始版本一律只读、不修改。
 
-- 合并方案（定稿，唯一执行依据）：[docs/MERGE_PLAN.md](docs/MERGE_PLAN.md) —— 导航栏、合并原则、分工、文献分析模块定稿、十阶段验收标准。
-- 代码审查结论：[docs/MERGE_CODE_REVIEW.md](docs/MERGE_CODE_REVIEW.md) —— 五个必解问题及其文件与行号。
+- 合并方案（定稿）：[docs/MERGE_PLAN.md](docs/MERGE_PLAN.md) —— **唯一执行依据**，导航栏、合并原则、分工、文献分析模块定稿、分阶段验收标准全在其中。
+- 代码审查结论：[docs/MERGE_CODE_REVIEW.md](docs/MERGE_CODE_REVIEW.md) —— 五个必须优先解决的问题及其文件与行号。
 - 原始版本：`backup/v1.0.0`（本人）、`develop/v2.0`（技术基线）、`origin/zm-frontend`（zm）、`TextileResearchAI(2).zip`（第三位队员）。
 - 基线标签：`baseline/backup-v1.0.0-20261216`、`baseline/develop-v2.0-20261216`、`baseline/zm-frontend-20261216`；回滚用 `git reset --hard baseline/<tag>`。
-- 备份 bundle 在本地 `备份/`（已 gitignore，含真实密钥与数据库，不入库）。
+- 备份 bundle（本地 `备份/`，已 gitignore）：`backup-v1.0.0.bundle`、`develop-v2.0.bundle`、`main.bundle`。
+
+合并工作区用独立 worktree，避免影响主工作区与 5187 实例：
+
+```powershell
+$git = 'D:\Software\git\Git\cmd\git.exe'
+$p = 'D:\5、实习\专业实习\ui'
+$wt = 'C:\Users\DHUso\AppData\Local\Temp\k04-integration-worktree'
+& $git -C $p worktree add $wt integration/v2.0
+```
+
+改公共导航、路由、全局样式只由总负责人改；其余成员只改各自业务模块，减少合并冲突。第三位队员的 Streamlit 页面仅作调试版本，正式软件复用其 Python 业务代码。
 
 ## 目录结构
 
@@ -26,7 +37,31 @@ ui/
 ├── AGENTS.md                       # 本文件，AI 项目说明
 ├── VERSIONS.md                     # 版本清单与变更记录
 ├── .gitignore                      # 忽略缓存/依赖/敏感文件
+├── k04_local_app.py                # 单端口启动（后端 + 前端 dist 同在 5187）
 ├── 纺织文献综述与研究空白发现智能体_初步PRD.md  # 原始需求文档
+├── backend/                        # V2.0 合并版后端（当前主线）
+│   ├── app.py                      # FastAPI 入口与 HTTP 接口
+│   ├── auth.py                     # 本地账号鉴权（users/sessions、PBKDF2）
+│   ├── store.py                    # SQLite 存储与增量迁移
+│   ├── schemas.py                  # 数据模型
+│   ├── algorithms.py               # 聚类与研究空白候选生成
+│   ├── compare.py                  # 文献对比算法
+│   ├── papers.py / literature.py   # 文献库与公开检索
+│   ├── knowledge.py                # 科研知识库汇总与联动接口
+│   ├── workspace.py                # 工作台接口（素材抽取、条目 CRUD、导出）
+│   ├── analysis/                   # 第三位队员迁入并改写的分析模块
+│   │   ├── router.py               # /api/analysis/*（解析、精读、对比、证据核验、预算）
+│   │   ├── deepseek_service.py     # 复用 backend.ai 的 DeepSeek 客户端
+│   │   ├── literature_comparison_service.py / literature_evidence_verify_service.py
+│   │   └── database/               # analysis.db 读写（运行时数据）
+│   ├── tests/                      # 离线单元测试（138 项）
+│   ├── requirements.txt
+│   └── data/                       # 运行时数据（k04.db、analysis.db、pdfs/，已 gitignore）
+├── frontend/                       # V2.0 合并版前端
+│   ├── src/pages/                  # Dashboard、LiteratureImport/Manage、ResearchWorkspace、Gaps、KnowledgeLibrary 等
+│   ├── src/components/layout/      # navigation.ts（定稿导航）、Sidebar.tsx、TopBar.tsx
+│   └── dist/                       # 构建产物（gitignore，打包时单独附带）
+├── docs/                           # 合并方案、代码审查、设计系统、接口文档、测试记录
 └── v1.0/                           # 1.0 版本（自包含，历史版本只增不改）
     ├── README.md                   # 版本说明与快速启动
     ├── requirements.txt            # 依赖
@@ -44,6 +79,7 @@ ui/
 ```powershell
 $git = 'D:\Software\git\Git\cmd\git.exe'
 $p = 'D:\5、实习\专业实习\ui'
+$wt = 'C:\Users\DHUso\AppData\Local\Temp\k04-integration-worktree'   # 合并 worktree
 
 # 运行当前应用测试（根目录 backend/tests，用 py 启动器，不要用 python）
 Push-Location $p; py -m unittest discover -s backend/tests -t . -v; Pop-Location
@@ -51,9 +87,14 @@ Push-Location $p; py -m unittest discover -s backend/tests -t . -v; Pop-Location
 # 运行历史版本 v1.0 的测试
 Push-Location "$p\v1.0"; py -m unittest discover -s tests -v; Pop-Location
 
+# 单端口启动（后端 + 前端静态资源）
+Push-Location $wt; py k04_local_app.py; Pop-Location     # http://127.0.0.1:5187/#/
+
 # 查看状态
 & $git -C $p status --short --branch
 ```
+
+> 依赖提醒：`py` 启动器默认缺少 `pymupdf`，跑全量测试需要用带依赖的解释器（如 `测试/K04-v2.0-Python/.venv/Scripts/python.exe`），否则会因缺包产生大量导入错误。
 
 ## 版本与开发约定
 
@@ -71,14 +112,44 @@ Push-Location "$p\v1.0"; py -m unittest discover -s tests -v; Pop-Location
 
 ## 首页（`/`）
 
-- 组件 `frontend/src/pages/Dashboard.tsx`：标题「今天想研究什么？」+ 多行提问框 + 三个快捷入口，只放科研任务入口。
-- 检索：提交后跳到 `/papers?q=<内容>&type=<doi|natural>&run=<编号>`，由文献导入页按 `run` 编号自动检索一次并在结果区显示「本次检索」。DOI（`10.xxxx/…`）走 `doi`，研究主题与论文标题都走 `natural`。Enter 提交、Shift+Enter 换行，输入法组词时的回车不提交（`frontend/src/utils/ime.ts`）。
-- 上传：调用 `POST /api/papers/upload`，结果区提供「查看文献」（跳 `/papers/manage?doc=<id>`），失败可重试，非 PDF 文件直接拒绝。
-- 快捷入口：填入主题词「织物基柔性应变传感器」；比较多篇文献（跳 `/papers/manage?guide=compare`，当前版本没有多篇比较功能，页面会如实说明并引导用「分析所选」）；发现研究空白（跳 `/gaps`）。文献库为空时显示「去文献库选择」。
+- 组件 `frontend/src/pages/Dashboard.tsx`：对话式研究台（「有什么我能帮你的吗？」+ 对话/工作双标签 + 纺织研究动态流），右侧为「研究空间」导航区。
+- 检索与上传能力收在文献库「文献导入」页（`/papers`）：在线检索（主题/DOI）、PDF 批量上传、AI 扩词与检索词提示。
+- 首页问答调用 `/api/ai/chat`，只依据库内文献回答，不编造引用。
+
+## 导航（定稿，`frontend/src/components/layout/navigation.ts`）
+
+- 一级分组：文献库（文献导入 `/papers`、文献管理 `/papers/manage`）；文献分析（文献解读 `/analysis/pdf`、文献对比 `/analysis/compare`、研究空白分析 `/gaps`）；科研知识库（知识卡片 `/knowledge/cards`、研究素材 `/knowledge/materials`、专题汇编 `/knowledge/packages`）。
+- 数据看板为独立一级 `/papers/dashboard`；账号菜单固定在侧栏底部：个性化、个人资料、设置、帮助、退出登录。
+- 改导航只改 `navigation.ts` 与 `App.tsx` 路由，其余模块不得自行加侧栏项。
+
+## 账号鉴权（`backend/auth.py`）
+
+- SQLite `users`/`sessions` 表，PBKDF2 200k 加盐哈希，30 天会话；接口 `/api/auth/register|login|logout|me|profile|config`。
+- 前端 `frontend/src/services/api.ts` 自动带 `Authorization: Bearer <token>`；登录页 `/login`、资料页 `/profile`。
+- `K04_REQUIRE_LOGIN=1` 时分析（`backend/analysis/router.py`）与知识库/工作台（`backend/knowledge.py`、`backend/workspace.py`）的写接口要求登录；默认放行以兼容离线测试。
+
+## 文献分析模块（`backend/analysis/`）
+
+- 由第三位队员的 Streamlit 项目改写而来：去掉 `st.*` 调用与绝对路径，改为 FastAPI 路由 + 复用 `backend/ai.py` 的 DeepSeek 客户端，不重复实现模型调用。
+- 接口：`/api/analysis/pdf/parse`（PDF 解析）、`/api/analysis/interpret`（AI 精读，报告按「文献 + 文件哈希」缓存于 `backend/data/analysis.db`）、`/api/analysis/reports/{doc_id}`、`/api/analysis/compare-reports`（维度 research/performance/conditions）、`/api/analysis/evidence/verify` 与 `/manual`（证据核验与人工复核）、`/api/analysis/budget`（费用统计）。
+- 文献解读页四个标签：全文解析 / AI 精读 / 主题分析 / 证据核验；顶部动作：重新分析、保存知识卡片、存为综述素材、导出报告。
+- 文献对比页四个标签：科研内容 / 性能对比 / 实验条件 / 原文证据；对比结果可存为综述素材，并可「传给研究空白分析」。
+
+## 研究空白分析（`/gaps`，`frontend/src/pages/Gaps.tsx`）
+
+- 后端 `algorithms.find_gaps` 融合摘要、聚类主题与 AI 精读结果，输出至多 5 条候选；`/api/gaps/analyze` 支持 `doc_ids` 按选中文献提取，不传则扫描全库。
+- 候选卡字段：名称、现有进展、未解决问题、支持/反向证据、潜在方向、证据充分度、人工核验状态；不生成置信度百分比或空白度评分。
+- 页面区分「本次生成的候选线索」与「候选库」；`PATCH /api/gaps/{id}/verify` 负责人工核验状态。
+
+## 科研知识库（`frontend/src/pages/KnowledgeLibrary.tsx`、`backend/knowledge.py`）
+
+- 三页共用 `research_entries` 表（`kind` 区分 material/card/package），不另建库。
+- 接口：`/api/knowledge/overview`（总览计数）、`/api/knowledge/results`（按文献筛选）、`/api/knowledge/sync`（把已有 AI 精读报告汇总为素材，没有报告时明确报错不造数据）、`/api/knowledge/to-material`、`/api/knowledge/to-card`；条目 CRUD 与导出走 `/api/workspace/entries/*`、`/api/workspace/export/{kind}/{id}/{md|docx}`。
+- 联动：文献解读「保存知识卡片 / 存为综述素材」、文献对比「存为综述素材」、研究空白「转为知识卡片」；素材可汇入专题汇编再导出 Word/Markdown。
 
 ## 文献库模块（当前开发主线）
 
-- 数据：`documents` 表通过 `store._migrate()` 增量加列（pdf/状态/编号/时间），**不改原有列与 id**；`seq` 仅新文献分配，展示为 `P001`。
+- 数据：`documents` 表通过 `store._migrate()` 增量加列（pdf/状态/编号/时间 + `paper_id`/`file_hash`/`document_id`/`report_id`/`evidence_id`），**不改原有列与 id**；`seq` 仅新文献分配，展示为 `P001`。迁移列按插入顺序追加在 `EXTRA_COLUMNS` 末尾，不可随意插入中间。
 - PDF：落在 `backend/data/pdfs/<sha1>.pdf`（已 gitignore），库中只存相对路径；删除文献只移入回收站（`deleted_at`），附件与分组/收藏关系保留 30 天，恢复后 PDF 仍可打开；到期或清空回收站时才删文件、剔除主题引用、给关联 gap 追加备注。
 - 服务：`backend/papers.py`（上传/解析/去重/补附件/回收站/恢复/清理/AI 分析）、`backend/literature.py`（OpenAlex→Crossref 公开检索、标题等值置顶、OA PDF 下载前校验公网地址）、`backend/store.py`（分组/收藏夹/事件/看板统计）。
 - 接口：`/api/papers/*`、`/api/library/folders*`、`/api/library/trash*`、`/api/analytics/*`、`/api/ai/chat`；旧 `/api/documents/import` 保留（PDF 已改走文献库服务）。旧 `/api/papers/{id}` 删除语义已改为软删除。
@@ -88,4 +159,4 @@ Push-Location "$p\v1.0"; py -m unittest discover -s tests -v; Pop-Location
 - 全站配色：五色集中定义在 `frontend/src/styles/tokens.css`（灰调靛蓝 `--indigo`、灰紫 `--grape`、玫瑰粉紫 `--rose`、冰川浅蓝 `--glacier`、浅薰衣草紫 `--lavender`），所有页面与图表共用；`--accent/--ink/--madder/--sage` 是旧接口的语义别名。三种配色方案（冰川蓝/薰衣草/灰紫，`data-theme` + `k04-theme`）只改变底色与分隔线冷暖；`--danger #9C3A2F` 是色板外唯一信号色，只用于危险操作与连接失败。浅底（冰川/薰衣草）上一律用深色文字。样式集中在 `global.css`，不再区分文献库主题作用域。
 - 远程仓库：`https://github.com/zq2692957596-cpu/-.git`（私有，分支 `main`）。
 - 访问 GitHub 需经环境变量 `HTTP_PROXY` / `HTTPS_PROXY` 指定的代理（端口会变化，每次读取当前值）。
-- 大模型配置放仓库根目录 `.env`（模板 `.env.example`），由 `backend/ai.py` 读取；只对接 DeepSeek（变量前缀 `DEEPSEEK_*`，默认模型 `deepseek-flash`，综述可用 `DEEPSEEK_MODEL_HIGH` 指定 `deepseek-v4-pro`）。不接入 OpenAI：不引入 OpenAI SDK、不读取 `OPENAI_*`、不请求 `api.openai.com`。`DEEPSEEK_API_KEY` 不得提交，也不得出现在前端；缺失时依赖模型的操作提示「请先配置 DeepSeek」，文献库基础功能不受影响。
+- 大模型配置放仓库根目录 `.env`（模板 `.env.example`），由 `backend/ai.py` 读取；只对接 DeepSeek（变量前缀 `DEEPSEEK_*`，默认模型 `deepseek-flash`，综述可用 `DEEPSEEK_MODEL_HIGH` 指定 `deepseek-v4-pro`）。不接入 OpenAI：不引入 OpenAI SDK、不读取 `OPENAI_*`、不请求 `api.openai.com`。`DEEPSEEK_API_KEY` 不得提交，也不得出现在前端；缺失时依赖模型的操作提示「请先配置 DeepSeek」，文献库基础功能不受影响。分析费用上限用 `AI_BUDGET_CNY`（默认 50 元）控制，单次任务预算由 `task_budget_cny` 参数限定。

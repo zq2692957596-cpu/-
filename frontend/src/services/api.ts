@@ -1,11 +1,24 @@
+import type { AnalysisAction, Entry, EntryInput, EntryKind, Finding, PdfPage } from '../types/workspace'
 import type { AiChatResult, AiInterpretResult, AiModel, AiReviewResult, AiStatus, AnalyticsSummary, Document, FeedRefreshResult, FeedResponse, FeedTakeawayResult, FolderListResponse, Gap, GraphLink, GraphNode, LibraryFolder, Paper, PaperList, PaperSearchResponse, PaperSearchResult, Topic, TrashResponse, TrendSeries } from '../types'
 
-const BASE = import.meta.env.VITE_API_BASE || 'http://localhost:5174'
+// 开发模式仍请求独立的 5174 后端；单端口打包后走同源 5187，避免写死端口
+const BASE = import.meta.env.VITE_API_BASE || (import.meta.env.DEV ? 'http://localhost:5174' : '')
+
+const TOKEN_KEY = 'k04-token'
+
+export const tokenStore = {
+  get: () => localStorage.getItem(TOKEN_KEY) || '',
+  set: (token: string) => token ? localStorage.setItem(TOKEN_KEY, token) : localStorage.removeItem(TOKEN_KEY),
+  clear: () => localStorage.removeItem(TOKEN_KEY),
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = tokenStore.get()
+  const headers = new Headers(init?.headers)
+  if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`)
   let response: Response
   try {
-    response = await fetch(`${BASE}${path}`, init)
+    response = await fetch(`${BASE}${path}`, { ...init, headers })
   } catch {
     // fetch 只在网络中断或后端未启动时抛错，原样抛出会是浏览器自带的英文提示
     throw new Error('无法连接后端服务，请确认服务已启动后重试')
@@ -17,20 +30,90 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json()
 }
 
+export type AuthUser = { id: string; username: string; display_name: string }
+
+const workspace = '/api/workspace'
+function write(method: string, value: unknown): RequestInit {
+  return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) }
+}
+
 export const api = {
+  // ---- 账号鉴权 ----
+  authConfig: () => request<{ require_login: boolean }>('/api/auth/config'),
+  register: (username: string, password: string, display_name = '') =>
+    request<AuthUser>('/api/auth/register', write('POST', { username, password, display_name })),
+  login: (username: string, password: string) =>
+    request<{ token: string; user: AuthUser }>('/api/auth/login', write('POST', { username, password })),
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  me: () => request<AuthUser>('/api/auth/me'),
+  updateProfile: (display_name: string) =>
+    request<AuthUser>('/api/auth/profile', write('PATCH', { display_name })),
+
+  workspacePdf: (id: string) => request<{ pages: number; title: string; readable: number }>(`${workspace}/pdf/${encodeURIComponent(id)}`),
+  workspaceSearchPdf: (id: string, query: string) =>
+    request<{ page: number; text: string }[]>(`${workspace}/pdf/${encodeURIComponent(id)}/search?q=${encodeURIComponent(query)}`),
+  workspacePage: (id: string, page: number) => request<PdfPage>(`${workspace}/pdf/${encodeURIComponent(id)}/${page}`),
+  workspaceAnalysis: (action: AnalysisAction, ids: string[]) =>
+    request<{ items: Finding[] }>(`${workspace}/analyze/${action}`, write('POST', { ids })),
+  entries: (kind: EntryKind) => request<Entry[]>(`${workspace}/entries/${kind}`),
+  saveEntry: (kind: EntryKind, entry: EntryInput, id?: string) =>
+    request<Entry>(`${workspace}/entries/${kind}${id ? '/' + encodeURIComponent(id) : ''}`,
+      write(id ? 'PUT' : 'POST', entry)),
+  deleteEntry: (kind: EntryKind, id: string) =>
+    request<{ deleted: boolean }>(`${workspace}/entries/${kind}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  exportEntry: (kind: EntryKind, id: string, format: 'md' | 'docx') =>
+    `${BASE}${workspace}/export/${kind}/${encodeURIComponent(id)}/${format}`,
+  extractMaterials: (ids: string[], title = '') =>
+    request<Entry>(`${workspace}/materials/extract`, write('POST', { ids, title })),
+  correctMaterial: (id: string, entry: EntryInput) =>
+    request<Entry>(`${workspace}/materials/${encodeURIComponent(id)}`, write('PATCH', entry)),
+  deleteMaterial: (id: string) =>
+    request<{ deleted: boolean }>(`${workspace}/materials/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // ---- 科研知识库 ----
+  knowledgeOverview: () => request<{
+    entries: Record<string, number>; materials: number; cards: number; packages: number
+    documents: number; gaps: number; reports: number
+  }>('/api/knowledge/overview'),
+  knowledgeResults: (docId = '') =>
+    request<{ entries: Entry[]; reports: any[] }>(`/api/knowledge/results${docId ? `?doc_id=${encodeURIComponent(docId)}` : ''}`),
+  knowledgeSync: () => request<{ created: number; entry: Entry }>(
+    '/api/knowledge/sync', { method: 'POST' }),
+  knowledgeToMaterial: (entry: EntryInput) =>
+    request<Entry>('/api/knowledge/to-material', write('POST', entry)),
+  knowledgeToCard: (entry: EntryInput) =>
+    request<Entry>('/api/knowledge/to-card', write('POST', entry)),
+
   health: () => request<any>('/api/health'),
   mode: () => request<{ mode: string }>('/api/mode'),
-  documents: () => request<Document[]>('/api/documents'),
+  documents: () => request<(Document & { pdf_name: string })[]>("/api/documents"),
   topics: () => request<Topic[]>('/api/analysis/topics'),
   gaps: () => request<Gap[]>('/api/gaps'),
   graph: () => request<{ nodes: GraphNode[]; links: GraphLink[] }>('/api/graph'),
   trends: () => request<TrendSeries[]>('/api/trends'),
   loadDemo: () => request<any>('/api/demo/load', { method: 'POST' }),
-  cluster: (nr_topics = 8) => request<any>('/api/analysis/cluster', {
+  cluster: (nr_topics = 8, doc_ids: string[] = []) => request<any>('/api/analysis/cluster', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ nr_topics }),
+    body: JSON.stringify({ nr_topics, doc_ids }),
   }),
-  analyzeGaps: () => request<any>('/api/gaps/analyze', { method: 'POST' }),
+  analysisParse: (docId: string) =>
+    request<any>('/api/analysis/pdf/parse', write('POST', { doc_id: docId })),
+  analysisInterpret: (docId: string, authorized: boolean, refresh = false, focus = '') =>
+    request<any>('/api/analysis/interpret', write('POST', {
+      doc_id: docId, authorized, refresh, focus,
+    })),
+  analysisReport: (docId: string) => request<any>(`/api/analysis/reports/${encodeURIComponent(docId)}`),
+  analysisBudget: () => request<any>('/api/analysis/budget'),
+  compareReports: (docIds: string[], dimension = 'research') =>
+    request<any>('/api/analysis/compare-reports', write('POST', { doc_ids: docIds, dimension })),
+  verifyEvidence: (reportId: string) =>
+    request<any>('/api/analysis/evidence/verify', write('POST', { report_id: reportId })),
+  reviewEvidence: (reportId: string, index: number, status: string, note = '') =>
+    request<any>('/api/analysis/evidence/manual', write('POST', {
+      report_id: reportId, index, status, note,
+    })),
+  analyzeGaps: (docIds: string[] = []) =>
+    request<any>('/api/gaps/analyze', write('POST', { doc_ids: docIds })),
   review: () => request<{ markdown: string }>('/api/review/package', { method: 'POST' }),
   aiStatus: () => request<AiStatus>('/api/ai/status'),
   aiModels: () => request<{ models: AiModel[] }>('/api/ai/models'),
@@ -60,6 +143,10 @@ export const api = {
   },
   paper: (id: string) => request<Paper>(`/api/papers/${id}`),
   paperPdfUrl: (id: string, download = false) => `${BASE}/api/papers/${id}/pdf${download ? '?download=1' : ''}`,
+  // 同源资源（如图文摘要代理接口）由后端返回根相对路径，需拼上 API 基址后再交给浏览器加载
+  assetUrl: (path: string) => /^(?:https?:|data:|blob:)/i.test(path)
+    ? path
+    : `${BASE}${path.startsWith('/') ? '' : '/'}${path}`,
   uploadPapers: async (files: File[], keepDuplicate = false) => {
     const form = new FormData()
     files.forEach(file => form.append('files', file))

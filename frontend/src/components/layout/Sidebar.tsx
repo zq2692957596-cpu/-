@@ -1,67 +1,90 @@
 import { useEffect, useState } from 'react'
+import { ChevronDown, LogOut, PanelLeftClose, Search, UserRound } from 'lucide-react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { accountMenu, dashboard, groups, home, HomeIcon } from './navigation'
 
-const libraryItems: [string, string][] = [
-  ['/papers', '文献导入'],
-  ['/papers/manage', '文献管理'],
-  ['/papers/dashboard', '数据看板'],
-]
-
-const groups = [
-  { name: '分析与发现', items: [['/clustering', '文献主题聚类'], ['/graph', '知识图谱'], ['/trends', '文献发表趋势'], ['/gaps', '研究空白发现']] },
-  { name: '科研写作', items: [['/review', '文献综述生成'], ['/citations', '引用核验']] },
-  { name: '其他', items: [['/settings', '项目设置'], ['/help', '帮助与分析方法说明']] },
-]
-
-export default function Sidebar({ collapsed }: { collapsed: boolean }) {
-  const location = useLocation()
+export default function Sidebar({ collapsed, expand, collapse, onSearch }: {
+  collapsed: boolean
+  expand: () => void
+  collapse: () => void
+  onSearch: () => void
+}) {
+  const { pathname } = useLocation()
   const navigate = useNavigate()
-  const inLibrary = location.pathname.startsWith('/papers')
-  const [open, setOpen] = useState(inLibrary)
+  const current = groups.find(group => group.pages.some(page => page.path === pathname))?.label
+  const [opened, setOpened] = useState<string[]>(() => current ? [current] : [])
+  const [accountOpen, setAccountOpen] = useState(false)
 
   useEffect(() => {
-    if (inLibrary) setOpen(true)
-  }, [inLibrary])
+    if (current) setOpened(open => open.includes(current) ? open : [...open, current])
+  }, [pathname, current])
 
   return <aside className="sidebar">
     <div className="brand">
-      K04
-      <span className="brand-mark">纺织文献研究台</span>
-    </div>
-
-    <div className="group">研究空间</div>
-    <nav>
-      <NavLink to="/" end title="首页" className={({ isActive }) => isActive ? 'active' : ''}>
-        <span className="label">首页</span>{collapsed ? '·' : ''}
-      </NavLink>
-
-      <div className={`nav-parent${inLibrary ? ' in-section' : ''}`}>
-        <NavLink to="/papers" end title="文献库" className={({ isActive }) => isActive ? 'active' : ''}>
-          <span className="label">文献库</span>{collapsed ? '·' : ''}
-        </NavLink>
-        {!collapsed && <button className="nav-toggle" aria-label={open ? '收起文献库' : '展开文献库'}
-          aria-expanded={open}
-          onClick={() => { if (inLibrary) setOpen(!open); else { setOpen(true); navigate('/papers') } }}>
-          {open ? '▾' : '▸'}
-        </button>}
+      <div className="brand-row">
+        <span className="brand-name">Light</span>
+        {!collapsed && <>
+          <button type="button" className="icon-btn brand-toggle"
+            data-tip="搜索库内文献" aria-label="搜索库内文献" title="搜索库内文献"
+            onClick={onSearch}><Search size={15} /></button>
+          <button type="button" className="icon-btn brand-toggle"
+            data-tip="收起侧栏" aria-label="收起侧栏" title="收起侧栏"
+            onClick={collapse}><PanelLeftClose size={15} /></button>
+        </>}
       </div>
-
-      {open && !collapsed && <div className="nav-sub">
-        {libraryItems.map(([path, label]) => <NavLink key={path} to={path} end={path === '/papers'}
-          title={label} className={({ isActive }) => isActive ? 'active sub' : 'sub'}>
-          <span className="label">{label}</span>
-        </NavLink>)}
-      </div>}
+      <span className="brand-tagline">Illuminate the Unknown.</span>
+    </div>
+    <nav aria-label="研究空间">
+      <NavLink to={home.path} end title={home.label} aria-label={home.label} className="workspace-menu">
+        <HomeIcon size={17} /><span className="label">{home.label}</span>
+      </NavLink>
+      {groups.map(group => {
+        const visible = !collapsed && opened.includes(group.label)
+        return <div key={group.label}>
+          <button className={`workspace-menu${current === group.label ? ' in-section' : ''}`}
+            title={group.label} aria-label={group.label} aria-expanded={visible}
+            onClick={() => {
+              if (collapsed) expand()
+              setOpened(list => visible ? list.filter(label => label !== group.label)
+                : [...new Set([...list, group.label])])
+            }}>
+            <group.icon size={17} /><span className="label">{group.label}</span>
+            {!collapsed && <ChevronDown size={15} className={visible ? 'expanded' : ''} />}
+          </button>
+          {visible && <div className="nav-sub">
+            {group.pages.map(page => {
+              const PageIcon = page.icon
+              return <NavLink key={page.path} to={page.path} end className="sub">
+                {PageIcon && <PageIcon size={14} />}{page.label}
+              </NavLink>
+            })}
+          </div>}
+        </div>
+      })}
+      <NavLink to={dashboard.path} title={dashboard.label} aria-label={dashboard.label}
+        className="workspace-menu">
+        <dashboard.icon size={17} /><span className="label">{dashboard.label}</span>
+      </NavLink>
     </nav>
 
-    {groups.map(group => <div key={group.name}>
-      <div className="group">{group.name}</div>
-      <nav>{group.items.map(([path, label]) => <NavLink key={path} to={path} title={label}
-        className={({ isActive }) => isActive ? 'active' : ''}>
-        <span className="label">{label}</span>{collapsed ? '·' : ''}
-      </NavLink>)}</nav>
-    </div>)}
-
-    <div className="rail-foot">所有引用与线索均需人工核验后才可写入综述。</div>
+    {/* 账号入口固定在侧栏底部，点击向上弹出菜单 */}
+    <div className="account-menu">
+      {accountOpen && <div className="account-popup" role="menu">
+        {accountMenu.map((item, index) => <NavLink key={`${item.path}-${index}`} to={item.path}
+          role="menuitem" className="account-item" onClick={() => setAccountOpen(false)}>
+          <item.icon size={15} />{item.label}
+        </NavLink>)}
+        <button type="button" role="menuitem" className="account-item"
+          onClick={() => { setAccountOpen(false); navigate('/login') }}>
+          <LogOut size={15} />退出登录
+        </button>
+      </div>}
+      <button type="button" className="workspace-menu account-trigger" aria-label="个人账号"
+        aria-expanded={accountOpen} title="个人账号"
+        onClick={() => setAccountOpen(open => !open)}>
+        <UserRound size={17} /><span className="label">个人账号</span>
+        <ChevronDown size={15} className={accountOpen ? 'expanded' : ''} />
+      </button>
+    </div>
   </aside>
 }

@@ -1,17 +1,39 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import AiChatPanel from '../components/library/AiChatPanel'
+import { Image as ImageIcon, Mic, Plus, Search, Sparkles } from 'lucide-react'
 import { api } from '../services/api'
 import { isImeEnter } from '../utils/ime'
 import type { AiStatus, PaperSearchResponse, PaperSearchResult } from '../types'
 
-const QUERY_TYPES: [string, string][] = [
-  ['title', '论文标题'],
-  ['doi', 'DOI'],
-  ['keywords', '关键词'],
-  ['author', '作者'],
-  ['natural', '自然语言'],
+/** 检索字段：可用字段真正按该字段查询，不可用字段置灰并写明原因。 */
+const FIELD_OPTIONS: { value: string; label: string; enabled: boolean; reason?: string }[] = [
+  { value: 'natural', label: '主题', enabled: true },
+  { value: 'title_abstract_keywords', label: '篇关摘', enabled: true },
+  { value: 'keywords', label: '关键词', enabled: true },
+  { value: 'title', label: '篇名', enabled: true },
+  { value: 'author', label: '作者', enabled: true },
+  { value: 'doi', label: 'DOI', enabled: true },
+  { value: 'fulltext', label: '全文', enabled: false, reason: 'OpenAlex / Crossref 不提供全文检索' },
+  { value: 'first_author', label: '第一作者', enabled: false, reason: '数据源只给完整作者列表，无法按第一作者检索' },
+  { value: 'corresponding_author', label: '通讯作者', enabled: false, reason: '数据源未标注通讯作者' },
+  { value: 'affiliation', label: '作者单位', enabled: false, reason: '数据源作者字段不含单位' },
+  { value: 'fund', label: '基金', enabled: false, reason: '数据源不提供基金字段' },
+  { value: 'subtitle', label: '小标题', enabled: false, reason: '数据源不提供小标题字段' },
+  { value: 'references', label: '参考文献', enabled: false, reason: '数据源不提供参考文献检索' },
+  { value: 'classify', label: '分类号', enabled: false, reason: '数据源不提供分类号' },
+  { value: 'origin', label: '文献来源', enabled: false, reason: '数据源不提供文献来源字段' },
 ]
+
+const ENABLED_FIELDS = FIELD_OPTIONS.filter(option => option.enabled)
+
+const PLACEHOLDERS: Record<string, string> = {
+  natural: '输入研究主题，例如：织物基柔性应变传感器的耐洗性',
+  title_abstract_keywords: '在篇名、关键词和摘要中检索',
+  keywords: '输入关键词，例如：柔性传感器',
+  title: '输入论文标题',
+  author: '输入作者姓名',
+  doi: '输入 DOI，例如 10.1016/j.carbpol.2023.120xxx',
+}
 
 const resultKey = (item: PaperSearchResult) =>
   item.doi || item.external_id || `${item.title}-${item.year ?? ''}`
@@ -32,7 +54,7 @@ const statusLabel = (status: string) =>
 
 export default function LiteratureImport() {
   const [params] = useSearchParams()
-  const [queryType, setQueryType] = useState('title')
+  const [queryType, setQueryType] = useState('natural')
   const [text, setText] = useState(params.get('q') || '')
   const [yearFrom, setYearFrom] = useState('')
   const [yearTo, setYearTo] = useState('')
@@ -50,8 +72,13 @@ export default function LiteratureImport() {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [total, setTotal] = useState<number | null>(null)
+  const [toolNote, setToolNote] = useState('')
+  const [askAi, setAskAi] = useState<{ draft: string; reply: string; busy: boolean; sent: boolean } | null>(null)
+  const [speaking, setSpeaking] = useState(false)
   const autoRan = useRef('')
   const inputRef = useRef<HTMLInputElement>(null)
+  const imageRef = useRef<HTMLInputElement>(null)
+  const recognition = useRef<any>(null)
 
   useEffect(() => {
     api.aiStatus().then(setAi).catch(() => setAi(null))
@@ -62,7 +89,7 @@ export default function LiteratureImport() {
     const initial = params.get('q')
     if (initial) {
       const requested = params.get('type') || ''
-      const type = QUERY_TYPES.some(([value]) => value === requested) ? requested : 'natural'
+      const type = ENABLED_FIELDS.some(option => option.value === requested) ? requested : 'natural'
       setText(initial)
       setQueryType(type)
       // 首页提交带 run 编号：按首页填入的内容与检索方式自动检索一次（开发模式的双次执行靠编号去重）
@@ -83,8 +110,12 @@ export default function LiteratureImport() {
     if (!keyword) { setError('请先输入检索内容'); return }
     if (busy === 'search') return
     const type = override?.queryType ?? queryType
+    if (!ENABLED_FIELDS.some(option => option.value === type)) {
+      setError('该检索字段暂未接通，请选择可用字段')
+      return
+    }
     setBusy('search'); setError(''); setMessage(''); setSelected(new Set())
-    setLastQuery({ text: keyword, label: QUERY_TYPES.find(([value]) => value === type)?.[1] || type })
+    setLastQuery({ text: keyword, label: ENABLED_FIELDS.find(option => option.value === type)?.label || type })
     try {
       const payload = await api.searchPapers({
         query_type: type,
@@ -114,6 +145,61 @@ export default function LiteratureImport() {
       setError(exc instanceof Error ? exc.message : '关键词建议失败')
     } finally { setBusy('') }
   }
+
+  // 问 AI：把当前输入带入对话，确认后才发送
+  const openAskAi = () => {
+    const keyword = text.trim()
+    if (!keyword) { setToolNote('先写下检索内容，再交给 Light 帮你拆解'); return }
+    setToolNote('')
+    setAskAi({ draft: keyword, reply: '', busy: false, sent: false })
+  }
+
+  const sendAskAi = async () => {
+    if (!askAi) return
+    setAskAi({ ...askAi, busy: true })
+    try {
+      const result = await api.aiChat(askAi.draft)
+      setAskAi({ draft: askAi.draft, reply: result.reply, busy: false, sent: true })
+    } catch (exc) {
+      setAskAi({ ...askAi, busy: false, sent: false })
+      setToolNote(exc instanceof Error ? exc.message : 'AI 对话失败')
+    }
+  }
+
+  // 语音：浏览器原生识别，转写后回填输入框，仍可编辑
+  const startVoice = () => {
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+    if (!SpeechRecognition) {
+      setToolNote('当前浏览器不支持语音输入（Chrome / Edge 可用，还需要麦克风权限）')
+      return
+    }
+    if (speaking) {
+      recognition.current?.stop()
+      setSpeaking(false)
+      return
+    }
+    try {
+      const instance = new SpeechRecognition()
+      instance.lang = 'zh-CN'
+      instance.interimResults = false
+      instance.onresult = (event: any) => {
+        const transcript = String(event.results?.[0]?.[0]?.transcript || '').trim()
+        if (transcript) setText(prev => (prev ? `${prev} ${transcript}` : transcript))
+        setToolNote(`语音转写已回填，可继续编辑：${transcript}`)
+      }
+      instance.onerror = () => setToolNote('语音识别失败，请检查麦克风权限后重试')
+      instance.onend = () => setSpeaking(false)
+      recognition.current = instance
+      instance.start()
+      setSpeaking(true)
+      setToolNote('正在听写…')
+    } catch {
+      setToolNote('语音输入启动失败，请检查麦克风权限')
+    }
+  }
+
+  // 图片：选择 JPG / JPEG / PNG；当前接入的模型只有文字能力，未接通识别
+  const pickImage = () => imageRef.current?.click()
 
   const results = response?.results || []
   const selectedResults = results.filter(item => selected.has(resultKey(item)))
@@ -196,45 +282,91 @@ export default function LiteratureImport() {
     } finally { setBusy('') }
   }
 
+  const fieldLabel = ENABLED_FIELDS.find(option => option.value === queryType)?.label || '主题'
+
   return <div>
-    <div className="eyebrow">Research Space / Literature Library / Import</div>
     <div className="row" style={{ marginBottom: 6 }}>
       <h1 style={{ margin: 0 }}>文献导入</h1>
       <span className="spacer" />
       <span className="small muted">库内共 {total ?? '—'} 篇</span>
       <Link className="badge" to="/papers/manage">文献管理</Link>
-      <Link className="badge" to="/papers/dashboard">数据看板</Link>
     </div>
-    <p className="small muted" style={{ marginTop: 0 }}>
-      在线检索与本地 PDF 上传合并在这一页；导入成功的文献可直接到「文献管理」分组、收藏或补充信息。
-    </p>
 
-    <div className="lib-search" role="search" aria-label="在线检索">
-      <select className="search-type" aria-label="检索类型" value={queryType} onChange={event => setQueryType(event.target.value)}>
-        {QUERY_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </select>
-      <input className="search-field" aria-label="检索内容" value={text}
-        placeholder={queryType === 'doi' ? '例如 10.1016/j.carbpol.2023.120xxx' : '输入标题、关键词或作者姓名'}
-        onChange={event => setText(event.target.value)}
-        onKeyDown={event => { if (event.key === 'Enter' && !isImeEnter(event)) void runSearch() }} />
-      <input className="year-field" aria-label="起始年" placeholder="起始年" value={yearFrom} onChange={event => setYearFrom(event.target.value)} />
-      <input className="year-field" aria-label="结束年" placeholder="结束年" value={yearTo} onChange={event => setYearTo(event.target.value)} />
-      <button className="primary" disabled={busy === 'search'} onClick={() => void runSearch()}>
-        {busy === 'search' ? '检索中…' : '检索'}
-      </button>
-      <button className="btn-light" disabled={busy === 'hint' || ai?.configured === false}
-        title={ai?.configured === false ? '请先配置 DeepSeek（DEEPSEEK_API_KEY）；不配置也可用原始输入直接检索' : '让 DeepSeek 把需求整理成中英文检索词'}
-        onClick={() => void suggest()}>
-        {busy === 'hint' ? '整理中…' : '智能扩词'}
-      </button>
-      <span className="small muted">OpenAlex 优先，Crossref 兜底；不编造结果</span>
+    <div className="lib-search lib-search-stack" role="search" aria-label="在线检索">
+      <div className="lib-search-top">
+        <select className="search-type" aria-label="检索字段" value={queryType}
+          onChange={event => setQueryType(event.target.value)}>
+          {FIELD_OPTIONS.map(option => <option key={option.value} value={option.value}
+            disabled={!option.enabled}
+            title={option.enabled ? option.label : `${option.label}：${option.reason}`}>
+            {option.label}{option.enabled ? '' : '（暂不支持）'}
+          </option>)}
+        </select>
+        <input className="search-field" aria-label="检索内容" value={text}
+          placeholder={PLACEHOLDERS[queryType] || '输入检索内容'}
+          onChange={event => setText(event.target.value)}
+          onKeyDown={event => { if (event.key === 'Enter' && !isImeEnter(event)) void runSearch() }} />
+        <input className="year-field" aria-label="起始年" placeholder="起始年" value={yearFrom}
+          onChange={event => setYearFrom(event.target.value)} />
+        <input className="year-field" aria-label="结束年" placeholder="结束年" value={yearTo}
+          onChange={event => setYearTo(event.target.value)} />
+        <button className="btn-light" disabled={busy === 'hint' || ai?.configured === false}
+          title={ai?.configured === false ? '请先配置 DeepSeek（DEEPSEEK_API_KEY）；不配置也可用原始输入直接检索' : '让 DeepSeek 把需求整理成中英文检索词'}
+          onClick={() => void suggest()}>
+          {busy === 'hint' ? '整理中…' : '智能扩词'}
+        </button>
+      </div>
+
+      <div className="lib-search-tools">
+        <button type="button" className="btn-light" onClick={openAskAi}
+          disabled={ai?.configured === false}
+          title={ai?.configured === false ? '请先配置 DeepSeek（DEEPSEEK_API_KEY）' : '把当前输入交给 Light，确认后发送'}>
+          <Sparkles size={14} /> 问 AI
+        </button>
+        <button type="button" className="btn-light" onClick={startVoice}
+          title="语音输入（需要浏览器支持与麦克风权限）">
+          <Mic size={14} /> {speaking ? '停止听写' : '语音'}
+        </button>
+        <button type="button" className="btn-light" onClick={pickImage}
+          title="图片识别未接通：当前只接入 DeepSeek 文字模型">
+          <ImageIcon size={14} /> 图片
+        </button>
+        <input ref={imageRef} type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" style={{ display: 'none' }}
+          onChange={event => {
+            const file = event.target.files?.[0]
+            event.target.value = ''
+            if (file) setToolNote(`已选择图片「${file.name}」：图片识别未接通，当前接入的 DeepSeek 只有文字能力，尚未提供图像识别接口。`)
+          }} />
+        <span className="spacer" />
+        <button type="button" className="primary search-submit" disabled={busy === 'search' || !text.trim()}
+          aria-label="检索文献" title="检索文献" onClick={() => void runSearch()}>
+          <Search size={15} /> {busy === 'search' ? '检索中…' : '检索文献'}
+        </button>
+      </div>
+      {toolNote && <p className="small muted lib-tool-note">{toolNote}</p>}
     </div>
+
+    {askAi && <div className="panel lib-ask-ai">
+      <div className="row" style={{ marginBottom: 8 }}>
+        <strong>让 Light 帮你拆解这个检索需求</strong>
+        <span className="spacer" />
+        <button type="button" className="btn-light" onClick={() => setAskAi(null)}>关闭</button>
+      </div>
+      <p className="small" style={{ margin: '0 0 8px' }}>将要发送：{askAi.draft}</p>
+      <div className="row">
+        <button type="button" className="primary" disabled={askAi.busy}
+          onClick={() => void sendAskAi()}>{askAi.busy ? '发送中…' : '确认发送'}</button>
+        {!askAi.sent && <button type="button" onClick={() => setAskAi(null)}>取消</button>}
+      </div>
+      {askAi.reply && <p className="small lib-ask-ai-reply" style={{ marginTop: 10, marginBottom: 0 }}>{askAi.reply}</p>}
+    </div>}
+
     {hint && <p className="small muted" style={{ margin: '-6px 0 12px' }}>{hint}</p>}
 
     {message && <div className="panel" style={{ marginBottom: 10 }}>{message}</div>}
     {error && <div className="panel notice" style={{ marginBottom: 10 }}>{error}</div>}
 
-    <div className="lit-grid">
+    <div className="lit-single">
       <div>
         <section className="panel" style={{ marginBottom: 16 }}>
           <div className="row" style={{ marginBottom: 10 }}>
@@ -252,7 +384,7 @@ export default function LiteratureImport() {
             </button>
           </div>}
 
-          {results.length > 0 ? <div style={{ overflowX: 'auto' }}>
+          {results.length > 0 ? <div className="table-scroll">
             <table className="library-table">
               <thead><tr><th>选择</th><th>标题</th><th>作者</th><th>年份</th><th>期刊</th><th>DOI</th><th>全文</th><th>来源</th></tr></thead>
               <tbody>{results.map(item => {
@@ -277,26 +409,32 @@ export default function LiteratureImport() {
               })}</tbody>
             </table>
           </div> : <div className="empty" style={{ marginTop: 10 }}>
-            {response ? '该条件下没有真实检索结果。可换关键词，或改用 DOI 精确检索。' : '输入标题、DOI、关键词或作者，检索真实文献后勾选导入。'}
+            {response ? '该条件下没有真实检索结果。可换关键词，或改用 DOI 精确检索。' : `选择检索字段并输入内容，按「${fieldLabel}」检索真实文献后勾选导入。`}
           </div>}
         </section>
 
         <section className="panel" style={{ marginBottom: 16 }}>
           <div className="row" style={{ marginBottom: 10 }}>
             <h3 style={{ margin: 0, border: 0, padding: 0 }}>本地 PDF 上传</h3>
-            <span className="spacer" />
-            <span className="small muted">PDF 只存本地，不进数据库；同篇自动去重</span>
           </div>
           <div className={`dropzone${dragOver ? ' over' : ''}`}
+            role="button" tabIndex={0}
+            aria-label="拖入 PDF 或点击选择文件（支持多篇）"
             onDragOver={event => { event.preventDefault(); setDragOver(true) }}
             onDragLeave={() => setDragOver(false)}
             onDrop={event => {
               event.preventDefault(); setDragOver(false)
               void handleFiles(Array.from(event.dataTransfer.files).filter(file => file.name.toLowerCase().endsWith('.pdf')))
             }}
-            onClick={() => inputRef.current?.click()}>
-            <p style={{ margin: 0 }}>把 PDF 拖到这里，或点击选择文件（支持多篇）</p>
-            <p className="small" style={{ margin: '4px 0 0' }}>上传后自动解析标题、作者、年份、DOI、摘要与关键词；解析不到的字段标为待核验，可到文献管理补录</p>
+            onClick={() => inputRef.current?.click()}
+            onKeyDown={event => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                inputRef.current?.click()
+              }
+            }}>
+            <span className="dropzone-plus" aria-hidden><Plus size={28} strokeWidth={1.6} /></span>
+            <p className="dropzone-lead">拖入 PDF 或点击选择文件（支持多篇）</p>
             <input ref={inputRef} type="file" accept=".pdf" multiple style={{ display: 'none' }}
               onChange={event => {
                 const files = Array.from(event.target.files || [])
@@ -337,15 +475,6 @@ export default function LiteratureImport() {
             </div>}
         </section>
       </div>
-
-      <aside>
-        <AiChatPanel />
-        <div className="panel" style={{ marginTop: 14 }}>
-          <h3>导入说明</h3>
-          <p className="small muted">在线检索只返回 OpenAlex / Crossref 的真实题录；缺失字段留空，不补造作者、DOI 或摘要。</p>
-          <p className="small muted">「仅题录」表示没有拿到全文，AI 分析会提示缺少分析文本；只有摘要的文献会标注「基于摘要」。</p>
-        </div>
-      </aside>
     </div>
   </div>
 }

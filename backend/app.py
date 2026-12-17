@@ -2,20 +2,26 @@
 from __future__ import annotations
 
 import math
+import os
 import tempfile
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import ai, algorithms, feed, literature, papers, store
+from . import ai, algorithms, auth, compare, feed, knowledge, literature, papers, store
+from .analysis import literature_comparison_service as analysis_comparison
+from .analysis import literature_report_service as analysis_reports
+from .analysis.router import router as analysis_router
+from .auth import require_user
 from .demo_data import DEMO_DOCUMENTS
 from .schemas import Document
+from .workspace import router as workspace_router
 
 app = FastAPI(title="K04 Textile Research AI API", version="1.0.0")
 app.add_middleware(
@@ -23,15 +29,84 @@ app.add_middleware(
 )
 
 
+app.include_router(workspace_router)
+app.include_router(analysis_router)
+app.include_router(knowledge.router)
+
+
 @app.on_event("startup")
 def startup() -> None:
     store.init()
+    auth.init()
+    from .analysis.database import init_all as init_analysis
+    init_analysis()
     # 启动时顺带清理超过 30 天的回收站记录，只动应用自己管理的记录与附件副本
     papers.purge_expired()
 
 
+# ---- 账号鉴权 ----
+class AuthRegister(BaseModel):
+    username: str
+    password: str
+    display_name: str = ""
+
+
+class AuthLogin(BaseModel):
+    username: str
+    password: str
+
+
+class AuthProfile(BaseModel):
+    display_name: str
+
+
+@app.post("/api/auth/register")
+def auth_register(request: AuthRegister) -> Dict[str, Any]:
+    return auth.register(request.username, request.password, request.display_name)
+
+
+@app.post("/api/auth/login")
+def auth_login(request: AuthLogin) -> Dict[str, Any]:
+    return auth.login(request.username, request.password)
+
+
+@app.post("/api/auth/logout")
+def auth_logout(user: Dict[str, Any] = Depends(require_user),
+                authorization: Optional[str] = Header(default=None)) -> Dict[str, bool]:
+    auth.logout((authorization or "")[7:].strip())
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+def auth_me(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    return user
+
+
+@app.patch("/api/auth/profile")
+def auth_profile(request: AuthProfile,
+                 user: Dict[str, Any] = Depends(require_user),
+                 authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+    return auth.update_profile((authorization or "")[7:].strip(), request.display_name)
+
+
+@app.get("/api/auth/config")
+def auth_config() -> Dict[str, Any]:
+    """前端据此决定是否显示登录入口；默认宽松，K04_REQUIRE_LOGIN=1 时写操作需登录。"""
+    return {"require_login": os.getenv("K04_REQUIRE_LOGIN", "0") == "1"}
+
+
+def require_login_if_enforced(authorization: Optional[str] = Header(default=None)) -> Optional[Dict[str, Any]]:
+    """K04_REQUIRE_LOGIN=1 时要求 Bearer token；默认放行以兼容离线测试与旧部署。"""
+    return auth.require_login_if_enforced(authorization)
+
+
+class SelectedDocsRequest(BaseModel):
+    doc_ids: List[str] = Field(default_factory=list)
+
+
 class ClusterRequest(BaseModel):
     nr_topics: int = 8
+    doc_ids: List[str] = Field(default_factory=list)
 
 
 class VerifyRequest(BaseModel):
@@ -165,6 +240,13 @@ def _ai_http_error(exc: Exception) -> HTTPException:
     if isinstance(exc, ai.AITimeoutError):
         return HTTPException(status_code=504, detail=f"模型超时：{exc}")
     return HTTPException(status_code=502, detail=f"模型调用失败：{exc}")
+
+
+@app.exception_handler(ai.AIConfigError)
+@app.exception_handler(ai.AICallError)
+async def workspace_ai_error(request, exc):
+    error = _ai_http_error(exc)
+    return JSONResponse(status_code=error.status_code, content={"detail": error.detail})
 
 
 @app.get("/api/health")
@@ -752,6 +834,17 @@ def feed_refresh(request: FeedRefreshRequest) -> Dict[str, Any]:
         raise _literature_http_error(exc) from exc
 
 
+@app.get("/api/feed/graphical-abstract")
+def feed_graphical_abstract(doi: str = "") -> Response:
+    """同源交付已核验的图文摘要图片，避免来源站禁止外链或浏览器拦截。"""
+    try:
+        data, content_type = feed.fetch_graphical_image(doi)
+    except feed.FeedError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(content=data, media_type=content_type,
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
 @app.get("/api/feed/takeaway")
 def feed_takeaway(topic: str = "all", key: str = "") -> Dict[str, Any]:
     """单篇中文研究要点：DeepSeek 依据原始摘要生成并缓存，失败不抛 5xx。"""
@@ -774,9 +867,42 @@ def load_demo() -> Dict[str, Any]:
     return {"count": len(documents), "mode": "演示模式"}
 
 
+def _selected_documents(doc_ids: List[str]) -> List[Any]:
+    """按勾选 id 取真实文献，保持勾选顺序，忽略无效 id。"""
+    wanted = list(dict.fromkeys(doc_ids or []))
+    if not wanted:
+        raise HTTPException(status_code=400, detail="请先勾选文献")
+    by_id = {doc.id: doc for doc in store.list_documents()}
+    docs = [by_id[doc_id] for doc_id in wanted if doc_id in by_id]
+    if not docs:
+        raise HTTPException(status_code=400, detail="勾选的文献不在当前文献库中")
+    return docs
+
+
+@app.post("/api/analysis/compare-selected")
+def compare_selected(request: SelectedDocsRequest, nr_topics: int = 4,
+                     _user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, Any]:
+    """按勾选文献分组并生成比较；AI 失败仍返回真实分组与状态。"""
+    docs = _selected_documents(request.doc_ids)
+    payload = compare.compare([doc.model_dump() for doc in docs], nr_topics)
+    try:
+        payload["comparison"] = analysis_comparison.build_comparison(
+            [doc.id for doc in docs], "research"
+        )
+    except (ValueError, KeyError):
+        # 旧对比接口保持可用：报告缓存不完整时只返回原有分组结果。
+        pass
+    return payload
+
+
 @app.post("/api/analysis/cluster")
-def cluster(request: ClusterRequest) -> Dict[str, Any]:
-    docs = store.list_documents()
+def cluster(request: ClusterRequest,
+            _user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, Any]:
+    """传 doc_ids 时只聚类勾选文献；不传时保持全库入口。"""
+    if request.doc_ids:
+        docs = _selected_documents(request.doc_ids)
+    else:
+        docs = store.list_documents()
     if not docs:
         raise HTTPException(status_code=400, detail="请先导入文献或加载演示数据")
     task_id = uuid.uuid4().hex
@@ -790,7 +916,13 @@ def cluster(request: ClusterRequest) -> Dict[str, Any]:
     store.save_documents(docs)
     from .schemas import Topic
     store.save_topics([Topic(**topic) for topic in topics_raw])
-    return {"task_id": task_id, "status": "成功", "topics": store.list_topics()}
+    scope_ids = [doc.id for doc in docs] if request.doc_ids else []
+    return {
+        "task_id": task_id,
+        "status": "成功",
+        "topics": store.list_topics(),
+        "scope": {"doc_ids": scope_ids, "limited": bool(scope_ids)},
+    }
 
 
 @app.get("/api/analysis/topics")
@@ -799,7 +931,7 @@ def topics() -> List[Any]:
 
 
 @app.post("/api/review/package")
-def review_package() -> Dict[str, str]:
+def review_package(_user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, str]:
     docs = [doc.model_dump() for doc in store.list_documents()]
     topics = [topic.model_dump() for topic in store.list_topics()]
     gaps = [gap.model_dump() for gap in store.list_gaps()]
@@ -808,19 +940,39 @@ def review_package() -> Dict[str, str]:
 
 
 @app.post("/api/gaps/analyze")
-def analyze_gaps() -> Dict[str, Any]:
+def analyze_gaps(request: Optional[SelectedDocsRequest] = None,
+                 _user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, Any]:
+    """融合聚类与 AI 精读结果；传 doc_ids 只扫描勾选文献，至少 2 篇。"""
     docs = store.list_documents()
     if not docs:
         raise HTTPException(status_code=400, detail="请先导入文献")
-    topics = [topic.model_dump() for topic in store.list_topics()]
-    gaps = algorithms.find_gaps([doc.model_dump() for doc in docs], topics)
+    selected_ids: List[str] = []
+    if request and request.doc_ids:
+        docs = _selected_documents(request.doc_ids)
+        selected_ids = [doc.id for doc in docs]
+    if len(docs) < 2:
+        raise HTTPException(status_code=400, detail="研究空白分析至少需要 2 篇文献")
+
+    payloads = [doc.model_dump() for doc in docs]
+    topics = algorithms.cluster_abstracts(payloads, 4)
+    reports = {doc.id: analysis_reports.get_cached_report(doc.id) for doc in docs}
+    gaps = algorithms.find_gaps(payloads, topics, reports)
     existing = {gap.id for gap in store.list_gaps()}
     from .schemas import GapCandidate
     store.save_gaps([GapCandidate(**gap) for gap in gaps])
     fresh = len({gap["id"] for gap in gaps} - existing)
     if fresh:
         store.record_event("gap_saved", amount=float(fresh))
-    return {"count": len(gaps), "new_count": fresh, "gaps": store.list_gaps()}
+    candidate_ids = {gap["id"] for gap in gaps}
+    saved = {gap.id: gap.model_dump() for gap in store.list_gaps() if gap.id in candidate_ids}
+    ordered = [saved[gap_id] for gap_id in candidate_ids if gap_id in saved]
+    return {
+        "count": len(ordered),
+        "new_count": fresh,
+        "gaps": ordered,
+        "clusters": topics,
+        "scope": {"doc_ids": selected_ids, "limited": bool(selected_ids)},
+    }
 
 
 @app.get("/api/gaps")
@@ -829,7 +981,8 @@ def gaps() -> List[Any]:
 
 
 @app.patch("/api/gaps/{gap_id}/verify")
-def verify_gap(gap_id: str, request: VerifyRequest) -> Dict[str, Any]:
+def verify_gap(gap_id: str, request: VerifyRequest,
+               _user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, Any]:
     updated = store.set_gap_status(gap_id, request.status, request.note)
     if not updated:
         raise HTTPException(status_code=404, detail="候选不存在")

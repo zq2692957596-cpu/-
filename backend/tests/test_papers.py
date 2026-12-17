@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 import unittest
@@ -315,6 +316,7 @@ class DeleteTest(PaperTestBase):
 
 
 class AnalyzeTest(PaperTestBase):
+    @patch.dict(os.environ, {"DEEPSEEK_API_KEY": "offline-test-placeholder"})
     def test_analyze_stores_ai_result(self) -> None:
         data = make_pdf(self.tmp / "z.pdf")
         doc_id = papers.upload_pdf("z.pdf", data, "application/pdf")["document"]["id"]
@@ -334,6 +336,7 @@ class AnalyzeTest(PaperTestBase):
         self.assertEqual(document.ai_result["fields"]["findings"], "电阻上升")
         self.assertEqual(document.results, "电阻上升")
 
+    @patch.dict(os.environ, {"DEEPSEEK_API_KEY": "offline-test-placeholder"})
     def test_analyze_without_abstract_is_rejected(self) -> None:
         from backend.schemas import Document
 
@@ -442,6 +445,7 @@ class AttachmentTest(PaperTestBase):
         self.assertTrue(payload["pdf_path"])
         self.assertIn(payload["parse_status"], ("成功", "部分成功"))
 
+    @patch.dict(os.environ, {"DEEPSEEK_API_KEY": "offline-test-placeholder"})
     def test_scanned_pdf_keeps_record_and_marks_no_text(self) -> None:
         data = build_pdf_bytes([], {"Title": ""})
         outcome = papers.upload_pdf("scanned-paper.pdf", data, "application/pdf")
@@ -454,6 +458,7 @@ class AttachmentTest(PaperTestBase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("未提取到文本", response.json()["detail"])
 
+    @patch.dict(os.environ, {"DEEPSEEK_API_KEY": "offline-test-placeholder"})
     def test_analyze_records_analysis_basis(self) -> None:
         data = make_pdf(self.tmp / "basis.pdf")
         doc_id = papers.upload_pdf("basis.pdf", data, "application/pdf")["document"]["id"]

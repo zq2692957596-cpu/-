@@ -22,7 +22,7 @@ MAILTO = os.environ.get("LITERATURE_MAILTO", "")
 TIMEOUT = int(os.environ.get("LITERATURE_TIMEOUT", "15"))
 PAGE_SIZE_MAX = 25
 
-SUPPORTED_QUERY_TYPES = {"title", "doi", "keywords", "author", "natural"}
+SUPPORTED_QUERY_TYPES = {"title", "doi", "keywords", "author", "natural", "title_abstract_keywords"}
 
 
 class LiteratureError(RuntimeError):
@@ -193,8 +193,11 @@ def _search_openalex(query_type: str, text: str, page: int, page_size: int,
     if query_type == "title":
         filters.append(f"title.search:{text}")
     elif query_type == "author":
-        filters.append(f"authorships.author.display_name.search:{text}")
+        # OpenAlex 的作者姓名字段是 raw_author_name.search；
+        # authorships.author.display_name.search 已不被接口接受，会返回 400
+        filters.append(f"raw_author_name.search:{text}")
     else:
+        # 主题、关键词、篇关摘都先走跨字段检索，再按各自字段在本地精确过滤
         params["search"] = text
     if year_from:
         filters.append(f"from_publication_date:{year_from}-01-01")
@@ -210,7 +213,7 @@ def _search_openalex(query_type: str, text: str, page: int, page_size: int,
 
 def _search_crossref(query_type: str, text: str, page: int, page_size: int,
                      year_from: Optional[int], year_to: Optional[int]) -> Dict[str, Any]:
-    field = "query.bibliographic" if query_type in {"title", "natural"} else "query"
+    field = "query.bibliographic" if query_type in {"title", "natural", "title_abstract_keywords"} else "query"
     params: Dict[str, Any] = {"rows": page_size, "offset": (page - 1) * page_size}
     if query_type == "doi":
         params["query.bibliographic"] = text
@@ -250,9 +253,39 @@ def _prioritize_exact(results: List[Dict[str, Any]], text: str, query_type: str)
     return exact + rest
 
 
+def _matches_keywords(item: Dict[str, Any], text: str) -> bool:
+    """关键词字段命中：只看题录的关键词列表，不碰篇名与摘要。"""
+    keyword = (text or "").strip().lower()
+    if not keyword:
+        return True
+    return any(keyword in str(tag).lower() for tag in (item.get("keywords") or []))
+
+
+def _matches_title_abstract_keywords(item: Dict[str, Any], text: str) -> bool:
+    """篇关摘命中：在篇名、关键词与摘要三处检索。"""
+    keyword = (text or "").strip().lower()
+    if not keyword:
+        return True
+    haystack = " ".join([
+        str(item.get("title") or ""),
+        str(item.get("abstract") or ""),
+        *[str(tag) for tag in (item.get("keywords") or [])],
+    ]).lower()
+    return keyword in haystack
+
+
+def _filter_by_field(results: List[Dict[str, Any]], text: str, query_type: str) -> List[Dict[str, Any]]:
+    """按所选字段精确过滤；其他字段保持数据源原样返回。"""
+    if query_type == "keywords":
+        return [item for item in results if _matches_keywords(item, text)]
+    if query_type == "title_abstract_keywords":
+        return [item for item in results if _matches_title_abstract_keywords(item, text)]
+    return results
+
+
 def search(query_type: str, text: str, page: int = 1, page_size: int = 10,
            year_from: Optional[int] = None, year_to: Optional[int] = None) -> Dict[str, Any]:
-    """按标题/DOI/关键词/作者检索；OpenAlex 无结果时用 Crossref 兜底。"""
+    """按标题/DOI/关键词/作者/篇关摘检索；OpenAlex 无结果时用 Crossref 兜底。"""
     query_type = (query_type or "title").strip().lower()
     if query_type not in SUPPORTED_QUERY_TYPES:
         raise LiteratureError(f"不支持的检索方式：{query_type}")
@@ -271,11 +304,16 @@ def search(query_type: str, text: str, page: int = 1, page_size: int = 10,
         payload = _search_openalex(query_type, text, page, page_size, year_from, year_to)
         if payload["results"]:
             payload["results"] = _prioritize_exact(payload["results"], text, query_type)
+            payload["results"] = _filter_by_field(payload["results"], text, query_type)
+            payload["total"] = len(payload["results"]) if query_type in {"keywords", "title_abstract_keywords"} else payload["total"]
             return payload
     except LiteratureRateLimited:
         payload = {"results": [], "total": 0, "provider": "OpenAlex"}
     payload = _search_crossref(query_type, text, page, page_size, year_from, year_to)
     payload["results"] = _prioritize_exact(payload["results"], text, query_type)
+    payload["results"] = _filter_by_field(payload["results"], text, query_type)
+    if query_type in {"keywords", "title_abstract_keywords"}:
+        payload["total"] = len(payload["results"])
     payload["note"] = "OpenAlex 未返回结果，已改用 Crossref"
     return payload
 

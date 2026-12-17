@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -165,7 +166,7 @@ class RefreshMergeTest(FeedTestBase):
 
 class TakeawayTest(FeedTestBase):
     def _seed(self, abstract: str = "") -> None:
-        rows = [_result("w1", "10.1/aaa", "一篇论文", "2026-09-01", abstract=abstract)]
+        rows = [_result("w1", "10.1/aaa", "一篇纺织论文", date.today().isoformat(), abstract=abstract)]
         with patch.object(feed, "_fetch_openalex_list", return_value=rows):
             feed.get_feed("smart")
 

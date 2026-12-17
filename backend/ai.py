@@ -290,6 +290,14 @@ def _auth_headers(config: AIConfig) -> Dict[str, str]:
     }
 
 
+def _response_content(payload: Dict[str, Any]) -> Any:
+    """取回复正文；读不到时返回 None，与真正的空字符串区分。"""
+    try:
+        return payload["choices"][0]["message"].get("content")
+    except (KeyError, IndexError, TypeError):
+        return None
+
+
 def _post(config: AIConfig, messages: List[Dict[str, str]], json_mode: bool,
           model: Optional[str] = None) -> ChatResult:
     body: Dict[str, Any] = {
@@ -301,23 +309,44 @@ def _post(config: AIConfig, messages: List[Dict[str, str]], json_mode: bool,
     if json_mode:
         body["response_format"] = {"type": "json_object"}
     url = f"{config.base_url}/chat/completions"
+    # 网络/限流重试上限保持为 3（既有语义）；空正文补偿单独计数，不占用网络重试额度。
     attempts = 3
+    # 推理模型（如 deepseek-flash）先输出思维链，复杂输入时思维链可上万 token，
+    # 预算过小时正文被截空。空正文时直接跳到足以容纳思维链+正文的预算再重试。
+    budget = config.max_tokens
+    empty_retries = 0
+    max_empty_retries = 2
+    attempt = 0
 
-    for attempt in range(attempts):
+    while attempt < attempts:
+        # 大预算请求耗时更长，相应延长超时，避免补偿请求被误判为超时
+        timeout = max(config.timeout, 150) if empty_retries else config.timeout
         try:
-            response = requests.post(url, json=body, headers=_auth_headers(config), timeout=config.timeout)
+            response = requests.post(url, json=body, headers=_auth_headers(config), timeout=timeout)
         except requests.Timeout:
             if attempt < attempts - 1:
                 time.sleep(_retry_delay(None, attempt))
+                attempt += 1
                 continue
-            raise AITimeoutError(f"请求超时（{config.timeout} 秒）：{config.endpoint_host}") from None
+            raise AITimeoutError(f"请求超时（{timeout} 秒）：{config.endpoint_host}") from None
         except requests.RequestException as exc:
             if attempt < attempts - 1:
                 time.sleep(_retry_delay(None, attempt))
+                attempt += 1
                 continue
             raise AICallError(f"网络请求失败：{exc}") from exc
 
         if response.status_code < 400:
+            content = None
+            try:
+                content = _response_content(response.json())
+            except ValueError:
+                pass
+            if (content is not None and not str(content).strip()) and empty_retries < max_empty_retries:
+                empty_retries += 1
+                budget = 12000 if budget < 12000 else budget + 4000
+                body["max_tokens"] = budget
+                continue
             return _parse_chat(config, response)
 
         code, message = _error_detail(response)
@@ -337,12 +366,14 @@ def _post(config: AIConfig, messages: List[Dict[str, str]], json_mode: bool,
                 raise AIQuotaError(f"账户余额或额度不足（HTTP 429）：{detail}")
             if attempt < attempts - 1:
                 time.sleep(_retry_delay(response, attempt))
+                attempt += 1
                 continue
             raise AIRateLimitError(f"请求被限流，请稍后重试（HTTP 429）：{detail}")
 
         if status_code >= 500:
             if attempt < attempts - 1:
                 time.sleep(_retry_delay(response, attempt))
+                attempt += 1
                 continue
             raise AICallError(f"接口暂时不可用（HTTP {status_code}）：{detail}")
 

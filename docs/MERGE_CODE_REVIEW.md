@@ -118,9 +118,11 @@ def _selected_documents(doc_ids: List[str]) -> List[Any]:
 - `database/literature_comparison_db.py`、`database/pdf_advanced_db.py`：同样基于 `Path(__file__).resolve()`
 - `services/literature_analysis_service.py`、`literature_merge_service.py`、`literature_pipeline_service.py`、`literature_evidence_verify_service.py`：均基于 `BASE_DIR`
 
-全库检索 `D:\` / `C:\` / `TextileResearchAI` 硬编码字面量，无命中。
+全库检索 Python 源码中的 `D:\` / `C:\` / `TextileResearchAI` 硬编码字面量，无命中。
 
-**结论**：合并时保持相对路径写法，不要引入绝对路径。
+但压缩包内的 `data/*.db`（11 份 SQLite）与 `data/analysis_tasks/*.json` 中，`pdf_path`、`parsed_path`、`synthesis_path` 等字段记录了原作者机器的 `D:\TextileResearchAI\...` 绝对路径；这些是**数据**而非代码。
+
+**结论**：代码层面保持相对路径写法，不要引入绝对路径；历史数据按用户决定不迁入，新库从空表开始，避免把绝对路径带进合并后的数据库。
 
 ---
 
@@ -171,3 +173,15 @@ TextileResearchAI/
 ```
 
 可直接复用到 FastAPI 后端的服务（Streamlit 无关、纯逻辑）：`pdf_service`、`pdf_advanced_service`、`literature_analysis_service`、`literature_chunk_service`、`literature_comparison_service`、`literature_performance_service`、`literature_evidence_verify_service`、`literature_pipeline_service`、`literature_task_service`、`literature_report_service`、`literature_synthesis_service`、`deepseek_service`、`ai_budget_service`。
+
+---
+
+## 附二：源码位置陷阱（2026-12-16 补充，合并前必读）
+
+`backup/v1.0.0` 与 `integration/v2.0` 的**仓库根目录** `frontend/`、`backend/` 仍然是旧版代码：根级 `frontend/src/App.tsx` 指向旧页面 `Gaps.tsx` / `Knowledge.tsx`，没有 `ExploreIcon.tsx`、`ResearchWorkspace.tsx`、`KnowledgeLibrary.tsx`，侧栏也没有定稿导航。
+
+本人最新成果（金色灯泡首页、删快捷卡片、`navigation.ts` 新导航、文献解读/对比与研究空白页面、科研知识库页面、后端 `workspace.py` 等）**只存在于同一提交的 `测试/K04-v2.0-Python/` 子目录副本中**。
+
+因此阶段 2 必须先把该子目录的 `frontend/src/` 与 `backend/` 提升为根级基线，再开始导航合并；否则会把旧版当成最新代码，导致已验收的首页改造全部丢失。
+
+阶段 6/7 迁入第三位队员模块时，源码从 `TextileResearchAI(2).zip` 流式取用（只取 `.py` 与脱敏测试样本），不解压 `.venv`、不取真实 `.db`/`.pdf`/`.env`；本地副本已存于仓库外 `备份/第三位队员-TextileResearchAI/`，仅作只读参考。

@@ -28,6 +28,29 @@
 - 最终导航栏：首页 / 文献库（文献导入、文献管理）/ 文献分析（文献解读、文献对比、研究空白分析）/ 科研知识库（知识卡片、研究素材、专题汇编）/ 数据看板 / 个人账号。
 - 原始版本 `backup/v1.0.0`、`develop/v2.0`、`origin/zm-frontend` 只读保留，基线标签 `baseline/*-20261216` 可随时回滚。
 - 合并分 10 个阶段执行，每阶段测试、提交并保留可回滚版本，详见 [docs/MERGE_PLAN.md](docs/MERGE_PLAN.md) 第六节。
+- 2026-12-17 完成合并并发布：后端测试 138 项通过，浏览器按定稿顺序逐页验收通过，轻量启动包 `K04-Light-启动包-2026-12-17-merge.zip`（含预构建 `frontend/dist`，不含 `.env`/真实数据库/论文 PDF）。
+
+## V2.0 合并版结构（2026-12-17）
+
+| 路径 | 说明 |
+|---|---|
+| `frontend/src/components/layout/navigation.ts` | 定稿导航（5 个一级分组 + 数据看板 + 底部账号菜单） |
+| `frontend/src/pages/ResearchWorkspace.tsx` | 文献解读（全文解析 / AI 精读 / 主题分析 / 证据核验）与文献对比（科研内容 / 性能对比 / 实验条件 / 原文证据） |
+| `frontend/src/pages/Gaps.tsx` | 研究空白候选卡：区分「本次生成」与「候选库」，支持支持/反向证据与人工核验 |
+| `frontend/src/pages/KnowledgeLibrary.tsx` | 知识卡片 / 研究素材 / 专题汇编三页，含知识库总览与导出 |
+| `backend/auth.py` | 本地账号鉴权（SQLite users/sessions、PBKDF2 200k、30 天会话） |
+| `backend/analysis/` | 由第三位队员迁入并改写的 PDF 解析、AI 精读、文献对比、证据核验与费用统计模块 |
+| `backend/knowledge.py` | 科研知识库汇总与联动接口（overview / results / sync / to-material / to-card） |
+| `backend/store.py` | 统一数据模型与增量迁移（`documents` 表增量加 `paper_id`、`file_hash`、`document_id`、`report_id`、`evidence_id`） |
+| `k04_local_app.py` | 单端口启动：后端与前端静态资源同在 `http://127.0.0.1:5187` |
+
+**单端口启动**（需 Python 3.10+ 与后端依赖）：
+
+```bash
+py k04_local_app.py     # 自动打开 http://127.0.0.1:5187/#/
+```
+
+设置 `K04_REQUIRE_LOGIN=1` 后，分析与知识库写接口要求先登录；账号只保存在本机 SQLite，密码以 PBKDF2 加盐存储。
 
 ## 技术栈概览
 

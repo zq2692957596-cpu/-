@@ -5,8 +5,10 @@
 from __future__ import annotations
 
 import shutil
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -70,6 +72,51 @@ class GapTimestampTest(LibraryTestBase):
         first = store.list_gaps()[0].created_at
         store.save_gaps([GapCandidate(id="g1", question="问题", type="limitation")])
         self.assertEqual(store.list_gaps()[0].created_at, first)
+
+
+class IdentityFieldTest(LibraryTestBase):
+    def test_paper_id_and_file_hash_are_exposed_and_searchable(self) -> None:
+        document = _make_document("d1", "统一身份文献")
+        document.pdf_sha1 = "abc123def456"
+        store.save_paper(document)
+
+        loaded = store.get_document("d1")
+        self.assertIsNotNone(loaded)
+        assert loaded is not None
+        self.assertEqual(loaded.paper_id, "d1")
+        self.assertEqual(loaded.file_hash, "abc123def456")
+        self.assertEqual(loaded.document_id, "pdf-abc123def456")
+        self.assertEqual(store.find_by_paper_id("d1").id, "d1")
+        self.assertEqual(store.find_by_file_hash("ABC123DEF456").id, "d1")
+        self.assertEqual(store.find_by_document_id(loaded.document_id).id, "d1")
+
+    def test_save_documents_also_fills_paper_id(self) -> None:
+        store.save_documents([_make_document("d3", "旧接口导入")])
+        loaded = store.get_document("d3")
+        self.assertIsNotNone(loaded)
+        assert loaded is not None
+        self.assertEqual(loaded.paper_id, "d3")
+
+    def test_migration_adds_identity_columns_without_changing_id(self) -> None:
+        legacy = self.tmp / "legacy.db"
+        with closing(sqlite3.connect(legacy)) as database:
+            database.execute(
+                """CREATE TABLE documents (
+                       id TEXT PRIMARY KEY, title TEXT NOT NULL, abstract TEXT, year INTEGER,
+                       doi TEXT, authors TEXT, journal TEXT, keywords TEXT, source TEXT,
+                       topic_id TEXT, missing_fields TEXT)"""
+            )
+            database.execute("INSERT INTO documents (id, title) VALUES (?, ?)",
+                             ("old-1", "历史文献"))
+            database.commit()
+        with patch.object(store, "DB_PATH", legacy):
+            store.init()
+            with store.connect() as connection:
+                columns = {row["name"] for row in connection.execute("PRAGMA table_info(documents)")}
+                row = connection.execute("SELECT id, paper_id FROM documents").fetchone()
+        self.assertTrue({"paper_id", "file_hash", "document_id", "report_id", "evidence_id"}.issubset(columns))
+        self.assertEqual(row["id"], "old-1")
+        self.assertEqual(row["paper_id"], "old-1")
 
 
 class FolderTest(LibraryTestBase):

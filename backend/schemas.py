@@ -42,6 +42,19 @@ class Document(BaseModel):
     analysis_basis: str = ""
     starred: bool = False
 
+    # 三端统一身份：paper_id 对齐主 ID，file_hash 对齐 PDF 内容哈希
+    paper_id: str = ""
+    file_hash: str = ""
+    document_id: str = ""
+    report_id: str = ""
+    evidence_id: str = ""
+
+    def model_post_init(self, __context: Any) -> None:
+        if not self.paper_id:
+            self.paper_id = self.id
+        if not self.file_hash and self.pdf_sha1:
+            self.file_hash = self.pdf_sha1
+
     @property
     def label(self) -> str:
         """展示用编号：P001 形式；历史数据没有编号时返回空串。"""
@@ -71,6 +84,17 @@ class GapCandidate(BaseModel):
     match_count: int = 0
     verification_note: str = ""
     created_at: str = ""
+
+    # V2.0 研究空白候选卡：不覆盖原有 question/status 字段
+    name: str = ""
+    progress: str = ""
+    unresolved: str = ""
+    support_evidence: List[Dict[str, Any]] = Field(default_factory=list)
+    counter_evidence: List[Dict[str, Any]] = Field(default_factory=list)
+    potential_direction: str = ""
+    evidence_level: str = "低"
+    human_status: str = "待人工核验"
+    search_scope: str = ""
 
 
 class LibraryFolder(BaseModel):
