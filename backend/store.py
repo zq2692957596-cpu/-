@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS gaps (
     evidence_sentence TEXT, source_doc_id TEXT, source_title TEXT, doi TEXT,
     match_count INTEGER, verification_note TEXT, created_at TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS research_entries (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_research_entries_kind ON research_entries(kind, updated_at);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS groups (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT DEFAULT ''

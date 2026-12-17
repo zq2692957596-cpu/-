@@ -1,6 +1,8 @@
+import type { AnalysisAction, Entry, EntryInput, EntryKind, Finding, PdfPage } from '../types/workspace'
 import type { AiChatResult, AiInterpretResult, AiModel, AiReviewResult, AiStatus, AnalyticsSummary, Document, FeedRefreshResult, FeedResponse, FeedTakeawayResult, FolderListResponse, Gap, GraphLink, GraphNode, LibraryFolder, Paper, PaperList, PaperSearchResponse, PaperSearchResult, Topic, TrashResponse, TrendSeries } from '../types'
 
-const BASE = import.meta.env.VITE_API_BASE || 'http://localhost:5174'
+// 开发模式仍请求独立的 5174 后端；单端口打包后走同源 5187，避免写死端口
+const BASE = import.meta.env.VITE_API_BASE || (import.meta.env.DEV ? 'http://localhost:5174' : '')
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response
@@ -17,10 +19,30 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json()
 }
 
+const workspace = '/api/workspace'
+function write(method: string, value: unknown): RequestInit {
+  return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) }
+}
+
 export const api = {
+  workspacePdf: (id: string) => request<{ pages: number; title: string; readable: number }>(`${workspace}/pdf/${encodeURIComponent(id)}`),
+  workspaceSearchPdf: (id: string, query: string) =>
+    request<{ page: number; text: string }[]>(`${workspace}/pdf/${encodeURIComponent(id)}/search?q=${encodeURIComponent(query)}`),
+  workspacePage: (id: string, page: number) => request<PdfPage>(`${workspace}/pdf/${encodeURIComponent(id)}/${page}`),
+  workspaceAnalysis: (action: AnalysisAction, ids: string[]) =>
+    request<{ items: Finding[] }>(`${workspace}/analyze/${action}`, write('POST', { ids })),
+  entries: (kind: EntryKind) => request<Entry[]>(`${workspace}/entries/${kind}`),
+  saveEntry: (kind: EntryKind, entry: EntryInput, id?: string) =>
+    request<Entry>(`${workspace}/entries/${kind}${id ? '/' + encodeURIComponent(id) : ''}`,
+      write(id ? 'PUT' : 'POST', entry)),
+  deleteEntry: (kind: EntryKind, id: string) =>
+    request<{ deleted: boolean }>(`${workspace}/entries/${kind}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  exportEntry: (kind: EntryKind, id: string, format: 'md' | 'docx') =>
+    `${BASE}${workspace}/export/${kind}/${encodeURIComponent(id)}/${format}`,
+
   health: () => request<any>('/api/health'),
   mode: () => request<{ mode: string }>('/api/mode'),
-  documents: () => request<Document[]>('/api/documents'),
+  documents: () => request<(Document & { pdf_name: string })[]>("/api/documents"),
   topics: () => request<Topic[]>('/api/analysis/topics'),
   gaps: () => request<Gap[]>('/api/gaps'),
   graph: () => request<{ nodes: GraphNode[]; links: GraphLink[] }>('/api/graph'),
@@ -30,13 +52,7 @@ export const api = {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ nr_topics }),
   }),
-  compareSelected: (docIds: string[], nrTopics = 4) => request<any>('/api/analysis/compare-selected', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ doc_ids: docIds }),
-  }).then(result => ({ ...result, docIds, nrTopics })),
-  analyzeGaps: (docIds?: string[]) => request<any>('/api/gaps/analyze', docIds && docIds.length
-    ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ doc_ids: docIds }) }
-    : { method: 'POST' }),
+  analyzeGaps: () => request<any>('/api/gaps/analyze', { method: 'POST' }),
   review: () => request<{ markdown: string }>('/api/review/package', { method: 'POST' }),
   aiStatus: () => request<AiStatus>('/api/ai/status'),
   aiModels: () => request<{ models: AiModel[] }>('/api/ai/models'),

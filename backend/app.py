@@ -16,11 +16,15 @@ from pydantic import BaseModel, Field
 from . import ai, algorithms, compare, feed, literature, papers, store
 from .demo_data import DEMO_DOCUMENTS
 from .schemas import Document
+from .workspace import router as workspace_router
 
 app = FastAPI(title="K04 Textile Research AI API", version="1.0.0")
 app.add_middleware(
     CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
 )
+
+
+app.include_router(workspace_router)
 
 
 @app.on_event("startup")
@@ -169,6 +173,13 @@ def _ai_http_error(exc: Exception) -> HTTPException:
     if isinstance(exc, ai.AITimeoutError):
         return HTTPException(status_code=504, detail=f"模型超时：{exc}")
     return HTTPException(status_code=502, detail=f"模型调用失败：{exc}")
+
+
+@app.exception_handler(ai.AIConfigError)
+@app.exception_handler(ai.AICallError)
+async def workspace_ai_error(request, exc):
+    error = _ai_http_error(exc)
+    return JSONResponse(status_code=error.status_code, content={"detail": error.detail})
 
 
 @app.get("/api/health")
@@ -859,10 +870,8 @@ def analyze_gaps(request: Optional[SelectedDocsRequest] = None) -> Dict[str, Any
     fresh = len({gap["id"] for gap in gaps} - existing)
     if fresh:
         store.record_event("gap_saved", amount=float(fresh))
-    return {
-        "count": len(gaps), "new_count": fresh, "gaps": store.list_gaps(),
-        "scope": {"doc_ids": selected_ids, "limited": bool(selected_ids)},
-    }
+    return {"count": len(gaps), "new_count": fresh, "gaps": store.list_gaps(),
+            "scope": {"doc_ids": selected_ids, "limited": bool(selected_ids)}}
 
 
 @app.get("/api/gaps")

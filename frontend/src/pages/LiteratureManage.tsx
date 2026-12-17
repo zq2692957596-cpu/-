@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Star } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import {
+  ChevronDown, Download, FileText, Folder, LayoutList, ListFilter, PanelLeftClose,
+  PanelLeftOpen, Pencil, Plus, RotateCcw, Sparkles, Star, StarOff, Table2, Trash2, X,
+} from 'lucide-react'
 import { api } from '../services/api'
 import type { LibraryFolder, Paper, PaperList, TrashPaper } from '../types'
 
@@ -48,7 +52,6 @@ type Filter = { kind: 'group' | 'collection'; id: string; name: string } | null
 
 export default function LiteratureManage() {
   const [params] = useSearchParams()
-  const navigate = useNavigate()
   const [items, setItems] = useState<Paper[]>([])
   const [total, setTotal] = useState(0)
   const [counts, setCounts] = useState<Record<string, number>>({})
@@ -74,6 +77,10 @@ export default function LiteratureManage() {
   const [confirmDelete, setConfirmDelete] = useState<string[]>([])
   const [confirmPdf, setConfirmPdf] = useState(false)
   const [confirmEmpty, setConfirmEmpty] = useState(false)
+  const [filtersOpen, setFiltersOpen] = useState(true)
+  const [statusOpen, setStatusOpen] = useState(false)
+  const [foldersOpen, setFoldersOpen] = useState({ group: false, collection: false })
+  const [creatingFolder, setCreatingFolder] = useState<'' | 'group' | 'collection'>('')
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null)
   const [busy, setBusy] = useState('')
   const [message, setMessage] = useState('')
@@ -428,33 +435,32 @@ export default function LiteratureManage() {
   const activeFilterLabel = trashMode ? '回收站'
     : filter ? `${filter.kind === 'group' ? '分组' : '收藏夹'}：${filter.name}`
       : starredOnly ? '已收藏' : '全部文献'
+  const activeStatus = !trashMode && !filter && !starredOnly && category !== 'all'
+    ? CATEGORIES.find(([value]) => value === category) : null
+
+  const iconButton = (label: string, icon: ReactNode, onClick: () => void, className = '', disabled = false) =>
+    <button type="button" className={`icon-btn${className ? ` ${className}` : ''}`}
+      data-tip={label} aria-label={label} title={label} disabled={disabled} onClick={onClick}>{icon}</button>
 
   const rowActions = (paper: Paper) => {
     const starred = Boolean(paper.starred)
     return <div className="row-actions">
-      {paper.pdf_path && <a className="btn-light" href={api.paperPdfUrl(paper.id, true)} title="下载 PDF 原文">下载</a>}
-      <button className="btn-light" onClick={() => void openDetail(paper.id)}>详情</button>
-      <button className={`btn-light${starred ? ' starred' : ''}`} disabled={busy === 'star'}
-        aria-pressed={starred} title={starred ? '取消收藏' : '收藏'}
-        onClick={() => void setStars([paper.id], !starred)}>
-        <Star size={13} strokeWidth={2} fill={starred ? 'var(--rose)' : 'none'} />
-        {starred ? '已收藏' : '收藏'}
-      </button>
-      <button className="btn-light danger" onClick={() => setConfirmDelete([paper.id])}>删除</button>
+      {paper.pdf_path && <a className="icon-btn" data-tip="下载 PDF 原文" aria-label="下载 PDF 原文"
+        title="下载 PDF 原文" href={api.paperPdfUrl(paper.id, true)}><Download size={15} /></a>}
+      {iconButton('查看详情', <FileText size={15} />, () => void openDetail(paper.id))}
+      {iconButton(starred ? '取消收藏' : '收藏',
+        <Star size={15} strokeWidth={2} fill={starred ? 'var(--rose)' : 'none'} />,
+        () => void setStars([paper.id], !starred), starred ? 'starred' : '', busy === 'star')}
+      {iconButton('移入回收站', <Trash2 size={15} />, () => setConfirmDelete([paper.id]), 'danger')}
     </div>
   }
 
   return <div>
-    <div className="eyebrow">Research Space / Literature Library / Manage</div>
     <div className="row" style={{ marginBottom: 6 }}>
       <h1 style={{ margin: 0 }}>文献管理</h1>
       <span className="spacer" />
       <Link className="badge" to="/papers">文献导入</Link>
-      <Link className="badge" to="/papers/dashboard">数据看板</Link>
     </div>
-    <p className="small muted" style={{ marginTop: 0 }}>
-      分组、收藏夹与回收站都基于同一份文献库；删除只是移入回收站，30 天内可恢复且 PDF 仍可打开。
-    </p>
 
     {message && <div className="panel" style={{ marginBottom: 10 }}>{message}</div>}
     {error && <div className="panel notice" style={{ marginBottom: 10 }}>{error}</div>}
@@ -463,89 +469,117 @@ export default function LiteratureManage() {
     </div>}
     {params.get('guide') === 'compare' && <div className="panel" style={{ marginBottom: 10 }}>
       <p className="small" style={{ margin: 0 }}>
-        <strong>比较多篇文献：</strong>先在下方列表勾选 2 篇以上文献，再点「比较所选」进入「主题聚类与文献比较」；AI 比较需要配置 DeepSeek，本地主题分组不依赖密钥。
+        <strong>比较多篇文献：</strong>先在下方列表勾选 2 篇以上文献。再点「对比所选」，在文献分析中发起比较。
       </p>
     </div>}
 
-    <div className="library-layout">
-      <aside>
+    <div className={`library-layout${filtersOpen ? '' : ' filters-collapsed'}`}>
+      {filtersOpen && <aside>
         <div className="library-cats">
-          <button className={!trashMode && !filter && !starredOnly ? 'active' : ''} onClick={enterLibrary}>
-            <span>全部文献</span><span>{trashMode || filter ? '' : counts.all ?? total}</span>
-          </button>
+          <div className="cat-row">
+            <button className={!trashMode && !filter && !starredOnly ? 'active' : ''} onClick={enterLibrary}>
+              <span>全部文献</span><span>{trashMode || filter ? '' : counts.all ?? total}</span>
+            </button>
+            <button type="button" className="icon-btn cat-collapse"
+              data-tip="收起筛选" aria-label="收起筛选" title="收起筛选"
+              onClick={event => { event.stopPropagation(); setFiltersOpen(false) }}>
+              <PanelLeftClose size={15} />
+            </button>
+          </div>
           <button className={!trashMode && !filter && starredOnly ? 'active' : ''} onClick={enterStarred}>
             <span>已收藏</span><span>{counts.starred ?? 0}</span>
           </button>
-          {CATEGORIES.filter(([value]) => value !== 'all').map(([value, label]) => <button key={value}
-            className={!trashMode && !filter && !starredOnly && category === value ? 'active' : ''}
-            onClick={() => pickCategory(value)}>
-            <span>{label}</span><span>{counts[value] ?? 0}</span>
-          </button>)}
           <button className={trashMode ? 'active' : ''} onClick={enterTrash}>
             <span>回收站</span><span>{trash.length || ''}</span>
           </button>
         </div>
 
-        <div className="group" style={{ fontSize: 11.5, color: 'var(--text-soft)', margin: '14px 0 6px' }}>分组</div>
-        <div className="folder-list">
-          {groups.length === 0 && <p className="small muted" style={{ margin: 0 }}>还没有分组。</p>}
-          {groups.map(folder => <div key={folder.id} className={`folder-row${filter?.id === folder.id ? ' active' : ''}`}>
-            {editingFolder?.kind === 'group' && editingFolder.id === folder.id
-              ? <input autoFocus value={editingFolder.name}
-                onChange={event => setEditingFolder({ ...editingFolder, name: event.target.value })}
-                onBlur={() => void saveFolderName()}
-                onKeyDown={event => {
-                  if (event.key === 'Enter') void saveFolderName()
-                  if (event.key === 'Escape') setEditingFolder(null)
-                }} />
-              : <button className="folder-name" onClick={() => enterFolder('group', folder)}>{folder.name}</button>}
-            <span className="small muted">{folder.count}</span>
-            <button className="folder-op" title="重命名" onClick={() => setEditingFolder({ kind: 'group', id: folder.id, name: folder.name })}>改名</button>
-            <button className="folder-op" title="删除分组" onClick={() => void removeFolder('group', folder)}>×</button>
-          </div>)}
-          <div className="row" style={{ marginTop: 6 }}>
-            <input style={{ flex: 1, minWidth: 0 }} placeholder="新分组名称" value={newGroup}
-              onChange={event => setNewGroup(event.target.value)}
-              onKeyDown={event => { if (event.key === 'Enter') void createFolder('group') }} />
-            <button disabled={busy === 'folder'} onClick={() => void createFolder('group')}>添加</button>
+        <div className="filter-section">
+          <div className="filter-section-head">
+            <button className="filter-section-head" aria-expanded={statusOpen}
+              onClick={() => setStatusOpen(value => !value)}>
+              <span>处理状态</span>
+              {activeStatus && !statusOpen && <span className="filter-active">{activeStatus[1]}</span>}
+              <ChevronDown size={14} className={statusOpen ? 'expanded' : ''} />
+            </button>
+            {activeStatus && !statusOpen && iconButton('清除状态筛选', <X size={13} />,
+              () => pickCategory('all'), '', busy !== '')}
           </div>
+          {statusOpen && <div className="filter-section-body">
+            {CATEGORIES.filter(([value]) => value !== 'all').map(([value, label]) => <button key={value}
+              className={`library-cats${!trashMode && !filter && !starredOnly && category === value ? ' active' : ''}`}
+              onClick={() => pickCategory(value)}>
+              <span>{label}</span><span>{counts[value] ?? 0}</span>
+            </button>)}
+          </div>}
         </div>
 
-        <div className="group" style={{ fontSize: 11.5, color: 'var(--text-soft)', margin: '14px 0 6px' }}>收藏夹</div>
-        <div className="folder-list">
-          {collections.length === 0 && <p className="small muted" style={{ margin: 0 }}>还没有收藏夹。</p>}
-          {collections.map(folder => <div key={folder.id} className={`folder-row${filter?.id === folder.id ? ' active' : ''}`}>
-            {editingFolder?.kind === 'collection' && editingFolder.id === folder.id
-              ? <input autoFocus value={editingFolder.name}
-                onChange={event => setEditingFolder({ ...editingFolder, name: event.target.value })}
-                onBlur={() => void saveFolderName()}
-                onKeyDown={event => {
-                  if (event.key === 'Enter') void saveFolderName()
-                  if (event.key === 'Escape') setEditingFolder(null)
-                }} />
-              : <button className="folder-name" onClick={() => enterFolder('collection', folder)}>{folder.name}</button>}
-            <span className="small muted">{folder.count}</span>
-            <button className="folder-op" title="重命名" onClick={() => setEditingFolder({ kind: 'collection', id: folder.id, name: folder.name })}>改名</button>
-            <button className="folder-op" title="删除收藏夹" onClick={() => void removeFolder('collection', folder)}>×</button>
-          </div>)}
-          <div className="row" style={{ marginTop: 6 }}>
-            <input style={{ flex: 1, minWidth: 0 }} placeholder="新收藏夹名称" value={newCollection}
-              onChange={event => setNewCollection(event.target.value)}
-              onKeyDown={event => { if (event.key === 'Enter') void createFolder('collection') }} />
-            <button disabled={busy === 'folder'} onClick={() => void createFolder('collection')}>添加</button>
-          </div>
-        </div>
-      </aside>
+        {([['group', '分组', groups, newGroup, setNewGroup],
+          ['collection', '收藏夹', collections, newCollection, setNewCollection]] as const).map(
+          ([kind, label, folders, draft, setDraft]) => {
+            const open = foldersOpen[kind] || creatingFolder === kind
+            return <div className="filter-section" key={kind}>
+              <div className="filter-section-head">
+                <button aria-expanded={open} onClick={() => {
+                  setFoldersOpen(prev => ({ ...prev, [kind]: !prev[kind] }))
+                  if (creatingFolder === kind) setCreatingFolder('')
+                }}><span>{label}</span><ChevronDown size={14} className={open ? 'expanded' : ''} /></button>
+                <button className="mini-add" data-tip={`新建${label}`} aria-label={`新建${label}`}
+                  title={`新建${label}`} onClick={() => {
+                    setFoldersOpen(prev => ({ ...prev, [kind]: true }))
+                    setCreatingFolder(kind)
+                  }}><Plus size={13} /></button>
+              </div>
+              {open && <div className="folder-list">
+                {folders.length === 0 && <p className="small muted" style={{ margin: 0 }}>还没有{label}。</p>}
+                {folders.map(folder => <div key={folder.id} className={`folder-row${filter?.id === folder.id ? ' active' : ''}`}>
+                  {editingFolder?.kind === kind && editingFolder.id === folder.id
+                    ? <input autoFocus value={editingFolder.name}
+                      onChange={event => setEditingFolder({ ...editingFolder, name: event.target.value })}
+                      onBlur={() => void saveFolderName()}
+                      onKeyDown={event => {
+                        if (event.key === 'Enter') void saveFolderName()
+                        if (event.key === 'Escape') setEditingFolder(null)
+                      }} />
+                    : <button className="folder-name" onClick={() => enterFolder(kind, folder)}>
+                      <Folder size={13} aria-hidden /><span>{folder.name}</span>
+                    </button>}
+                  <span className="small muted">{folder.count}</span>
+                  {iconButton(`重命名${label}`, <Pencil size={13} />,
+                    () => setEditingFolder({ kind, id: folder.id, name: folder.name }))}
+                  {iconButton(`删除${label}`, <X size={13} />, () => void removeFolder(kind, folder), 'danger')}
+                </div>)}
+                {creatingFolder === kind && <div className="row" style={{ marginTop: 6 }}>
+                  <input style={{ flex: 1, minWidth: 0 }} placeholder={`新${label}名称`} value={draft}
+                    onChange={event => setDraft(event.target.value)}
+                    onKeyDown={event => { if (event.key === 'Enter') void createFolder(kind) }} />
+                  <button disabled={busy === 'folder'} onClick={() => void createFolder(kind)}>添加</button>
+                </div>}
+              </div>}
+            </div>
+          }
+        )}
+      </aside>}
 
       <section>
         <div className="row" style={{ marginBottom: 10 }}>
+          {!filtersOpen && iconButton('展开筛选栏', <PanelLeftOpen size={16} />,
+            () => setFiltersOpen(true), 'library-expand')}
           <strong style={{ fontSize: 15 }}>{activeFilterLabel}</strong>
           <span className="small muted">{trashMode ? `${total} 篇待清理` : `共 ${total} 篇`}</span>
           <span className="spacer" />
           {!trashMode && filter && <button onClick={enterLibrary}>返回全部</button>}
+        </div>
+
+        {filtersOpen && <div className="library-filterbar">
+          <span className="small muted filterbar-label"><ListFilter size={14} /> 筛选</span>
           <div className="view-switch" role="group" aria-label="视图切换">
-            <button className={view === 'table' ? 'active' : ''} onClick={() => switchView('table')}>表格</button>
-            <button className={view === 'list' ? 'active' : ''} onClick={() => switchView('list')}>列表</button>
+            <button type="button" className={view === 'table' ? 'active' : ''}
+              data-tip="表格视图" aria-label="表格视图" aria-pressed={view === 'table'}
+              onClick={() => switchView('table')}><Table2 size={15} /></button>
+            <button type="button" className={view === 'list' ? 'active' : ''}
+              data-tip="列表视图" aria-label="列表视图" aria-pressed={view === 'list'}
+              onClick={() => switchView('list')}><LayoutList size={15} /></button>
           </div>
           {!trashMode && <>
             <input style={{ maxWidth: 220 }} placeholder="库内搜索标题、作者、DOI、关键词" value={q}
@@ -554,46 +588,45 @@ export default function LiteratureManage() {
               {SORT_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </>}
-        </div>
+        </div>}
 
         {!trashMode && <div className="batchbar">
           <label className="small"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> 全选当前页</label>
           <span className="small muted">已选 {selected.size} 篇</span>
-          <button disabled={selected.size === 0} onClick={() => setSelected(new Set())}>取消选择</button>
+          {iconButton('取消选择', <X size={15} />, () => setSelected(new Set()), '', selected.size === 0)}
           <button className="primary" disabled={selected.size === 0 || busy !== '' || aiConfigured !== true}
             title={aiConfigured === true ? '对所选文献执行 AI 分析' : '请先配置 DeepSeek（DEEPSEEK_API_KEY）'}
             onClick={() => void analyzeIds([...selected])}>
             {busy === 'analyze' ? '分析中…' : '分析所选'}
           </button>
-          <button disabled={selected.size < 2} title="进入主题聚类与文献比较"
-            onClick={() => navigate(`/clustering?ids=${encodeURIComponent([...selected].join(','))}`)}>比较所选</button>
-          <button disabled={selected.size === 0} title="基于所选文献发现研究空白"
-            onClick={() => navigate(`/gaps?ids=${encodeURIComponent([...selected].join(','))}`)}>发现研究空白</button>
-          <button disabled={selected.size === 0 || busy === 'star'} onClick={() => void setStars([...selected], true)}>收藏所选</button>
-          <button disabled={selected.size === 0 || busy === 'star'} onClick={() => void setStars([...selected], false)}>取消收藏</button>
-          <button className="btn-light danger" disabled={selected.size === 0} onClick={() => setConfirmDelete([...selected])}>删除所选</button>
+          <Link to={selected.size >= 2 && selected.size <= 10
+            ? `/analysis/compare?${new URLSearchParams([...selected].map(id => ['doc', id])).toString()}`
+            : '/analysis/compare'}>对比所选</Link>
+          {iconButton('收藏所选', <Star size={15} fill="none" />, () => void setStars([...selected], true), '', selected.size === 0 || busy === 'star')}
+          {iconButton('取消收藏', <StarOff size={15} />, () => void setStars([...selected], false), '', selected.size === 0 || busy === 'star')}
+          {iconButton('删除所选', <Trash2 size={15} />, () => setConfirmDelete([...selected]), 'danger', selected.size === 0)}
           <div className="batch-groups">
             <span className="small muted">组织：</span>
             <select style={{ maxWidth: 140 }} value={targetGroup} onChange={event => setTargetGroup(event.target.value)}>
               <option value="">选择分组</option>
               {groups.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
             </select>
-            <button disabled={!targetGroup || selected.size === 0 || busy === 'folder'} onClick={() => void addSelectedTo('group')}>加入分组</button>
+            {iconButton('加入分组', <Plus size={15} />, () => void addSelectedTo('group'), '', !targetGroup || selected.size === 0 || busy === 'folder')}
             <select style={{ maxWidth: 140 }} value={targetCollection} onChange={event => setTargetCollection(event.target.value)}>
               <option value="">选择收藏夹</option>
               {collections.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
             </select>
-            <button disabled={!targetCollection || selected.size === 0 || busy === 'folder'} onClick={() => void addSelectedTo('collection')}>加入收藏夹</button>
+            {iconButton('加入收藏夹', <Plus size={15} />, () => void addSelectedTo('collection'), '', !targetCollection || selected.size === 0 || busy === 'folder')}
           </div>
         </div>}
 
         {trashMode && <div className="batchbar">
           <label className="small"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> 全选</label>
           <span className="small muted">已选 {selected.size} 篇 · 保留 30 天</span>
-          <button disabled={selected.size === 0 || busy === 'restore'} onClick={() => void restoreSelected([...selected])}>恢复所选</button>
-          <button disabled={selected.size === 0 || busy === 'purge'} onClick={() => void purgeSelected([...selected])}>彻底删除所选</button>
+          {iconButton('恢复所选', <RotateCcw size={15} />, () => void restoreSelected([...selected]), '', selected.size === 0 || busy === 'restore')}
+          {iconButton('彻底删除所选', <Trash2 size={15} />, () => void purgeSelected([...selected]), 'danger', selected.size === 0 || busy === 'purge')}
           <span className="spacer" />
-          <button disabled={trash.length === 0 || busy === 'purge'} onClick={() => setConfirmEmpty(true)}>清空回收站</button>
+          {iconButton('清空回收站', <Trash2 size={15} />, () => setConfirmEmpty(true), 'danger', trash.length === 0 || busy === 'purge')}
         </div>}
 
         {confirmDelete.length > 0 && <div className="confirm-bar">
@@ -622,7 +655,7 @@ export default function LiteratureManage() {
         {trashMode
           ? (trash.length === 0
             ? <div className="empty">回收站是空的。删除的文献会在这里保留 30 天，可随时恢复。</div>
-            : <div style={{ overflowX: 'auto' }}>
+            : <div className="table-scroll">
               <table className="library-table">
                 <thead><tr>
                   <th><input type="checkbox" checked={allSelected} onChange={toggleAll} /></th>
@@ -638,8 +671,8 @@ export default function LiteratureManage() {
                   <td>{paper.deleted_at?.slice(0, 10) || '—'}</td>
                   <td><span className={`badge ${paper.days_left <= 3 ? '' : 'ok'}`}>{paper.days_left} 天</span></td>
                   <td><div className="row">
-                    <button onClick={() => void restoreSelected([paper.id])}>恢复</button>
-                    <button onClick={() => void purgeSelected([paper.id])}>彻底删除</button>
+                    {iconButton('恢复', <RotateCcw size={15} />, () => void restoreSelected([paper.id]), '', busy === 'restore')}
+                    {iconButton('彻底删除', <Trash2 size={15} />, () => void purgeSelected([paper.id]), 'danger', busy === 'purge')}
                   </div></td>
                 </tr>)}</tbody>
               </table>
@@ -651,7 +684,7 @@ export default function LiteratureManage() {
                   : '文献库还没有记录。去「文献导入」上传 PDF 或在线导入真实文献。'}
             </div>
             : view === 'table'
-              ? <div style={{ overflowX: 'auto' }}>
+              ? <div className="table-scroll">
                 <table className="library-table">
                   <thead><tr>
                     <th><input type="checkbox" checked={allSelected} onChange={toggleAll} /></th>
@@ -719,21 +752,20 @@ export default function LiteratureManage() {
               {detail.source_url ? <a href={detail.source_url} target="_blank" rel="noreferrer">{detail.source_url}</a> : '未知'}
             </p>
             <div className="row" style={{ marginBottom: 10 }}>
-              {!trashMode && <button className={`btn-light${detail.starred ? ' starred' : ''}`} disabled={busy === 'star'}
-                aria-pressed={Boolean(detail.starred)} title={detail.starred ? '取消收藏' : '收藏'}
-                onClick={() => void setStars([detail.id], !Boolean(detail.starred))}>
-                <Star size={14} strokeWidth={2} fill={detail.starred ? 'var(--rose)' : 'none'} />
-                {detail.starred ? '已收藏' : '收藏'}
+              {!trashMode && <button type="button" className={`icon-btn${detail.starred ? ' starred' : ''}`}
+                data-tip={detail.starred ? '取消收藏' : '收藏'} aria-label={detail.starred ? '取消收藏' : '收藏'}
+                title={detail.starred ? '取消收藏' : '收藏'} aria-pressed={Boolean(detail.starred)}
+                disabled={busy === 'star'} onClick={() => void setStars([detail.id], !Boolean(detail.starred))}>
+                <Star size={15} strokeWidth={2} fill={detail.starred ? 'var(--rose)' : 'none'} />
               </button>}
-              <button disabled={!detail.pdf_path} onClick={() => window.open(api.paperPdfUrl(detail.id), '_blank')}>预览 PDF</button>
-              {detail.pdf_path && <a className="btn-light" href={api.paperPdfUrl(detail.id, true)}>下载原文</a>}
-              {!trashMode && !detail.pdf_path && <button disabled={busy === 'attach'} onClick={() => attachRef.current?.click()}>
-                {busy === 'attach' ? '上传中…' : '补充附件'}
-              </button>}
-              {!trashMode && <button disabled={busy === 'reparse' || !detail.pdf_path} onClick={() => void reparseDetail()}>重新解析</button>}
-              {!trashMode && <button disabled={busy === 'analyze' || aiConfigured !== true}
-                title={aiConfigured === true ? '对这篇文献执行 AI 分析' : '请先配置 DeepSeek（DEEPSEEK_API_KEY）'}
-                onClick={() => void analyzeIds([detail.id])}>AI 分析</button>}
+              {iconButton('预览 PDF', <FileText size={15} />, () => window.open(api.paperPdfUrl(detail.id), '_blank'), '', !detail.pdf_path)}
+              {detail.pdf_path && <a className="icon-btn" data-tip="下载原文" aria-label="下载原文"
+                title="下载原文" href={api.paperPdfUrl(detail.id, true)}><Download size={15} /></a>}
+              {!trashMode && !detail.pdf_path && iconButton('补充附件', <Plus size={15} />,
+                () => attachRef.current?.click(), '', busy === 'attach')}
+              {!trashMode && iconButton('重新解析', <RotateCcw size={15} />, () => void reparseDetail(), '', busy === 'reparse' || !detail.pdf_path)}
+              {!trashMode && iconButton(aiConfigured === true ? 'AI 分析' : '请先配置 DeepSeek',
+                <Sparkles size={15} />, () => void analyzeIds([detail.id]), '', busy === 'analyze' || aiConfigured !== true)}
             </div>
             <input ref={attachRef} type="file" accept=".pdf" style={{ display: 'none' }}
               onChange={event => {
@@ -792,13 +824,13 @@ export default function LiteratureManage() {
                   <input type="checkbox"
                     checked={Boolean(detail.folders?.groups.some(item => item.id === folder.id))}
                     onChange={event => void toggleMembership('group', folder.id, event.target.checked)} />
-                  分组 · {folder.name}
+                  <Folder size={13} aria-hidden /> 分组 · {folder.name}
                 </label>)}
                 {collections.map(folder => <label className="small" key={`c-${folder.id}`}>
                   <input type="checkbox"
                     checked={Boolean(detail.folders?.collections.some(item => item.id === folder.id))}
                     onChange={event => void toggleMembership('collection', folder.id, event.target.checked)} />
-                  收藏 · {folder.name}
+                  <Folder size={13} aria-hidden /> 收藏 · {folder.name}
                 </label>)}
               </div>
             </div>}

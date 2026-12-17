@@ -249,6 +249,7 @@ def _with_library_status(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             "landing_url": str(item.get("landing_url") or ""),
             "abstract": str(item.get("abstract") or ""),
             "authors": item.get("authors") or [],
+            "keywords": item.get("keywords") or [],
             "pdf_url": str(item.get("pdf_url") or ""),
             "open_access": bool(item.get("open_access")),
             "provider": str(item.get("provider") or "OpenAlex"),

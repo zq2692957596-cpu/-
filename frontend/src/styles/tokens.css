@@ -4,34 +4,19 @@
      -indigo / -grape 为文字与实心按钮色；
      -glacier / -lavender 为大面积浅底，浅底上一律使用深色文字保证对比度；
      -danger 是色板之外唯一的信号色，只用于删除、连接失败等需要人处理的状态。 */
-  --indigo: #4c5785;        /* 灰调靛蓝：主按钮、链接、聚焦描边、页面标题 */
-  --indigo-deep: #3b456f;   /* 灰调靛蓝深一档：主按钮悬停、提问框上边线 */
-  --grape: #6e6690;         /* 灰紫：区块标题、次级操作、数据系列 */
-  --rose: #bc7ca4;          /* 玫瑰粉紫：收藏星标填充、看板局部强调 */
-  --rose-deep: #8f4f77;     /* 玫瑰粉紫深一档：描边、折线、浅底上的文字 */
-  --glacier: #c9e2f0;       /* 冰川浅蓝：输入框聚焦、已勾选行、详情信息区 */
-  --glacier-deep: #5b8dae;  /* 冰川浅蓝深一档：折线等细线 */
-  --lavender: #ddd6f0;      /* 浅薰衣草紫：侧栏当前项、切换项选中背景 */
-  --lavender-deep: #a9a2c4; /* 浅薰衣草紫深一档：折线等细线 */
+  --indigo: #4a4e56;        /* 灰调靛蓝：主按钮、链接、聚焦描边、页面标题 */
+  --indigo-deep: #30343b;   /* 灰调靛蓝深一档：主按钮悬停、提问框上边线 */
+  --grape: #5b6069;         /* 灰紫：区块标题、次级操作、数据系列 */
+  --rose: #b07d45;          /* 玫瑰粉紫：收藏星标填充、看板局部强调 */
+  --rose-deep: #865b32;     /* 玫瑰粉紫深一档：描边、折线、浅底上的文字 */
+  --glacier: #f4ede3;       /* 冰川浅蓝：输入框聚焦、已勾选行、详情信息区 */
+  --glacier-deep: #826d53;  /* 冰川浅蓝深一档：折线等细线 */
+  --lavender: #f4ede3;      /* 浅薰衣草紫：侧栏当前项、切换项选中背景 */
+  --lavender-deep: #b8a691; /* 浅薰衣草紫深一档：折线等细线 */
   --danger: #9c3a2f;        /* 信号色：危险操作、连接失败 */
 
-  --text: #262b44;          /* 深靛正文 */
-  --text-soft: #5e6484;     /* 灰紫说明文字 */
-
-  /* ── 明暗分区：深色导航轨 + 近白内容区 ─────────────────────
-     侧栏用主色靛蓝作整片深色底；当前项用浅薰衣草紫反转，悬停用 12% 白色叠加。
-     内容区统一近白底和白色面板，三套主题只改变分隔线冷暖，不再改变基调。 */
-  --sidebar-bg: var(--indigo);
-  --sidebar-text: #ffffff;
-  --sidebar-muted: rgba(255, 255, 255, 0.72);
-  --sidebar-line: rgba(255, 255, 255, 0.16);
-  --sidebar-hover: rgba(255, 255, 255, 0.12);
-  --sidebar-active-bg: var(--lavender);
-  --sidebar-active-text: var(--indigo-deep);
-  --sidebar-active-line: var(--lavender);
-
-  --page: #f8f9fc;          /* 右侧内容区近白底 */
-  --surface: #ffffff;       /* 面板、详情、输入框白底 */
+  --text: #2e3136;          /* 深靛正文 */
+  --text-soft: #64676e;     /* 灰紫说明文字 */
 
   /* 旧接口的语义别名：组件沿用 --accent / --ink / --madder 即可继承 */
   --accent: var(--indigo);
@@ -46,35 +31,48 @@
   --series-4: var(--glacier-deep);
   --series-5: var(--lavender-deep);
   --series-6: #8c8fa8;
+
+  /* ── 圆角规范 ─────────────────────────────────────────────
+     全站圆角只在这里定义：首页输入框最大最圆，模块面板与卡片居中，
+     按钮与表单控件最小，模式切换器用胶囊。表格只圆外层容器，
+     单元格与分隔线沿用原有布局。 */
+  --radius-input: 24px;    /* 首页提问框、搜索框等大输入容器 */
+  --radius-panel: 14px;    /* 模块面板 */
+  --radius-card: 14px;     /* 卡片 */
+  --radius-modal: 16px;    /* 弹窗与浮层 */
+  --radius-control: 9px;   /* 按钮、输入框、下拉等表单控件 */
+  --radius-tag: 4px;       /* 徽章、提示气泡等小标签 */
+  --radius-pill: 999px;    /* 分段切换器等胶囊控件 */
+  --radius-table: 12px;    /* 表格外层容器 */
 }
 
-/* ── 底色调：三套方案只改变分隔线与辅助底色冷暖，页面与面板始终近白。
-   侧栏不参与主题切换，始终保持靛蓝深色，保证明暗分区稳定。 */
+/* ── 底色调：同一套五色下的三种底色，只改变页面、侧栏与分隔线的冷暖。
+   切换后主色、强调色与数据系列保持不变，页面之间不会出现配色断层。 */
 
 :root,
 :root[data-theme='a'] {
   /* 冰川蓝（默认） */
-  --bg: var(--page);
-  --bg-sub: #eef3f9;
-  --paper: var(--surface);
-  --line: #dde5ee;
-  --grid: rgba(76, 87, 133, 0.06);
+  --bg: #faf8f4;
+  --bg-sub: #f4ede3;
+  --paper: #ffffff;
+  --line: #e5ded3;
+  --grid: rgba(76, 87, 133, 0.08);
 }
 
 :root[data-theme='b'] {
   /* 薰衣草 */
-  --bg: var(--page);
-  --bg-sub: #f2eff9;
-  --paper: var(--surface);
-  --line: #e5dfef;
-  --grid: rgba(110, 102, 144, 0.06);
+  --bg: #f1eff8;
+  --bg-sub: #e8e4f3;
+  --paper: #fdfcff;
+  --line: #ddd8ec;
+  --grid: rgba(110, 102, 144, 0.08);
 }
 
 :root[data-theme='c'] {
   /* 灰紫 */
-  --bg: var(--page);
-  --bg-sub: #f0f0f5;
-  --paper: var(--surface);
-  --line: #e3e0e9;
-  --grid: rgba(76, 87, 133, 0.06);
+  --bg: #f0eff4;
+  --bg-sub: #e6e4ee;
+  --paper: #fcfcfd;
+  --line: #dcdae6;
+  --grid: rgba(76, 87, 133, 0.08);
 }
