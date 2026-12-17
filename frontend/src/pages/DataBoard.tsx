@@ -108,7 +108,7 @@ export default function DataBoard() {
         <button className={days === 30 ? 'active' : ''} onClick={() => setDays(30)}>近 30 天</button>
       </div>
       <Link className="badge" to="/papers">文献导入</Link>
-      <Link className="badge" to="/papers/manage">文献管理</Link>
+      <Link className="badge" to="/papers/manage">我的文献</Link>
     </div>
     <p className="small muted" style={{ marginTop: 0 }}>
       统计近 {days} 天的真实使用数据：导入、上传、AI 分析、首次保存的研究空白、AI 对话与页面活跃时长。未产生的行为不补造数字。

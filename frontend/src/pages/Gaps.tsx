@@ -157,7 +157,7 @@ export default function Gaps() {
       </div>
       <p className="muted small">候选卡只展示可回查证据与人工核验状态，不生成置信度百分比或空白度评分。</p>
       {documents.length === 0 && <p className="small" style={{ marginBottom: 12 }}>
-        文献库还没有文献，提取研究空白需要先有文献。<Link to="/papers/manage">去文献库选择</Link>
+        文献库还没有文献，提取研究空白需要先有文献。<Link to="/papers/manage">去我的文献选择</Link>
       </p>}
       {generated && <section>
         <h2>本次生成的候选线索</h2>

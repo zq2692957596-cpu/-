@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Search } from 'lucide-react'
 import { isImeEnter } from '../../utils/ime'
 
-/** 库内搜索浮层：按标题、作者、DOI 或关键词检索已入库文献，回车进入文献管理。 */
+/** 库内搜索浮层：按标题、作者、DOI 或关键词检索已入库文献，回车进入我的文献。 */
 export default function LibrarySearch({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState('')
   const panel = useRef<HTMLDivElement>(null)
@@ -46,7 +46,7 @@ export default function LibrarySearch({ onClose }: { onClose: () => void }) {
           }} />
         <button type="button" className="btn-light" disabled={!query.trim()} onClick={submit}>搜索</button>
       </div>
-      <p className="small muted">回车进入「文献库 → 文献管理」并带上搜索词；Esc 或点击外部关闭。</p>
+      <p className="small muted">回车进入「文献库 → 我的文献」并带上搜索词；Esc 或点击外部关闭。</p>
     </div>
   </div>
 }

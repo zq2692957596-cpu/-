@@ -363,18 +363,18 @@ export function PdfAnalysis() {
           {currentDoc
             ? <>
               <option value={currentDoc.id}>{currentDoc.title}</option>
-              <option value={IMPORT_OPTION}>+ 前往文献库导入新文献</option>
+              <option value={IMPORT_OPTION}>+ 前往文献导入</option>
             </>
             : <option value="">{issue ? '文献不可用' : docParam ? '载入中…' : '暂无选中文献'}</option>}
         </select>
       </label>
       {docParam
         ? <p className="small muted">
-          当前为选中文献，如需更换其他文献，请先在文献管理页重新选择；新增文献可点击下方「+ 前往文献库导入新文献」。
+          当前为选中文献，如需更换其他文献，请先在我的文献页重新选择；新增文献可点击下方「+ 前往文献导入」。
         </p>
         : <>
-          <p className="small muted">暂无选中文献，请先在文献管理页选择文献。</p>
-          <p className="small muted"><Link to="/papers">+ 前往文献库导入新文献</Link></p>
+          <p className="small muted">暂无选中文献，请先在我的文献页选择文献。</p>
+          <p className="small muted"><Link to="/papers">+ 前往文献导入</Link></p>
         </>}
       <label><input type="checkbox" checked={authorized} onChange={event => {
         const next = event.target.checked

@@ -518,7 +518,7 @@ th:first-child, td:first-child { padding-left: 0; }
   .lib-search-top { flex-wrap: wrap; }
   .lib-search-top .search-input-wrap { flex: 1 1 100%; }
   .lib-search-tools .search-submit { margin-left: auto; }
-  /* 文献管理：筛选栏折叠后列表占满宽度 */
+  /* 我的文献：筛选栏折叠后列表占满宽度 */
   .library-layout.filters-collapsed { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
@@ -543,8 +543,8 @@ th:first-child, td:first-child { padding-left: 0; }
   .feed-detail { width: 100vw; }
 }
 
-/* 文献库：左侧分类 + 中间列表 + 右侧详情 */
-.library-layout { display: grid; grid-template-columns: 190px minmax(0, 1fr) 360px; gap: 22px; align-items: start; }
+/* 文献库：左侧分类 + 中间列表（详情改为右侧滑出抽屉） */
+.library-layout { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 22px; align-items: start; }
 .library-cats { display: flex; flex-direction: column; gap: 1px; }
 .library-cats button {
   display: flex; justify-content: space-between; gap: 8px;
@@ -583,7 +583,6 @@ th:first-child, td:first-child { padding-left: 0; }
 .confirm-bar button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 82%, #000); border-color: color-mix(in srgb, var(--danger) 82%, #000); color: #fff; }
 @media (max-width: 1200px) {
   .library-layout { grid-template-columns: 170px minmax(0, 1fr); }
-  .library-detail { grid-column: 1 / -1; }
 }
 @media (max-width: 860px) {
   .library-layout { grid-template-columns: 1fr; }
@@ -717,7 +716,7 @@ a.btn-light { line-height: 1.5; }
 .btn-light.danger { color: var(--danger); }
 .btn-light.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 10%, var(--paper)); color: var(--danger); }
 
-/* ── 文献管理：视图、分组、详情 ─────────────────── */
+/* ── 我的文献：视图、分组、详情 ─────────────────── */
 .view-switch { display: inline-flex; border: 1px solid var(--line); }
 .view-switch button { border: 0; border-left: 1px solid var(--line); padding: 5px 12px; background: var(--paper); font-size: 12.5px; color: var(--text-soft); }
 .view-switch button:first-child { border-left: 0; }
@@ -868,7 +867,7 @@ a.btn-light { line-height: 1.5; }
 .analysis-action:disabled { opacity: 0.4; cursor: not-allowed; }
 .analysis-action.compact { width: 24px; height: 24px; }
 
-/* 文献管理：图标操作，悬停与键盘聚焦都显示功能名 */
+/* 我的文献：图标操作，悬停与键盘聚焦都显示功能名 */
 .icon-btn {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
   width: 28px; height: 28px; padding: 0; flex: 0 0 auto;
@@ -916,8 +915,8 @@ a.btn-light { line-height: 1.5; }
   border: 1px solid var(--line); background: var(--paper); border-radius: var(--radius-table);
 }
 .filterbar-label { display: inline-flex; align-items: center; gap: 5px; }
-.library-layout.filters-collapsed { grid-template-columns: minmax(0, 1fr) 360px; }
-.library-layout.filters-collapsed > aside:not(.library-detail) { display: none; }
+.library-layout.filters-collapsed { grid-template-columns: minmax(0, 1fr); }
+.library-layout.filters-collapsed > aside { display: none; }
 @media (max-width: 1200px) {
   .library-layout.filters-collapsed { grid-template-columns: minmax(0, 1fr); }
 }
@@ -947,3 +946,68 @@ a.btn-light { line-height: 1.5; }
 .folder-checks label svg { vertical-align: -2px; margin-right: 2px; color: var(--text-soft); }
 /* 视图切换：图标按钮 */
 .view-switch button { display: inline-flex; align-items: center; justify-content: center; padding: 5px 10px; }
+
+/* ── 文献详情抽屉：从页面右侧滑出的面板，不新开页面 ─────────────
+   遮罩 + 固定定位面板，transform 控制滑入滑出。 */
+.drawer-mask {
+  position: fixed; inset: 0; z-index: 40;
+  background: rgba(38, 43, 68, 0.22);
+  animation: drawer-fade 160ms ease;
+}
+.paper-drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 41;
+  width: min(460px, 92vw); overflow-y: auto;
+  padding: 18px 18px 32px;
+  background: var(--paper);
+  border-left: 1px solid var(--line);
+  box-shadow: -12px 0 32px rgba(38, 43, 68, 0.14);
+  transform: translateX(102%);
+  transition: transform 220ms cubic-bezier(.22, .61, .36, 1);
+  visibility: hidden;
+}
+.paper-drawer.open { transform: translateX(0); visibility: visible; }
+.paper-drawer .panel { border: 0; padding: 0; background: transparent; }
+.paper-drawer .paper-pdf { width: 100%; }
+@keyframes drawer-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* ── 右上角悬浮轻提示条（导入成功 / 收藏成功）─────────────────────
+   浅米色底、极浅细边框、柔和阴影，宽度自适应，不遮挡检索区与列表。 */
+.import-toast {
+  position: fixed; top: 74px; right: 26px; z-index: 60;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  max-width: min(560px, calc(100vw - 48px));
+  padding: 10px 12px 9px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-sub) 52%, var(--paper));
+  box-shadow: 0 8px 24px rgba(38, 43, 68, 0.12);
+  animation: toast-in 180ms ease;
+}
+@keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.import-toast-icon { display: inline-flex; color: var(--indigo); flex: 0 0 auto; }
+.import-toast-text { font-size: 13.5px; color: var(--text); white-space: nowrap; }
+.import-toast-actions { display: inline-flex; align-items: center; gap: 8px; }
+.import-toast-inline { display: inline-flex; align-items: center; gap: 6px; }
+.import-toast-inline input { width: 150px; padding: 4px 8px; font-size: 12.5px; }
+.import-toast-primary { padding: 4px 12px; font-size: 12.5px; }
+.import-toast-later {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 4px 6px; border: 0; background: transparent;
+  color: var(--grape); font-size: 12.5px;
+}
+.import-toast-later:hover:not(:disabled) { background: transparent; color: var(--indigo); }
+.import-toast-close {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; padding: 0; border: 0; background: transparent; color: var(--text-soft);
+}
+.import-toast-close:hover:not(:disabled) { border: 0; background: transparent; color: var(--indigo); }
+/* 「不再提示」：弱化文字按钮，单独一行靠右 */
+.import-toast-never {
+  flex-basis: 100%;
+  padding: 2px 0 0; border: 0; background: transparent;
+  color: var(--text-soft); font-size: 11.5px; text-align: right;
+}
+.import-toast-never:hover:not(:disabled) { border: 0; background: transparent; color: var(--indigo); }
+@media (max-width: 640px) {
+  .import-toast { top: 66px; right: 12px; left: 12px; max-width: none; }
+}

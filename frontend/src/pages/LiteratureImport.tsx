@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Image as ImageIcon, Mic, Plus, Search, Sparkles } from 'lucide-react'
+import {
+  ChevronDown, ChevronLeft, ChevronRight, FileInput, Image as ImageIcon, Mic, Plus, Search, Sparkles,
+} from 'lucide-react'
 import { api } from '../services/api'
 import { AnalysisActionButton } from '../components/AnalysisActionButton'
+import ImportSuccessToast, { type ImportBatch } from '../components/ImportSuccessToast'
 import { isImeEnter } from '../utils/ime'
 import type { AiStatus, PaperSearchResponse, PaperSearchResult } from '../types'
 
@@ -39,19 +42,12 @@ const PLACEHOLDERS: Record<string, string> = {
 const resultKey = (item: PaperSearchResult) =>
   item.doi || item.external_id || `${item.title}-${item.year ?? ''}`
 
-/** 在线导入结果：勾选文献加入文献库后的逐条处理结果。 */
-interface ImportRow {
-  key: string
-  title: string
-  status: string
-  detail: string
-  /** 入库后的文献 id：用于把结果直接送进分析页，免去再次勾选 */
-  docId?: string
-  /** 是否带 PDF 全文：只有这类文献能直接进入「文献解读」 */
-  hasPdf?: boolean
-}
+/** 上传列表每页展示的条数 */
+const PAGE_SIZE = 5
+/** 导入成功提示的合并窗口：窗口内的新导入累加进同一批次 */
+const MERGE_WINDOW_MS = 3000
 
-/** 本地上传结果：逐个文件的处理状态与进度。 */
+/** 本地上传条目：文件名 + 处理状态 + 进度。 */
 interface UploadRow {
   key: string
   name: string
@@ -68,23 +64,7 @@ const statusTone = (status: string) =>
   status === 'created' ? 'ok' : status === 'attached' ? 'warn' : status === 'duplicate' ? 'warn' : 'err'
 
 const statusLabel = (status: string) =>
-  status === 'created' ? '已入库' : status === 'attached' ? '补附件' : status === 'duplicate' ? '重复' : '失败'
-
-/** 结果分区底部的分析入口：解读 / 对比 / 研究空白，全部用纯图标按钮。 */
-function AnalyzeBar({ ids, pdfReady }: { ids: string[]; pdfReady: string[] }) {
-  if (!ids.length) return null
-  return <div className="row lit-analyze-bar">
-    <span className="small muted">直接分析本次的 {ids.length} 篇：</span>
-    {ids.length === 1
-      ? <AnalysisActionButton action="interpret" docIds={[pdfReady[0] || ids[0]]}
-        disabled={!pdfReady.length} disabledTip="该文献暂无 PDF 全文，无法精读" variant="compact" />
-      : <>
-        <AnalysisActionButton action="compare" docIds={ids} variant="compact" />
-        <AnalysisActionButton action="gaps" docIds={ids} variant="compact" />
-      </>}
-    <Link className="badge" to="/papers/manage">更多管理操作</Link>
-  </div>
-}
+  status === 'created' ? '新增' : status === 'attached' ? '补附件' : status === 'duplicate' ? '重复' : '失败'
 
 export default function LiteratureImport() {
   const [params] = useSearchParams()
@@ -93,15 +73,16 @@ export default function LiteratureImport() {
   const [yearFrom, setYearFrom] = useState('')
   const [yearTo, setYearTo] = useState('')
   const [response, setResponse] = useState<PaperSearchResponse | null>(null)
+  const [searched, setSearched] = useState(false)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [downloadPdf, setDownloadPdf] = useState(true)
   const [ai, setAi] = useState<AiStatus | null>(null)
   const [hint, setHint] = useState('')
   const [lastQuery, setLastQuery] = useState<{ text: string; label: string } | null>(null)
-  const [imported, setImported] = useState<ImportRow[]>([])
-  const [onlineSummary, setOnlineSummary] = useState({ created: 0, attached: 0, duplicates: 0, errors: 0 })
   const [uploads, setUploads] = useState<UploadRow[]>([])
-  const [uploadSummary, setUploadSummary] = useState({ created: 0, attached: 0, duplicates: 0, errors: 0 })
+  const [uploadPage, setUploadPage] = useState(1)
+  const [uploadCollapsed, setUploadCollapsed] = useState(false)
+  const [uploadSelected, setUploadSelected] = useState<Set<string>>(new Set())
   const [dragOver, setDragOver] = useState(false)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -110,10 +91,14 @@ export default function LiteratureImport() {
   const [toolNote, setToolNote] = useState('')
   const [askAi, setAskAi] = useState<{ draft: string; reply: string; busy: boolean; sent: boolean } | null>(null)
   const [speaking, setSpeaking] = useState(false)
+  const [batch, setBatch] = useState<ImportBatch | null>(null)
   const autoRan = useRef('')
   const inputRef = useRef<HTMLInputElement>(null)
   const imageRef = useRef<HTMLInputElement>(null)
   const recognition = useRef<any>(null)
+  // 合并窗口：窗口内新导入累加数量并重置计时器，窗口结束才弹出提示
+  const mergeTimer = useRef<number | null>(null)
+  const pendingIds = useRef<string[]>([])
 
   useEffect(() => {
     api.aiStatus().then(setAi).catch(() => setAi(null))
@@ -140,6 +125,19 @@ export default function LiteratureImport() {
     api.papers({ page_size: 1 }).then(result => setTotal(result.total)).catch(() => setTotal(null))
   }
 
+  /** 记录一次导入成功：在合并窗口内累加，窗口结束才弹出引导提示。 */
+  const recordImported = useCallback((docIds: string[]) => {
+    if (!docIds.length) return
+    pendingIds.current = [...pendingIds.current, ...docIds]
+    if (mergeTimer.current !== null) window.clearTimeout(mergeTimer.current)
+    mergeTimer.current = window.setTimeout(() => {
+      const ids = pendingIds.current
+      pendingIds.current = []
+      mergeTimer.current = null
+      if (ids.length) setBatch({ docIds: ids, count: ids.length })
+    }, MERGE_WINDOW_MS)
+  }, [])
+
   const runSearch = async (override?: { text: string; queryType: string }) => {
     const keyword = (override?.text ?? text).trim()
     if (!keyword) { setError('请先输入检索内容'); return }
@@ -162,6 +160,8 @@ export default function LiteratureImport() {
         allow_ai_expand: true,
       })
       setResponse(payload)
+      // 检索结果区只在用户执行检索后出现
+      setSearched(true)
     } catch (exc) {
       setResponse(null)
       setError(exc instanceof Error ? exc.message : '检索失败')
@@ -237,48 +237,36 @@ export default function LiteratureImport() {
 
   const results = response?.results || []
   const selectedResults = results.filter(item => selected.has(resultKey(item)))
-  // 在线导入结果里真正入库、可直接分析的文献（去重，最多 10 篇，与分析页上限一致）
-  const onlineIds = [...new Set(imported.map(item => item.docId).filter((id): id is string => Boolean(id)))].slice(0, 10)
-  const onlinePdfReady = [...new Set(imported
-    .filter(item => item.docId && item.hasPdf && item.status !== 'error')
-    .map(item => item.docId as string))].slice(0, 10)
-  // 本地上传结果里真正入库、可直接分析的文献
-  const uploadIds = [...new Set(uploads
-    .filter(item => item.docId && item.status !== 'error')
-    .map(item => item.docId as string))].slice(0, 10)
-  const uploadPdfReady = [...new Set(uploads
-    .filter(item => item.docId && item.hasPdf && item.status !== 'error')
-    .map(item => item.docId as string))].slice(0, 10)
 
   const importSelected = async () => {
     if (!selectedResults.length) return
     setBusy('import'); setError(''); setMessage('')
     try {
       const outcome = await api.importPapers(selectedResults, downloadPdf)
-      const rows: ImportRow[] = (outcome.results || []).map((item: any, index: number) => ({
-        key: `${item.document?.id || item.title || index}-${Date.now()}-${index}`,
-        title: item.document?.title || item.title || selectedResults[index]?.title || '未命名文献',
-        docId: item.document?.id || item.duplicate_of?.id || '',
-        hasPdf: Boolean(item.document?.pdf_path || item.document?.pdf_name),
-        status: item.status || 'error',
-        detail: item.status === 'duplicate'
-          ? `与 ${item.duplicate_of?.label || item.duplicate_of?.id || '库内记录'} 重复（${item.duplicate_of?.reason || '同篇文献'}）`
-          : item.status === 'attached'
-            ? `已为 ${item.document?.label || '原记录'} 补充 PDF`
-            : item.status === 'error' ? (item.message || '导入失败') : '题录已入库，可到文献管理补充信息',
-      }))
-      const created = (outcome.created as number) || 0
-      const attached = (outcome.attached as number) || 0
+      const created: string[] = []
+      const rows = (outcome.results || []).map((item: any, index: number) => {
+        const docId = item.document?.id || item.duplicate_of?.id || ''
+        if (item.status === 'created' && docId) created.push(docId)
+        return {
+          key: `${docId || item.title || index}-${Date.now()}-${index}`,
+          name: item.document?.title || item.title || selectedResults[index]?.title || '未命名文献',
+          phase: 'done' as const,
+          status: item.status || 'error',
+          message: item.status === 'duplicate'
+            ? `与 ${item.duplicate_of?.label || item.duplicate_of?.id || '库内记录'} 重复（${item.duplicate_of?.reason || '同篇文献'}）`
+            : item.status === 'attached'
+              ? `已为 ${item.document?.label || '原记录'} 补充 PDF`
+              : item.status === 'error' ? (item.message || '导入失败') : '题录已入库，可到我的文献补充信息',
+          docId,
+          hasPdf: Boolean(item.document?.pdf_path || item.document?.pdf_name),
+        }
+      })
+      setUploads(prev => [...rows, ...prev])
       const duplicates = (outcome.duplicates as number) || 0
-      setImported(prev => [...rows, ...prev])
-      setOnlineSummary(prev => ({
-        created: prev.created + created,
-        attached: prev.attached + attached,
-        duplicates: prev.duplicates + duplicates,
-        errors: prev.errors + (outcome.errors?.length || 0),
-      }))
-      setMessage(`导入完成：新增 ${created} 篇，补附件 ${attached} 篇，重复 ${duplicates} 篇`)
+      setMessage(`导入完成：新增 ${created.length} 篇，重复 ${duplicates} 篇`)
       if (outcome.errors?.length) setError(outcome.errors.join('；'))
+      // 在线导入的成功篇进入合并窗口，与本地上传共享同一批次提示
+      recordImported(created)
       setSelected(new Set())
       refreshTotal()
     } catch (exc) {
@@ -304,9 +292,10 @@ export default function LiteratureImport() {
     setUploads(prev => (replaceKey
       ? prev.map(item => (item.key === replaceKey ? rows[0] : item))
       : [...rows, ...prev]))
-    const created = { value: 0 }
-    const attached = { value: 0 }
-    const duplicates = { value: 0 }
+    setUploadPage(1)
+    const created: string[] = []
+    let attached = 0
+    let duplicates = 0
     const failures: string[] = []
     for (const row of rows) {
       setUploads(prev => prev.map(item => (item.key === row.key
@@ -320,9 +309,10 @@ export default function LiteratureImport() {
           : status === 'attached'
             ? `已为 ${item.document?.label || '原记录'} 补充 PDF`
             : status === 'error' ? (item.message || '解析失败') : '已入库并完成解析'
-        if (status === 'created') created.value += 1
-        if (status === 'attached') attached.value += 1
-        if (status === 'duplicate') duplicates.value += 1
+        const docId = item.document?.id || item.duplicate_of?.id || ''
+        if (status === 'created' && docId) created.push(docId)
+        if (status === 'attached') attached += 1
+        if (status === 'duplicate') duplicates += 1
         if (status === 'error') failures.push(`${row.name}：${item.message || '处理失败'}`)
         setUploads(prev => prev.map(current => (current.key === row.key
           ? {
@@ -330,7 +320,7 @@ export default function LiteratureImport() {
             phase: 'done',
             status,
             message,
-            docId: item.document?.id || item.duplicate_of?.id || '',
+            docId,
             hasPdf: Boolean(item.document?.pdf_path || item.document?.pdf_name),
           } : current)))
       } catch (exc) {
@@ -340,27 +330,44 @@ export default function LiteratureImport() {
           : current)))
       }
     }
-    setUploadSummary(prev => ({
-      created: prev.created + created.value,
-      attached: prev.attached + attached.value,
-      duplicates: prev.duplicates + duplicates.value,
-      errors: prev.errors + failures.length,
-    }))
-    setMessage(`本次上传 ${rows.length} 篇：新增 ${created.value} 篇，补附件 ${attached.value} 篇，重复 ${duplicates.value} 篇`)
+    setMessage(`本次上传 ${rows.length} 篇：新增 ${created.length} 篇，补附件 ${attached} 篇，重复 ${duplicates} 篇`)
     if (failures.length) setError(failures.join('；'))
     if (rejected) setError((prev: string) => [prev, `已跳过 ${rejected} 个非 PDF 文件`].filter(Boolean).join('；'))
+    // 本地上传的成功篇同样进入合并窗口
+    recordImported(created)
     refreshTotal()
     setBusy('')
   }
 
   const fieldLabel = ENABLED_FIELDS.find(option => option.value === queryType)?.label || '主题'
 
+  // 上传列表分页：每页 5 篇
+  const uploadPages = Math.max(1, Math.ceil(uploads.length / PAGE_SIZE))
+  const uploadPageItems = useMemo(
+    () => uploads.slice((uploadPage - 1) * PAGE_SIZE, uploadPage * PAGE_SIZE),
+    [uploads, uploadPage])
+  const pageSelected = uploadPageItems.length > 0
+    && uploadPageItems.every(item => uploadSelected.has(item.key))
+  const toggleUploadPage = () => setUploadSelected(prev => {
+    const next = new Set(prev)
+    const all = uploadPageItems.every(item => next.has(item.key))
+    uploadPageItems.forEach(item => (all ? next.delete(item.key) : next.add(item.key)))
+    return next
+  })
+  const selectedUploads = uploads.filter(item => uploadSelected.has(item.key))
+  const selectedUploadIds = [...new Set(selectedUploads
+    .filter(item => item.docId && item.status !== 'error')
+    .map(item => item.docId as string))]
+  const selectedPdfReady = [...new Set(selectedUploads
+    .filter(item => item.docId && item.hasPdf && item.status !== 'error')
+    .map(item => item.docId as string))]
+
   return <div>
     <div className="row" style={{ marginBottom: 6 }}>
       <h1 style={{ margin: 0 }}>文献导入</h1>
       <span className="spacer" />
       <span className="small muted">库内共 {total ?? '—'} 篇</span>
-      <Link className="badge" to="/papers/manage">文献管理</Link>
+      <Link className="badge" to="/papers/manage">我的文献</Link>
     </div>
 
     <div className={`lib-search-card${dragOver ? ' over' : ''}`} role="search" aria-label="在线检索"
@@ -456,13 +463,12 @@ export default function LiteratureImport() {
     {error && <div className="panel notice" style={{ marginBottom: 10 }}>{error}</div>}
 
     <div className="lit-results">
-      <section className="lit-result-section">
+      {/* 检索结果区：只在用户执行检索之后出现 */}
+      {searched && <section className="lit-result-section">
         <div className="lit-section-head">
           <h3>外部检索结果</h3>
           {lastQuery && <span className="small muted">本次检索：{lastQuery.text}（{lastQuery.label}）</span>}
           {response && <span className="small muted">来源：{response.provider}（共 {response.total} 条）{response.note ? ` · ${response.note}` : ''}</span>}
-          <span className="spacer" />
-          {imported.length > 0 && <span className="small muted">新增 {onlineSummary.created} · 补附件 {onlineSummary.attached} · 重复 {onlineSummary.duplicates} · 失败 {onlineSummary.errors}</span>}
         </div>
 
         {response && <div className="batchbar">
@@ -498,56 +504,87 @@ export default function LiteratureImport() {
               </tr>
             })}</tbody>
           </table>
-        </div> : <div className="empty">
-          {response
-            ? '未检索到匹配文献，请更换关键词或检索条件重试'
-            : `输入检索内容后按「${fieldLabel}」检索真实文献，勾选结果即可加入文献库。`}
-        </div>}
+        </div> : <div className="empty">未检索到匹配文献，请更换关键词或检索条件重试</div>}
+      </section>}
 
-        {imported.length > 0 && <div className="lit-import-list">
-          {imported.map(item => <div className="lit-import-row" key={item.key}>
-            <span className={`status-dot ${statusTone(item.status)}`} />
-            <span className="lit-import-title" title={item.title}>{item.title}</span>
-            <span className="small muted">{statusLabel(item.status)} · {item.detail}</span>
-            {item.docId && item.hasPdf && <AnalysisActionButton action="interpret" docIds={[item.docId]} variant="compact" />}
-          </div>)}
-        </div>}
-
-        <AnalyzeBar ids={onlineIds} pdfReady={onlinePdfReady} />
-      </section>
-
+      {/* 本地文件上传列表：分页展示，每页 5 篇，可折叠收起 */}
       <section className="lit-result-section">
         <div className="lit-section-head">
-          <h3>本地上传结果</h3>
+          <h3>本地文件</h3>
+          <span className="small muted">{uploads.length} 篇</span>
           <span className="spacer" />
-          {uploads.length > 0 && <span className="small muted">新增 {uploadSummary.created} · 补附件 {uploadSummary.attached} · 重复 {uploadSummary.duplicates} · 失败 {uploadSummary.errors}</span>}
-          {uploads.length > 0 && <button className="btn-light" onClick={() => {
-            setUploads([]); setUploadSummary({ created: 0, attached: 0, duplicates: 0, errors: 0 })
-          }}>清空记录</button>}
+          {uploads.length > 0 && <button type="button" className="btn-light"
+            aria-expanded={!uploadCollapsed}
+            onClick={() => setUploadCollapsed(value => !value)}>
+            <ChevronDown size={15} className={uploadCollapsed ? '' : 'expanded'} />
+            {uploadCollapsed ? '展开' : '收起'}
+          </button>}
         </div>
 
-        {uploads.length > 0 ? <div className="lit-import-list">
-          {uploads.map(item => <div className="lit-import-row" key={item.key}>
-            {item.phase === 'done'
-              ? <span className={`status-dot ${statusTone(item.status)}`} />
-              : <span className="status-dot" />}
-            <span className="lit-import-title" title={item.name}>{item.name}</span>
-            <span className="small muted">
-              {item.phase === 'done' ? `${statusLabel(item.status)} · ${item.message}` : item.message || '等待上传'}
-            </span>
-            {item.phase === 'uploading' && <span className="lit-progress" aria-label="上传解析中" />}
-            {item.phase === 'done' && item.status === 'duplicate' && item.file && <button className="btn-light"
-              disabled={busy === 'upload'}
-              onClick={() => void handleFiles([item.file as File], true, item.key)}>仍然保留</button>}
-            {item.phase === 'done' && item.docId && item.hasPdf
-              && <AnalysisActionButton action="interpret" docIds={[item.docId]} variant="compact" />}
-          </div>)}
-        </div> : <div className="empty">
+        {uploads.length === 0 ? <div className="empty">
           点击检索框左下角的「+」选择本地 PDF（支持多篇），也可直接把文件拖到检索区。
-        </div>}
+        </div> : !uploadCollapsed && <>
+          <div className="batchbar">
+            <label className="small"><input type="checkbox" checked={pageSelected}
+              onChange={toggleUploadPage} /> 全选本页</label>
+            <span className="small muted">已选 {uploadSelected.size} 篇</span>
+            <button className="btn-light" disabled={!uploadSelected.size}
+              onClick={() => setUploadSelected(new Set())}>取消选择</button>
+            {selectedUploadIds.length === 1 && <AnalysisActionButton action="interpret"
+              docIds={selectedPdfReady.length ? [selectedPdfReady[0]] : []}
+              disabled={!selectedPdfReady.length}
+              disabledTip="勾选 1 篇带 PDF 的文献后可解读" variant="compact" />}
+            {selectedUploadIds.length >= 2 && <>
+              <AnalysisActionButton action="compare" docIds={selectedUploadIds} variant="compact" />
+              <AnalysisActionButton action="gaps" docIds={selectedUploadIds} variant="compact" />
+            </>}
+            <span className="spacer" />
+            <Link className="btn-light" to="/papers/manage">我的文献</Link>
+          </div>
 
-        <AnalyzeBar ids={uploadIds} pdfReady={uploadPdfReady} />
+          <div className="table-scroll">
+            <table className="library-table">
+              <thead><tr><th>选择</th><th>文件名</th><th>状态</th><th>说明</th><th>操作</th></tr></thead>
+              <tbody>{uploadPageItems.map(item => <tr key={item.key}
+                className={uploadSelected.has(item.key) ? 'selected' : ''}>
+                <td><input type="checkbox" checked={uploadSelected.has(item.key)}
+                  onChange={() => setUploadSelected(prev => {
+                    const next = new Set(prev)
+                    next.has(item.key) ? next.delete(item.key) : next.add(item.key)
+                    return next
+                  })} /></td>
+                <td style={{ maxWidth: 320 }}><strong>{item.name}</strong></td>
+                <td>{item.phase === 'done'
+                  ? <span className="row" style={{ gap: 5, flexWrap: 'nowrap' }}>
+                    <span className={`status-dot ${statusTone(item.status)}`} />{statusLabel(item.status)}
+                  </span>
+                  : <span className="row" style={{ gap: 5, flexWrap: 'nowrap' }}>
+                    <span className="status-dot" />{item.phase === 'uploading' ? '上传中' : '等待'}
+                  </span>}</td>
+                <td>{item.phase === 'done' ? item.message : item.message || '等待上传'}</td>
+                <td><div className="row-actions">
+                  {item.phase === 'uploading' && <span className="lit-progress" aria-label="上传解析中" />}
+                  {item.phase === 'done' && item.status === 'duplicate' && item.file && <button className="btn-light"
+                    disabled={busy === 'upload'}
+                    onClick={() => void handleFiles([item.file as File], true, item.key)}>仍然保留</button>}
+                  {item.phase === 'done' && item.docId && item.hasPdf
+                    && <AnalysisActionButton action="interpret" docIds={[item.docId]} variant="compact" />}
+                </div></td>
+              </tr>)}</tbody>
+            </table>
+          </div>
+
+          {uploadPages > 1 && <div className="pager">
+            <button disabled={uploadPage <= 1} aria-label="上一页"
+              onClick={() => setUploadPage(page => page - 1)}><ChevronLeft size={15} /></button>
+            <span>第 {uploadPage} / {uploadPages} 页</span>
+            <button disabled={uploadPage >= uploadPages} aria-label="下一页"
+              onClick={() => setUploadPage(page => page + 1)}><ChevronRight size={15} /></button>
+          </div>}
+        </>}
       </section>
     </div>
+
+    <ImportSuccessToast batch={batch} onDismiss={() => setBatch(null)} />
   </div>
 }

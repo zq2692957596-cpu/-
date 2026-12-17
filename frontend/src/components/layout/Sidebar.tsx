@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ChevronDown, LogOut, PanelLeftClose, Search, UserRound } from 'lucide-react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { accountMenu, dashboard, groups, home, HomeIcon } from './navigation'
+import { accountMenu, groups, home, HomeIcon, topLinks } from './navigation'
 
 export default function Sidebar({ collapsed, expand, collapse, onSearch }: {
   collapsed: boolean
@@ -38,6 +38,10 @@ export default function Sidebar({ collapsed, expand, collapse, onSearch }: {
       <NavLink to={home.path} end title={home.label} aria-label={home.label} className="workspace-menu">
         <HomeIcon size={17} /><span className="label">{home.label}</span>
       </NavLink>
+      {topLinks.map(page => <NavLink key={page.path} to={page.path} end
+        title={page.label} aria-label={page.label} className="workspace-menu">
+        <page.icon size={17} /><span className="label">{page.label}</span>
+      </NavLink>)}
       {groups.map(group => {
         const visible = !collapsed && opened.includes(group.label)
         return <div key={group.label}>
@@ -61,10 +65,6 @@ export default function Sidebar({ collapsed, expand, collapse, onSearch }: {
           </div>}
         </div>
       })}
-      <NavLink to={dashboard.path} title={dashboard.label} aria-label={dashboard.label}
-        className="workspace-menu">
-        <dashboard.icon size={17} /><span className="label">{dashboard.label}</span>
-      </NavLink>
     </nav>
 
     {/* 账号入口固定在侧栏底部，点击向上弹出菜单 */}

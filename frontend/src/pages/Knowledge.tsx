@@ -120,7 +120,7 @@ export default function Knowledge() {
           <p className="small"><strong>方法</strong>：{field(paper, 'methods')}</p>
           <p className="small"><strong>结果</strong>：{field(paper, 'results')}</p>
           <div className="row"><Link className="small" to={`/papers/manage?doc=${paper.id}`}>打开原文与编辑</Link></div>
-        </div>) : <div className="empty">没有匹配的素材。先调整筛选，或到文献库导入文献。</div>}
+        </div>) : <div className="empty">没有匹配的素材。先调整筛选，或到文献导入添加文献。</div>}
       </div>
       <aside>
         <div className="panel">

@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { api } from '../services/api'
 import { AnalysisActionButton } from '../components/AnalysisActionButton'
+import FavoriteToast from '../components/FavoriteToast'
 import type { LibraryFolder, Paper, PaperList, TrashPaper } from '../types'
 
 const CATEGORIES: [string, string][] = [
@@ -86,6 +87,8 @@ export default function LiteratureManage() {
   const [busy, setBusy] = useState('')
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  /** 收藏成功提示：记录本次收藏的篇数与文献 id，供「+ 新建收藏夹」使用 */
+  const [favorited, setFavorited] = useState<{ count: number; ids: string[] } | null>(null)
   const attachRef = useRef<HTMLInputElement>(null)
 
   const loadFolders = useCallback(async () => {
@@ -187,6 +190,8 @@ export default function LiteratureManage() {
     try {
       const outcome = await api.starPapers(ids, starred)
       setMessage(starred ? `已收藏 ${outcome.updated} 篇` : `已取消收藏 ${outcome.updated} 篇`)
+      // 收藏成功给出悬浮提示，可直接新建收藏夹
+      if (starred) setFavorited({ count: outcome.updated, ids: [...ids] })
       if (detail && ids.includes(detail.id)) {
         const paper = await api.paper(detail.id)
         setDetail(paper); setEdit(edit ? emptyEdit(paper) : edit)
@@ -194,6 +199,21 @@ export default function LiteratureManage() {
       await load()
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : '更新收藏失败')
+    } finally { setBusy('') }
+  }
+
+  /** 收藏提示里的「+ 新建收藏夹」：建好收藏夹后把本次收藏的文献放进去 */
+  const createFavoritedCollection = async (name: string) => {
+    if (!favorited) return
+    setBusy('folder'); setError('')
+    try {
+      const folder = await api.createFolder('collection', name)
+      await api.addFolderPapers('collection', folder.id, favorited.ids)
+      await loadFolders()
+      await load()
+      setMessage(`已创建收藏夹「${name}」并加入 ${favorited.ids.length} 篇`)
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : '创建收藏夹失败')
     } finally { setBusy('') }
   }
 
@@ -436,7 +456,7 @@ export default function LiteratureManage() {
 
   return <div>
     <div className="row" style={{ marginBottom: 6 }}>
-      <h1 style={{ margin: 0 }}>文献管理</h1>
+      <h1 style={{ margin: 0 }}>我的文献</h1>
       <span className="spacer" />
       <Link className="badge" to="/papers">文献导入</Link>
     </div>
@@ -721,11 +741,19 @@ export default function LiteratureManage() {
           <button disabled={page >= totalPages} onClick={() => setPage(page + 1)}>下一页</button>
         </div>}
       </section>
+    </div>
 
-      <aside className="library-detail">
-        <div className="panel paper-detail">
-          <h3>{trashMode ? '回收站详情' : '文献详情'}</h3>
-          {!detail ? <p className="small muted">点击标题或「详情」查看文献；可编辑元数据、预览 PDF、归入分组与收藏夹。</p> : <>
+    {/* 文献详情：点击「查看详情」后从页面右侧滑出的抽屉面板，不新开页面 */}
+    {detail && <div className="drawer-mask" onClick={() => { setDetail(null); setEdit(null) }} />}
+    <aside className={`paper-drawer${detail ? ' open' : ''}`} aria-hidden={!detail}>
+      <div className="panel paper-detail">
+        <div className="row" style={{ marginBottom: 8 }}>
+          <h3 style={{ margin: 0, border: 0, padding: 0 }}>{trashMode ? '回收站详情' : '文献详情'}</h3>
+          <span className="spacer" />
+          <button type="button" className="icon-btn" aria-label="关闭详情" title="关闭详情"
+            onClick={() => { setDetail(null); setEdit(null) }}><X size={15} /></button>
+        </div>
+        {!detail ? <p className="small muted">点击标题或「详情」查看文献；可编辑元数据、预览 PDF、归入分组与收藏夹。</p> : <>
             <p className="small muted">{detail.label || '—'} · 来源 {detail.source} · 导入于 {detail.created_at || '—'}</p>
             {trashMode && <p className="small" style={{ color: 'var(--madder)' }}>
               已移入回收站，剩余 {trash.find(item => item.id === detail.id)?.days_left ?? '—'} 天；恢复后附件与分组关系仍有效。
@@ -833,7 +861,10 @@ export default function LiteratureManage() {
             </div>
           </>}
         </div>
-      </aside>
-    </div>
+    </aside>
+
+    <FavoriteToast open={Boolean(favorited)} count={favorited?.count ?? 0}
+      onDismiss={() => setFavorited(null)}
+      onCreateCollection={createFavoritedCollection} />
   </div>
 }
