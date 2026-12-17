@@ -23,6 +23,7 @@ tools/node-download/
 *.sqlite3
 data/*
 !data/.gitkeep
+backend/data/
 *.log
 
 # 论文原件与导出物

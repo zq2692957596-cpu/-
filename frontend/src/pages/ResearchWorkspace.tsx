@@ -59,21 +59,42 @@ export function PdfAnalysis() {
   const [error, setError] = useState('')
   const [format, setFormat] = useState<'text' | 'blocks' | 'markdown'>('markdown')
   const [busy, setBusy] = useState(false)
+  const [tab, setTab] = useState<'fulltext' | 'ai' | 'topics' | 'evidence'>('fulltext')
+  const [authorized, setAuthorized] = useState(false)
+  const [focus, setFocus] = useState('')
+  const [report, setReport] = useState<any>(null)
+  const [reportBusy, setReportBusy] = useState(false)
+  const [topics, setTopics] = useState<any>(null)
+  const [budget, setBudget] = useState<any>(null)
+  const [feedback, setFeedback] = useState('')
   const available = docs.filter(doc => doc.pdf_name)
+
+  useEffect(() => {
+    api.analysisBudget().then(setBudget).catch(() => setBudget(null))
+  }, [])
+
   useEffect(() => {
     let active = true
     setCount(0)
     setResult(null)
+    setReport(null)
+    setTopics(null)
+    setFeedback('')
     setError('')
-    if (selected) api.workspacePdf(selected).then(info => {
-      if (active) {
-        setCount(info.pages)
-        setReadable(info.readable)
-        setPage(value => Math.min(value, info.pages))
-      }
-    }).catch(error => { if (active) setError(error.message) })
+    if (selected) {
+      api.workspacePdf(selected).then(info => {
+        if (active) {
+          setCount(info.pages)
+          setReadable(info.readable)
+          setPage(value => Math.min(value, info.pages))
+        }
+      }).catch(error => { if (active) setError(error.message) })
+      api.analysisReport(selected).then(data => { if (active) setReport(data.report) })
+        .catch(() => { if (active) setReport(null) })
+    }
     return () => { active = false }
   }, [selected])
+
   useEffect(() => {
     if (!selected || !count) return
     let active = true
@@ -100,6 +121,55 @@ export function PdfAnalysis() {
     }
   }
 
+  async function runInterpret(refresh: boolean) {
+    if (!selected) return
+    setReportBusy(true)
+    setError('')
+    setFeedback('')
+    try {
+      const data = await api.analysisInterpret(selected, authorized, refresh, focus)
+      setReport(data.report)
+      setTab('ai')
+    } catch (error) {
+      setError((error as Error).message)
+    } finally {
+      setReportBusy(false)
+    }
+  }
+
+  async function runTopics() {
+    if (!selected) return
+    setBusy(true)
+    setError('')
+    try {
+      setTopics(await api.cluster(8, [selected]))
+      setTab('topics')
+    } catch (error) {
+      setError((error as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function saveReport() {
+    if (!report) return
+    try {
+      const fieldText = Object.entries(report.fields || {})
+        .map(([key, value]) => `${key}：${String(value)}`).join('\n\n')
+      const evidenceText = (report.evidence || [])
+        .map((item: any) => `[第${item.page}页] ${item.quote}`).join('\n')
+      await api.saveEntry('card', {
+        title: report.file_name || 'AI 精读报告',
+        body: [fieldText, evidenceText].filter(Boolean).join('\n\n'),
+        doc_ids: [selected],
+        item_ids: [],
+      })
+      setFeedback('已保存到知识卡片')
+    } catch (error) {
+      setError((error as Error).message)
+    }
+  }
+
   function downloadPage() {
     if (!result) return
     const url = URL.createObjectURL(new Blob([result.markdown || result.text], { type: 'text/markdown' }))
@@ -110,26 +180,84 @@ export function PdfAnalysis() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
+  function exportReport() {
+    if (!report) return
+    const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `k04-report-${selected}.json`
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
   return <section className="research-page">
-    <h1>PDF 高级解析</h1>
+    <div className="row">
+      <h1>文献解读</h1>
+      <div className="row">
+        <button aria-pressed={tab === 'fulltext'} onClick={() => setTab('fulltext')}>全文解析</button>
+        <button aria-pressed={tab === 'ai'} onClick={() => setTab('ai')}>AI精读</button>
+        <button aria-pressed={tab === 'topics'} onClick={() => setTab('topics')}>主题分析</button>
+        <button aria-pressed={tab === 'evidence'} onClick={() => setTab('evidence')}>证据核验</button>
+      </div>
+      <div className="row">
+        <button disabled={!selected || reportBusy} onClick={() => runInterpret(true)}>
+          {reportBusy ? '分析中…' : '重新分析'}
+        </button>
+        <button disabled={!report} onClick={() => void saveReport()}>保存知识库</button>
+        <button disabled={!report} onClick={exportReport}>导出报告</button>
+      </div>
+    </div>
     <div className="panel research-stack">
       <label>选择已导入的 PDF
-        <select value={selected} disabled={searching} onChange={event => { setSelected(event.target.value); setPage(1); setBusy(false); setMatches(null); setSearchError(''); setPreview(false) }}>
+        <select value={selected} disabled={searching} onChange={event => {
+          setSelected(event.target.value); setPage(1); setBusy(false); setMatches(null)
+          setSearchError(''); setPreview(false); setTab('fulltext')
+        }}>
           <option value="">请选择文献</option>
           {available.map(doc => <option key={doc.id} value={doc.id}>{doc.title}</option>)}
         </select>
       </label>
       {!available.length && <Link to="/papers">导入 PDF</Link>}
+      {(error || issue || feedback) && <p role={feedback && !error && !issue ? 'status' : 'alert'}>
+        {error || issue || feedback}
+      </p>}
+    </div>
+
+    {tab === 'fulltext' && <>
       {count > 0 && <div className="row">
         <button disabled={page <= 1} onClick={() => setPage(page - 1)}>上一页</button>
         <span>第 {page} / {count} 页</span>
         <button disabled={page >= count} onClick={() => setPage(page + 1)}>下一页</button>
         <a href={`${api.paperPdfUrl(encodeURIComponent(selected))}#page=${page}`} target="_blank" rel="noreferrer">查看原文</a>
       </div>}
-      {(error || issue) && <p role="alert">{error || issue}</p>}
       {busy && count > 0 && <p role="status">正在解析本页…</p>}
-    </div>
-    {count > 0 && <div className="panel research-stack">
+      {result && <div className={`pdf-comparison${preview ? ' with-preview' : ''}`}>
+        {preview && <iframe title="PDF 原文" src={`${api.paperPdfUrl(encodeURIComponent(selected))}#page=${page}`} />}
+        <div className="panel research-stack">
+          <div className="row">
+            <button aria-pressed={format === 'markdown'} onClick={() => setFormat('markdown')}>高级 Markdown</button>
+            <button aria-pressed={format === 'text'} onClick={() => setFormat('text')}>原始文本</button>
+            <button aria-pressed={format === 'blocks'} onClick={() => setFormat('blocks')}>版面文本块</button>
+          </div>
+          {result.warning && <p role="status">{result.warning}</p>}
+          {format !== 'blocks' ? <pre>{format === 'markdown' ? result.markdown : result.text}</pre>
+            : result.blocks.map((block, index) =>
+              <details key={index}><summary>文本块 {index + 1} · {block.box.map(value => Math.round(value)).join(', ')}</summary>
+                <pre>{block.text}</pre>
+              </details>)}
+          {result.tables.map((table, index) => <div key={index} className="workspace-table">
+            <h3>表格 {index + 1}</h3>
+            <table><tbody>{table.map((row, r) => <tr key={r}>{row.map((cell, c) => <td key={c}>{cell}</td>)}</tr>)}</tbody></table>
+          </div>)}
+          <div className="row">
+            <button onClick={() => setPreview(!preview)} aria-pressed={preview}>原文对照</button>
+            <button onClick={downloadPage} disabled={!result.text.trim()}>导出本页 Markdown</button>
+          </div>
+        </div>
+      </div>}
+    </>}
+
+    {tab === 'evidence' && count > 0 && <div className="panel research-stack">
       <h2>原文证据搜索</h2>
       <p>可提取文本 {readable} / {count} 页</p>
       <form className="row" onSubmit={event => { event.preventDefault(); void search() }}>
@@ -142,28 +270,40 @@ export function PdfAnalysis() {
       </button>)}
       {matches?.length === 0 && <p>没有匹配的原文。</p>}
     </div>}
-    {result && <div className={`pdf-comparison${preview ? ' with-preview' : ''}`}>
-      {preview && <iframe title="PDF 原文" src={`${api.paperPdfUrl(encodeURIComponent(selected))}#page=${page}`} />}
-      <div className="panel research-stack">
-      <div className="row">
-        <button aria-pressed={format === 'markdown'} onClick={() => setFormat('markdown')}>高级 Markdown</button>
-        <button aria-pressed={format === 'text'} onClick={() => setFormat('text')}>原始文本</button>
-        <button aria-pressed={format === 'blocks'} onClick={() => setFormat('blocks')}>版面文本块</button>
-      </div>
-      {result.warning && <p role="status">{result.warning}</p>}
-      {format !== 'blocks' ? <pre>{format === 'markdown' ? result.markdown : result.text}</pre> : result.blocks.map((block, index) =>
-        <details key={index}><summary>文本块 {index + 1} · {block.box.map(value => Math.round(value)).join(', ')}</summary>
-          <pre>{block.text}</pre>
-        </details>)}
-      {result.tables.map((table, index) => <div key={index} className="workspace-table">
-        <h3>表格 {index + 1}</h3>
-        <table><tbody>{table.map((row, r) => <tr key={r}>{row.map((cell, c) => <td key={c}>{cell}</td>)}</tr>)}</tbody></table>
-      </div>)}
-      <div className="row">
-        <button onClick={() => setPreview(!preview)} aria-pressed={preview}>原文对照</button>
-        <button onClick={downloadPage} disabled={!result.text.trim()}>导出本页 Markdown</button>
-      </div>
-      </div>
+
+    {tab === 'ai' && <div className="panel research-stack">
+      <h2>AI 精读</h2>
+      <label><input type="checkbox" checked={authorized} onChange={event => setAuthorized(event.target.checked)} />
+        我已授权将 PDF 全文发送至 DeepSeek 进行分析</label>
+      <label>关注问题
+        <input value={focus} maxLength={300} onChange={event => setFocus(event.target.value)} placeholder="可选：本次重点关注的问题" />
+      </label>
+      <button className="primary" disabled={!selected || reportBusy} onClick={() => runInterpret(false)}>
+        {reportBusy ? '精读中…' : report ? '查看缓存报告' : '开始 AI 精读'}
+      </button>
+      {budget && <p>预算余额 {budget.remaining_cny} 元 · 已用 {budget.used_percent}%</p>}
+      {report && <div className="research-stack">
+        <p className="badge">{report.model} · {report.evidence?.length || 0} 条原文证据</p>
+        {Object.entries(report.fields || {}).map(([key, value]) => <article className="panel" key={key}>
+          <h3>{key}</h3>
+          <p>{String(value)}</p>
+        </article>)}
+        {(report.evidence || []).map((item: any, index: number) => <blockquote key={index}>
+          <p>{item.quote}</p>
+          <Link to={`/analysis/pdf?doc=${encodeURIComponent(selected)}&page=${item.page}`}>第 {item.page} 页原文</Link>
+        </blockquote>)}
+      </div>}
+    </div>}
+
+    {tab === 'topics' && <div className="panel research-stack">
+      <h2>主题分析</h2>
+      <button disabled={!selected || busy} onClick={() => void runTopics()}>
+        {busy ? '分析中…' : '分析本文主题'}
+      </button>
+      {topics?.topics?.map((topic: any) => <article className="panel" key={topic.id}>
+        <h3>{topic.label}</h3>
+        <p>覆盖 {topic.count} 篇 · {topic.keywords?.join('、') || '无关键词'}</p>
+      </article>)}
     </div>}
   </section>
 }

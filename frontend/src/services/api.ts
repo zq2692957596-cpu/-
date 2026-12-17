@@ -72,10 +72,18 @@ export const api = {
   graph: () => request<{ nodes: GraphNode[]; links: GraphLink[] }>('/api/graph'),
   trends: () => request<TrendSeries[]>('/api/trends'),
   loadDemo: () => request<any>('/api/demo/load', { method: 'POST' }),
-  cluster: (nr_topics = 8) => request<any>('/api/analysis/cluster', {
+  cluster: (nr_topics = 8, doc_ids: string[] = []) => request<any>('/api/analysis/cluster', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ nr_topics }),
+    body: JSON.stringify({ nr_topics, doc_ids }),
   }),
+  analysisParse: (docId: string) =>
+    request<any>('/api/analysis/pdf/parse', write('POST', { doc_id: docId })),
+  analysisInterpret: (docId: string, authorized: boolean, refresh = false, focus = '') =>
+    request<any>('/api/analysis/interpret', write('POST', {
+      doc_id: docId, authorized, refresh, focus,
+    })),
+  analysisReport: (docId: string) => request<any>(`/api/analysis/reports/${encodeURIComponent(docId)}`),
+  analysisBudget: () => request<any>('/api/analysis/budget'),
   analyzeGaps: () => request<any>('/api/gaps/analyze', { method: 'POST' }),
   review: () => request<{ markdown: string }>('/api/review/package', { method: 'POST' }),
   aiStatus: () => request<AiStatus>('/api/ai/status'),

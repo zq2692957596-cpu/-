@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from . import ai, algorithms, auth, compare, feed, literature, papers, store
+from .analysis.router import router as analysis_router
 from .auth import require_user
 from .demo_data import DEMO_DOCUMENTS
 from .schemas import Document
@@ -27,12 +28,15 @@ app.add_middleware(
 
 
 app.include_router(workspace_router)
+app.include_router(analysis_router)
 
 
 @app.on_event("startup")
 def startup() -> None:
     store.init()
     auth.init()
+    from .analysis.database import init_all as init_analysis
+    init_analysis()
     # 启动时顺带清理超过 30 天的回收站记录，只动应用自己管理的记录与附件副本
     papers.purge_expired()
 
