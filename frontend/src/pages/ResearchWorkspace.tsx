@@ -43,6 +43,72 @@ export function PaperPicker({ docs, ids, setIds, limit }: {
   </fieldset>
 }
 
+/* ── 文献解读 / 文献对比 共用的展示件 ─────────────────────────
+   颜色、字体全部沿用 global.css / tokens.css 的 CSS 变量，随整体主题切换，
+   不引入 zip / Streamlit 的独立配色与字体设置。 */
+
+const FIELD_LABELS: Record<string, string> = {
+  overview: '研究概述', objective: '研究目标', materials: '材料体系', methods: '实验方法',
+  results: '性能结果', limitations: '研究局限', future_work: '未来方向', conclusion: '研究结论',
+}
+function fieldLabel(key: string) { return FIELD_LABELS[key] || key }
+
+function Tabs<K extends string>({ tabs, value, onChange }: {
+  tabs: { key: K; label: string }[]; value: K; onChange: (key: K) => void
+}) {
+  return <div className="research-tabs" role="tablist">
+    {tabs.map(tab => <button key={tab.key} type="button" role="tab" aria-pressed={value === tab.key}
+      className={value === tab.key ? 'active' : ''} onClick={() => onChange(tab.key)}>{tab.label}</button>)}
+  </div>
+}
+
+function FieldBlock({ label, text }: { label: string; text: string }) {
+  return <div className="field-block">
+    <h3>{label}</h3>
+    <p className="report-text">{text || '未提及'}</p>
+  </div>
+}
+
+function EvidenceTable({ items, onPage }: { items: any[]; onPage: (page: number) => void }) {
+  if (!items.length) return <p className="muted">没有原文摘录。</p>
+  return <div className="table-scroll"><table>
+    <thead><tr><th>科研条目</th><th>原文摘录</th><th>PDF 页码</th></tr></thead>
+    <tbody>{items.map((ev, index) => <tr key={index}>
+      <td>{fieldLabel(ev.field || '')}</td>
+      <td>{ev.quote}</td>
+      <td><button onClick={() => onPage(Number(ev.page) || 1)}>第 {ev.page || '—'} 页</button></td>
+    </tr>)}</tbody>
+  </table></div>
+}
+
+type PdfTab = 'synthesis' | 'materials' | 'performance' | 'mechanism' | 'outlook'
+  | 'evidence' | 'download' | 'review' | 'fulltext' | 'topics'
+
+const PDF_TABS: { key: PdfTab; label: string }[] = [
+  { key: 'synthesis', label: '全文归纳' },
+  { key: 'materials', label: '材料与工艺' },
+  { key: 'performance', label: '性能数据' },
+  { key: 'mechanism', label: '机理与创新' },
+  { key: 'outlook', label: '研究局限与展望' },
+  { key: 'evidence', label: '原文证据' },
+  { key: 'download', label: '报告下载' },
+  { key: 'review', label: '证据复核' },
+  { key: 'fulltext', label: '全文解析' },
+  { key: 'topics', label: '主题分析' },
+]
+
+function reportMarkdown(report: any): string {
+  if (!report) return ''
+  const lines = ['# 单篇文献科研分析报告', '', '注意：AI 提取与归纳尚需人工核验。', '',
+    `文献：${report.file_name || ''}`, '']
+  for (const [key, label] of Object.entries(FIELD_LABELS)) {
+    lines.push(`## ${label}`, '', String(report.fields?.[key] || '未提及'), '')
+  }
+  lines.push('## 原文证据', '')
+  for (const ev of report.evidence || []) lines.push(`- 第 ${ev.page} 页：${ev.quote}`)
+  return lines.join('\n')
+}
+
 export function PdfAnalysis() {
   const { docs, issue } = useLibraryDocuments()
   const [params] = useSearchParams()
@@ -59,7 +125,7 @@ export function PdfAnalysis() {
   const [error, setError] = useState('')
   const [format, setFormat] = useState<'text' | 'blocks' | 'markdown'>('markdown')
   const [busy, setBusy] = useState(false)
-  const [tab, setTab] = useState<'fulltext' | 'ai' | 'topics' | 'evidence'>('fulltext')
+  const [tab, setTab] = useState<PdfTab>('synthesis')
   const [authorized, setAuthorized] = useState(false)
   const [focus, setFocus] = useState('')
   const [report, setReport] = useState<any>(null)
@@ -67,7 +133,10 @@ export function PdfAnalysis() {
   const [topics, setTopics] = useState<any>(null)
   const [budget, setBudget] = useState<any>(null)
   const [feedback, setFeedback] = useState('')
+  const [evidencePick, setEvidencePick] = useState(0)
   const available = docs.filter(doc => doc.pdf_name)
+  const currentDoc = available.find(doc => doc.id === selected)
+  const evidence: any[] = report?.evidence || []
 
   useEffect(() => {
     api.analysisBudget().then(setBudget).catch(() => setBudget(null))
@@ -81,6 +150,7 @@ export function PdfAnalysis() {
     setTopics(null)
     setFeedback('')
     setError('')
+    setEvidencePick(0)
     if (selected) {
       api.workspacePdf(selected).then(info => {
         if (active) {
@@ -108,7 +178,7 @@ export function PdfAnalysis() {
   }, [selected, count, page])
 
   async function search() {
-    if (!query.trim()) return
+    if (!query.trim() || !selected) return
     setSearching(true)
     setSearchError('')
     setMatches(null)
@@ -129,7 +199,7 @@ export function PdfAnalysis() {
     try {
       const data = await api.analysisInterpret(selected, authorized, refresh, focus)
       setReport(data.report)
-      setTab('ai')
+      setTab('synthesis')
     } catch (error) {
       setError((error as Error).message)
     } finally {
@@ -151,102 +221,238 @@ export function PdfAnalysis() {
     }
   }
 
+  function cardBody() {
+    const fieldText = Object.entries(report?.fields || {})
+      .map(([key, value]) => `${fieldLabel(key)}：${String(value)}`).join('\n\n')
+    const evidenceText = evidence.map((item: any) => `[第${item.page}页] ${item.quote}`).join('\n')
+    return [fieldText, evidenceText].filter(Boolean).join('\n\n')
+  }
+
   async function saveReport() {
     if (!report) return
     try {
-      const fieldText = Object.entries(report.fields || {})
-        .map(([key, value]) => `${key}：${String(value)}`).join('\n\n')
-      const evidenceText = (report.evidence || [])
-        .map((item: any) => `[第${item.page}页] ${item.quote}`).join('\n')
       await api.knowledgeToCard({
-        title: report.file_name || 'AI 精读报告',
-        body: [fieldText, evidenceText].filter(Boolean).join('\n\n'),
-        doc_ids: [selected],
-        item_ids: [],
+        title: report.file_name || 'AI 精读报告', body: cardBody(), doc_ids: [selected], item_ids: [],
       })
       setFeedback('已保存到知识卡片')
-    } catch (error) {
-      setError((error as Error).message)
-    }
+    } catch (error) { setError((error as Error).message) }
   }
 
   async function saveReportAsMaterial() {
     if (!report) return
     try {
-      const fieldText = Object.entries(report.fields || {})
-        .map(([key, value]) => `${key}：${String(value)}`).join('\n\n')
-      const evidenceText = (report.evidence || [])
-        .map((item: any) => `[第${item.page}页] ${item.quote}`).join('\n')
       await api.knowledgeToMaterial({
-        title: `${report.file_name || 'AI 精读报告'} · 综述素材`,
-        body: [fieldText, evidenceText].filter(Boolean).join('\n\n'),
-        doc_ids: [selected],
-        item_ids: [],
+        title: `${report.file_name || 'AI 精读报告'} · 综述素材`, body: cardBody(),
+        doc_ids: [selected], item_ids: [],
       })
       setFeedback('已保存为综述素材')
-    } catch (error) {
-      setError((error as Error).message)
-    }
+    } catch (error) { setError((error as Error).message) }
+  }
+
+  function download(name: string, text: string, type: string) {
+    const url = URL.createObjectURL(new Blob([text], { type }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = name
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
   function downloadPage() {
     if (!result) return
-    const url = URL.createObjectURL(new Blob([result.markdown || result.text], { type: 'text/markdown' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `k04-page-${page}.md`
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    download(`k04-page-${page}.md`, result.markdown || result.text, 'text/markdown')
   }
 
   function exportReport() {
     if (!report) return
-    const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `k04-report-${selected}.json`
-    link.click()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    download(`k04-report-${selected}.json`, JSON.stringify(report, null, 2), 'application/json')
   }
 
+  function gotoPage(value: number) { setPage(value); setTab('fulltext') }
+
+  async function verifyEvidence() {
+    const reportId = report?.report_id
+    if (!reportId) { setError('请先完成 AI 精读'); return }
+    setReportBusy(true)
+    setError('')
+    try {
+      const data = await api.verifyEvidence(reportId)
+      setReport(data.report)
+      setFeedback('证据核验已更新')
+    } catch (error) { setError((error as Error).message) }
+    finally { setReportBusy(false) }
+  }
+
+  async function reviewEvidence(index: number, status: string) {
+    const reportId = report?.report_id
+    if (!reportId) return
+    try {
+      const data = await api.reviewEvidence(reportId, index, status)
+      setReport(data.report)
+    } catch (error) { setError((error as Error).message) }
+  }
+
+  const verification: any[] = report?.verification?.items || []
+  const statusLabel = report ? '已完成' : reportBusy ? '分析中' : '未开始'
+
   return <section className="research-page">
-    <div className="row">
+    <div>
       <h1>文献解读</h1>
-      <div className="row">
-        <button aria-pressed={tab === 'fulltext'} onClick={() => setTab('fulltext')}>全文解析</button>
-        <button aria-pressed={tab === 'ai'} onClick={() => setTab('ai')}>AI精读</button>
-        <button aria-pressed={tab === 'topics'} onClick={() => setTab('topics')}>主题分析</button>
-        <button aria-pressed={tab === 'evidence'} onClick={() => setTab('evidence')}>证据核验</button>
-      </div>
-      <div className="row">
-        <button disabled={!selected || reportBusy} onClick={() => runInterpret(true)}>
-          {reportBusy ? '分析中…' : '重新分析'}
-        </button>
-        <button disabled={!report} onClick={() => void saveReport()}>保存知识卡片</button>
-        <button disabled={!report} onClick={() => void saveReportAsMaterial()}>存为综述素材</button>
-        <button disabled={!report} onClick={exportReport}>导出报告</button>
-      </div>
+      <p className="muted">科研报告 · 性能数据 · 原文证据 · AI 生成与归纳均须人工核验</p>
     </div>
+
     <div className="panel research-stack">
       <label>选择已导入的 PDF
         <select value={selected} disabled={searching} onChange={event => {
           setSelected(event.target.value); setPage(1); setBusy(false); setMatches(null)
-          setSearchError(''); setPreview(false); setTab('fulltext')
+          setSearchError(''); setPreview(false); setTab('synthesis')
         }}>
           <option value="">请选择文献</option>
           {available.map(doc => <option key={doc.id} value={doc.id}>{doc.title}</option>)}
         </select>
       </label>
       {!available.length && <Link to="/papers">导入 PDF</Link>}
+      <label><input type="checkbox" checked={authorized} onChange={event => setAuthorized(event.target.checked)} />
+        我已确认有权将 PDF 全文发送至 DeepSeek 进行分析</label>
+      <label>关注问题
+        <input value={focus} maxLength={300} onChange={event => setFocus(event.target.value)}
+          placeholder="可选：本次重点关注的问题" />
+      </label>
+      <div className="row">
+        <button className="primary" disabled={!selected || reportBusy}
+          onClick={() => void runInterpret(false)}>
+          {reportBusy ? '分析中…' : report ? '查看缓存报告' : '开始智能分析'}
+        </button>
+        <button disabled={!selected || reportBusy} onClick={() => void runInterpret(true)}>重新分析</button>
+        <button disabled={!selected || busy} onClick={() => void runTopics()}>
+          {busy ? '分析中…' : '主题分析'}
+        </button>
+      </div>
+      {budget && <p className="small muted">预算余额 {budget.remaining_cny} 元 · 已用 {budget.used_percent}%</p>}
       {(error || issue || feedback) && <p role={feedback && !error && !issue ? 'status' : 'alert'}>
         {error || issue || feedback}
       </p>}
     </div>
 
+    <div className="metric-grid four">
+      <div className="metric"><strong>{count || report?.page_count || 0}</strong><span className="metric-label">PDF 页数</span></div>
+      <div className="metric"><strong>{statusLabel}</strong><span className="metric-label">分析状态</span></div>
+      <div className="metric"><strong>{evidence.length}</strong><span className="metric-label">原文证据</span></div>
+      <div className="metric"><strong className="small">{report?.model || '—'}</strong><span className="metric-label">使用模型</span></div>
+    </div>
+
+    {report && <div className="panel research-stack research-meta">
+      <h2>{currentDoc?.title || report.file_name || '文献信息'}</h2>
+      <p className="muted">
+        {currentDoc ? [
+          currentDoc.authors?.join('、'), currentDoc.journal, currentDoc.year,
+          currentDoc.doi ? `DOI：${currentDoc.doi}` : '',
+        ].filter(Boolean).join(' · ') : report.file_name}
+      </p>
+    </div>}
+
+    <Tabs tabs={PDF_TABS} value={tab} onChange={setTab} />
+
+    {!report && tab !== 'fulltext' && tab !== 'topics' && <p className="muted">
+      尚无科研报告，请先在上方完成智能分析。
+    </p>}
+
+    {report && tab === 'synthesis' && <div className="panel research-stack">
+      <FieldBlock label="全文归纳 · 研究概述" text={report.fields?.overview} />
+      <FieldBlock label="全文归纳 · 研究目标" text={report.fields?.objective} />
+      <p className="muted small">来源：AI 全文归纳 · 证据编号以「原文证据」页为准。</p>
+    </div>}
+
+    {report && tab === 'materials' && <div className="panel research-stack">
+      <FieldBlock label="材料体系" text={report.fields?.materials} />
+      <FieldBlock label="实验方法" text={report.fields?.methods} />
+    </div>}
+
+    {report && tab === 'performance' && <div className="panel research-stack">
+      <FieldBlock label="性能结果" text={report.fields?.results} />
+      <h3>性能数据原文摘录</h3>
+      <EvidenceTable items={evidence.filter((item: any) => item.field === 'results')}
+        onPage={gotoPage} />
+      <p className="muted small">仅等价展示原文数值；实验条件不同的数据不直接排名，须人工核验。</p>
+    </div>}
+
+    {report && tab === 'mechanism' && <div className="panel research-stack">
+      <FieldBlock label="研究结论（机理与创新）" text={report.fields?.conclusion} />
+    </div>}
+
+    {report && tab === 'outlook' && <div className="panel research-stack">
+      <FieldBlock label="研究局限" text={report.fields?.limitations} />
+      <FieldBlock label="未来方向" text={report.fields?.future_work} />
+    </div>}
+
+    {report && tab === 'evidence' && <div className="panel research-stack">
+      <h2>原文证据</h2>
+      {evidence.length > 0 ? <>
+        <label>选择原文摘录
+          <select value={evidencePick} onChange={event => setEvidencePick(Number(event.target.value))}>
+            {evidence.map((item: any, index: number) =>
+              <option key={index} value={index}>{fieldLabel(item.field || '')} · 第 {item.page} 页 · 摘录 {index + 1}</option>)}
+          </select>
+        </label>
+        {evidence[evidencePick] && <blockquote>
+          <p>第 {evidence[evidencePick].page} 页：{evidence[evidencePick].quote}</p>
+          <button onClick={() => gotoPage(Number(evidence[evidencePick].page) || 1)}>查看本页原文解析</button>
+          <a href={`${api.paperPdfUrl(encodeURIComponent(selected))}#page=${evidence[evidencePick].page}`}
+            target="_blank" rel="noreferrer">打开 PDF 原文</a>
+        </blockquote>}
+      </> : <p className="muted">报告未提取到原文证据。</p>}
+      <h3>全文检索</h3>
+      <form className="row" onSubmit={event => { event.preventDefault(); void search() }}>
+        <input aria-label="搜索 PDF 原文" value={query} maxLength={250} onChange={event => setQuery(event.target.value)} />
+        <button disabled={!query.trim() || searching || !selected}>{searching ? '搜索中…' : '搜索原文'}</button>
+      </form>
+      {searchError && <p role="alert">{searchError}</p>}
+      {matches?.map(match => <button key={match.page} onClick={() => gotoPage(match.page)}>
+        第 {match.page} 页 · {match.text}
+      </button>)}
+      {matches?.length === 0 && <p>没有匹配的原文。</p>}
+    </div>}
+
+    {report && tab === 'download' && <div className="panel research-stack">
+      <h2>报告下载</h2>
+      <div className="row">
+        <button onClick={() => download(`${selected}_analysis.json`, JSON.stringify(report, null, 2), 'application/json')}>
+          下载完整 JSON
+        </button>
+        <button onClick={() => download(`${selected}_analysis.md`, reportMarkdown(report), 'text/markdown')}>
+          下载 Markdown 报告
+        </button>
+        <button disabled={!report} onClick={() => void saveReport()}>保存知识卡片</button>
+        <button disabled={!report} onClick={() => void saveReportAsMaterial()}>存为综述素材</button>
+      </div>
+      <p className="muted small">导出内容可能受版权或保密约束，请仅作授权范围内的科研使用。</p>
+    </div>}
+
+    {report && tab === 'review' && <div className="panel research-stack">
+      <h2>原文证据核验中心</h2>
+      <div className="row"><button disabled={reportBusy} onClick={() => void verifyEvidence()}>
+        {reportBusy ? '核验中…' : '一键自动核验（免费）'}
+      </button></div>
+      {verification.length > 0 ? <>
+        <p className="muted small">文本定位不代表科研结论正确；高亮仅为候选位置，须人工确认。</p>
+        {verification.map((item: any, index: number) => <article className="panel" key={index}>
+          <p><span className="badge">{item.auto_status}</span> · 相似度 {item.score} · 第 {item.page} 页</p>
+          <blockquote>{item.quote}</blockquote>
+          <p className="small muted">人工复核：{item.manual_status || 'pending'}{item.manual_note ? ` · ${item.manual_note}` : ''}</p>
+          <div className="row">
+            <button onClick={() => void reviewEvidence(index, 'confirmed')}>确认</button>
+            <button onClick={() => void reviewEvidence(index, 'rejected')}>驳回</button>
+            <button onClick={() => void reviewEvidence(index, 'uncertain')}>暂不确定</button>
+            <button onClick={() => gotoPage(Number(item.page) || 1)}>查看原文</button>
+          </div>
+        </article>)}
+      </> : <p className="muted">尚未核验，请点击「一键自动核验」。</p>}
+    </div>}
+
     {tab === 'fulltext' && <>
       {count > 0 && <div className="row">
         <button disabled={page <= 1} onClick={() => setPage(page - 1)}>上一页</button>
-        <span>第 {page} / {count} 页</span>
+        <span>第 {page} / {count} 页 · 可提取文本 {readable} 页</span>
         <button disabled={page >= count} onClick={() => setPage(page + 1)}>下一页</button>
         <a href={`${api.paperPdfUrl(encodeURIComponent(selected))}#page=${page}`} target="_blank" rel="noreferrer">查看原文</a>
       </div>}
@@ -277,68 +483,58 @@ export function PdfAnalysis() {
       </div>}
     </>}
 
-    {tab === 'evidence' && count > 0 && <div className="panel research-stack">
-      <h2>原文证据搜索</h2>
-      <p>可提取文本 {readable} / {count} 页</p>
-      <form className="row" onSubmit={event => { event.preventDefault(); void search() }}>
-        <input aria-label="搜索 PDF 原文" value={query} maxLength={250} onChange={event => setQuery(event.target.value)} />
-        <button disabled={!query.trim() || searching}>{searching ? '搜索中…' : '搜索原文'}</button>
-      </form>
-      {searchError && <p role="alert">{searchError}</p>}
-      {matches?.map(match => <button key={match.page} onClick={() => setPage(match.page)}>
-        第 {match.page} 页 · {match.text}
-      </button>)}
-      {matches?.length === 0 && <p>没有匹配的原文。</p>}
-    </div>}
-
-    {tab === 'ai' && <div className="panel research-stack">
-      <h2>AI 精读</h2>
-      <label><input type="checkbox" checked={authorized} onChange={event => setAuthorized(event.target.checked)} />
-        我已授权将 PDF 全文发送至 DeepSeek 进行分析</label>
-      <label>关注问题
-        <input value={focus} maxLength={300} onChange={event => setFocus(event.target.value)} placeholder="可选：本次重点关注的问题" />
-      </label>
-      <button className="primary" disabled={!selected || reportBusy} onClick={() => runInterpret(false)}>
-        {reportBusy ? '精读中…' : report ? '查看缓存报告' : '开始 AI 精读'}
-      </button>
-      {budget && <p>预算余额 {budget.remaining_cny} 元 · 已用 {budget.used_percent}%</p>}
-      {report && <div className="research-stack">
-        <p className="badge">{report.model} · {report.evidence?.length || 0} 条原文证据</p>
-        {Object.entries(report.fields || {}).map(([key, value]) => <article className="panel" key={key}>
-          <h3>{key}</h3>
-          <p>{String(value)}</p>
-        </article>)}
-        {(report.evidence || []).map((item: any, index: number) => <blockquote key={index}>
-          <p>{item.quote}</p>
-          <Link to={`/analysis/pdf?doc=${encodeURIComponent(selected)}&page=${item.page}`}>第 {item.page} 页原文</Link>
-        </blockquote>)}
-      </div>}
-    </div>}
-
     {tab === 'topics' && <div className="panel research-stack">
       <h2>主题分析</h2>
-      <button disabled={!selected || busy} onClick={() => void runTopics()}>
-        {busy ? '分析中…' : '分析本文主题'}
-      </button>
       {topics?.topics?.map((topic: any) => <article className="panel" key={topic.id}>
         <h3>{topic.label}</h3>
         <p>覆盖 {topic.count} 篇 · {topic.keywords?.join('、') || '无关键词'}</p>
       </article>)}
+      {!topics && <p className="muted">点击上方「主题分析」生成结果。</p>}
     </div>}
   </section>
 }
+
+type CompareTab = 'content' | 'performance' | 'conditions' | 'evidence' | 'export'
+type CompareGroup = 'research' | 'performance' | 'conditions' | 'evidence'
+
+const COMPARE_TABS: { key: CompareTab; label: string }[] = [
+  { key: 'content', label: '科研内容' },
+  { key: 'performance', label: '性能对比' },
+  { key: 'conditions', label: '实验条件' },
+  { key: 'evidence', label: '原文证据' },
+  { key: 'export', label: '结果导出' },
+]
+
+function rowsOf(comparison: any, group: CompareGroup): any[] {
+  return comparison?.comparison_matrix?.[group] || []
+}
+function itemsOf(comparison: any, group: CompareGroup): any[] {
+  return rowsOf(comparison, group).flatMap((row: any) =>
+    (row.items || []).map((item: any) => ({ ...item, doc_id: row.doc_id, paper_id: row.paper_id })))
+}
+function pageList(item: any): string {
+  const pages = (item.evidence || []).map((e: any) => Number(e.page)).filter((p: number) => p > 0)
+  return pages.length ? [...new Set(pages)].join('、') : '—'
+}
+function csvEscape(value: any) { return `"${String(value ?? '').replace(/"/g, '""')}"` }
 
 export function LiteratureAnalysis() {
   const { docs, issue } = useLibraryDocuments()
   const [params] = useSearchParams()
   const [ids, setIds] = useState<string[]>(() => [...new Set(params.getAll('doc'))].slice(0, 10))
   const [comparison, setComparison] = useState<any>(null)
-  const [tab, setTab] = useState<'content' | 'performance' | 'conditions' | 'evidence'>('content')
+  const [tab, setTab] = useState<CompareTab>('content')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [verifying, setVerifying] = useState(false)
   const [status, setStatus] = useState('')
-  const heading = '文献对比'
+  const [contentField, setContentField] = useState('')
+  const [contentItem, setContentItem] = useState(0)
+  const [perfQuery, setPerfQuery] = useState('')
+  const [evidencePaper, setEvidencePaper] = useState('')
+  const [evidenceField, setEvidenceField] = useState('')
+  const [evidenceQuery, setEvidenceQuery] = useState('')
+  const [evidencePick, setEvidencePick] = useState(0)
 
   function currentReportId(): string {
     return comparison?.papers?.find((paper: any) => paper.report_id)?.report_id || ''
@@ -350,9 +546,7 @@ export function LiteratureAnalysis() {
     setStatus('')
     setComparison(null)
     try {
-      const dimension = tab === 'performance' ? 'performance'
-        : tab === 'conditions' ? 'conditions' : 'research'
-      setComparison(await api.compareReports(ids, dimension))
+      setComparison(await api.compareReports(ids, 'research'))
     } catch (error) {
       setError((error as Error).message)
     } finally {
@@ -362,31 +556,23 @@ export function LiteratureAnalysis() {
 
   async function verifyEvidence() {
     const reportId = currentReportId()
-    if (!reportId) {
-      setError('请先在文献解读中完成至少一篇 AI 精读')
-      return
-    }
+    if (!reportId) { setError('请先在文献解读中完成至少一篇 AI 精读'); return }
     setVerifying(true)
     setError('')
     try {
       const data = await api.verifyEvidence(reportId)
       setComparison((current: any) => ({ ...current, verification: data.report.verification }))
-    } catch (error) {
-      setError((error as Error).message)
-    } finally {
-      setVerifying(false)
-    }
+    } catch (error) { setError((error as Error).message) }
+    finally { setVerifying(false) }
   }
 
-  async function reviewEvidence(index: number, status: string) {
+  async function reviewEvidence(index: number, reviewStatus: string) {
     const reportId = currentReportId()
     if (!reportId) return
     try {
-      const data = await api.reviewEvidence(reportId, index, status)
+      const data = await api.reviewEvidence(reportId, index, reviewStatus)
       setComparison((current: any) => ({ ...current, verification: data.report.verification }))
-    } catch (error) {
-      setError((error as Error).message)
-    }
+    } catch (error) { setError((error as Error).message) }
   }
 
   function download(name: string, text: string, type: string) {
@@ -398,126 +584,268 @@ export function LiteratureAnalysis() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
-  function exportComparison(format: 'md' | 'csv') {
-    if (!comparison) return
-    const matrix = comparison.comparison_matrix || {}
-    if (format === 'md') {
-      const lines = [`# 文献对比`, `对比编号：${comparison.comparison_id}`, '']
-      for (const [group, rows] of Object.entries(matrix)) {
-        lines.push(`## ${group}`)
-        for (const row of rows as any[]) {
-          lines.push(`### ${row.doc_id}`)
-          for (const item of row.items || []) {
-            if (item.content !== undefined) lines.push(`- ${item.label || item.field}：${item.content}`)
-            else lines.push(`- ${item.field}：${item.quote}（${item.locator}）`)
-          }
-          lines.push('')
-        }
-      }
-      download('k04-comparison.md', lines.join('\n'), 'text/markdown')
-      return
-    }
-    const rows: string[][] = [['doc_id', '维度', '字段', '内容', '证据定位']]
-    for (const [group, groupRows] of Object.entries(matrix)) {
-      for (const row of groupRows as any[]) {
-        for (const item of row.items || []) {
-          rows.push([row.doc_id, group, item.label || item.field,
-            item.content ?? item.quote, item.locator || (item.evidence?.[0]?.locator ?? '')])
-        }
-      }
-    }
-    const csv = rows.map(row => row.map(cell => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',')).join('\n')
-    download('k04-comparison.csv', csv, 'text/csv')
+  function tableCsv(headers: string[], rows: string[][]): string {
+    return [headers, ...rows].map(row => row.map(csvEscape).join(',')).join('\n')
   }
 
-  /** 对比结果转综述素材：保存到知识库并给出跳转入口。 */
+  function paperTitle(docId: string): string {
+    return comparison?.papers?.find((paper: any) => paper.doc_id === docId)?.title || docId
+  }
+
+  function openPdf(docId: string, page: number) {
+    if (!page) return
+    window.open(`${api.paperPdfUrl(encodeURIComponent(docId))}#page=${page}`, '_blank', 'noopener,noreferrer')
+  }
+
   async function saveComparisonAsMaterial() {
     if (!comparison) return
-    const matrix = comparison.comparison_matrix || {}
-    const lines: string[] = []
-    for (const [group, groupRows] of Object.entries(matrix)) {
-      lines.push(`## ${group}`)
-      for (const row of groupRows as any[]) {
-        lines.push(`### ${row.paper_id || row.doc_id}`)
-        for (const item of row.items || []) {
-          if (item.content !== undefined) lines.push(`- ${item.label || item.field}：${item.content}`)
-          else lines.push(`- ${item.field}：${item.quote}（${item.locator}）`)
-        }
+    const lines: string[] = ['# 文献对比']
+    for (const group of ['research', 'performance', 'conditions'] as CompareGroup[]) {
+      lines.push(`## ${group === 'research' ? '科研内容' : group === 'performance' ? '性能对比' : '实验条件'}`)
+      for (const item of itemsOf(comparison, group)) {
+        lines.push(`- ${paperTitle(item.doc_id)} · ${item.label || fieldLabel(item.field)}：${item.content ?? ''}`)
       }
       lines.push('')
     }
     try {
       await api.knowledgeToMaterial({
-        title: `文献对比 · ${ids.length} 篇`,
-        body: lines.join('\n'),
-        doc_ids: ids,
-        item_ids: [],
+        title: `文献对比 · ${ids.length} 篇`, body: lines.join('\n'), doc_ids: ids, item_ids: [],
       })
       setStatus('对比结果已存为综述素材')
-    } catch (error) {
-      setError((error as Error).message)
-    }
+    } catch (error) { setError((error as Error).message) }
   }
 
-  function renderMatrix(group: string) {
-    const rows = comparison?.comparison_matrix?.[group] || []
-    return rows.map((row: any) => <article className="panel" key={row.doc_id}>
-      <h3>{row.paper_id || row.doc_id}</h3>
-      {(row.items || []).map((item: any, index: number) => <div key={index}>
-        <p><strong>{item.label || item.field}</strong>：{item.content ?? item.quote}</p>
-        {(item.evidence || []).map((evidence: any, i: number) => <blockquote key={i}>
-          <p>{evidence.quote}</p>
-          <Link to={`/analysis/pdf?doc=${encodeURIComponent(row.doc_id)}&page=${evidence.page}`}>
-            {evidence.locator} · 查看原文
-          </Link>
-        </blockquote>)}
-      </div>)}
-    </article>)
-  }
+  const papers: any[] = comparison?.papers || []
+  const fieldOptions = (['research', 'performance', 'conditions'] as CompareGroup[])
+    .flatMap(group => itemsOf(comparison, group).map((item: any) => ({
+      field: item.field, label: item.label || fieldLabel(item.field), group,
+    })))
+    .filter((option, index, all) => all.findIndex(value => value.field === option.field) === index)
+  const activeOption = fieldOptions.find(option => option.field === contentField) || fieldOptions[0]
+  const activeField = activeOption?.field || ''
+  const contentRows = activeOption ? itemsOf(comparison, activeOption.group).filter((item: any) => item.field === activeField) : []
+  const performanceRows = itemsOf(comparison, 'performance')
+  const filteredPerformance = performanceRows.filter((item: any) =>
+    !perfQuery.trim() || `${item.content} ${paperTitle(item.doc_id)}`.toLowerCase().includes(perfQuery.trim().toLowerCase()))
+  const conditionRows = itemsOf(comparison, 'conditions')
+  const conditionWarnings = (comparison?.quality_warnings || []) as string[]
+  const allEvidence = itemsOf(comparison, 'evidence').map((item: any, index: number) => ({ ...item, key: index }))
+  const evidenceFields = [...new Set(allEvidence.map((item: any) => item.field))]
+  const filteredEvidence = allEvidence.filter((item: any) =>
+    (!evidencePaper || item.doc_id === evidencePaper) &&
+    (!evidenceField || item.field === evidenceField) &&
+    (!evidenceQuery.trim() || `${item.quote || ''}`.toLowerCase().includes(evidenceQuery.trim().toLowerCase())))
+  const pickedEvidence = filteredEvidence[evidencePick] || filteredEvidence[0]
+  const verification: any[] = comparison?.verification?.items || []
 
   return <section className="research-page">
-    <h1>{heading}</h1>
+    <div>
+      <h1>文献对比</h1>
+      <p className="muted">选择已完成并入库的科研报告，比较材料体系、实验方法、性能与原文证据。</p>
+    </div>
+
     <div className="panel research-stack">
       <PaperPicker docs={docs} ids={ids} setIds={setIds} limit={10} />
       <div className="row">
-        <button className="primary" disabled={busy || ids.length < 2} onClick={analyze}>
-          {busy ? '对比中…' : '开始文献对比'}
+        <button className="primary" disabled={busy || ids.length < 2} onClick={() => void analyze()}>
+          {busy ? '对比中…' : '生成 / 刷新文献对比'}
         </button>
-        <button onClick={() => exportComparison('csv')} disabled={!comparison}>导出 CSV</button>
-        <button onClick={() => exportComparison('md')} disabled={!comparison}>导出 Markdown</button>
-        <button onClick={() => void saveComparisonAsMaterial()} disabled={!comparison}>存为综述素材</button>
         <Link to={`/gaps?${ids.map(id => `doc=${encodeURIComponent(id)}`).join('&')}`}>传给研究空白分析</Link>
       </div>
       {(error || issue) && <p role="alert">{error || issue}</p>}
       {status && <p role="status">{status}</p>}
     </div>
+
     {comparison && <>
-      <div className="row">
-        <button aria-pressed={tab === 'content'} onClick={() => setTab('content')}>科研内容</button>
-        <button aria-pressed={tab === 'performance'} onClick={() => setTab('performance')}>性能对比</button>
-        <button aria-pressed={tab === 'conditions'} onClick={() => setTab('conditions')}>实验条件</button>
-        <button aria-pressed={tab === 'evidence'} onClick={() => setTab('evidence')}>原文证据</button>
+      <div className="metric-grid four">
+        <div className="metric"><strong>{comparison.paper_count}</strong><span className="metric-label">对比论文</span></div>
+        <div className="metric"><strong>{performanceRows.length}</strong><span className="metric-label">性能记录</span></div>
+        <div className="metric"><strong>{comparison.normalization?.converted_count || 0}</strong><span className="metric-label">已规范化 / 换算</span></div>
+        <div className="metric"><strong>{allEvidence.length}</strong><span className="metric-label">全字段原文引用</span></div>
       </div>
-      {comparison.quality_warnings?.map((warning: string, index: number) =>
-        <p role="status" key={index}>{warning}</p>)}
-      {tab === 'content' && renderMatrix('research')}
-      {tab === 'performance' && renderMatrix('performance')}
-      {tab === 'conditions' && renderMatrix('conditions')}
-      {tab === 'evidence' && <div className="research-stack">
+
+      <details className="panel" open>
+        <summary>所选论文及 DOI</summary>
+        <div className="table-scroll"><table>
+          <thead><tr><th>编号</th><th>论文标题</th><th>DOI</th><th>科研报告</th></tr></thead>
+          <tbody>{papers.map((paper: any) => <tr key={paper.doc_id}>
+            <td>{paper.paper_id || paper.doc_id}</td>
+            <td>{paper.title}</td>
+            <td>{paper.doi || '未提供'}</td>
+            <td>{paper.has_report ? `R${paper.report_id}` : '未分析'}</td>
+          </tr>)}</tbody>
+        </table></div>
+      </details>
+
+      {conditionWarnings.map((warning, index) => <p role="status" key={index}>{warning}</p>)}
+
+      <Tabs tabs={COMPARE_TABS} value={tab} onChange={setTab} />
+
+      {tab === 'content' && <div className="panel research-stack">
+        <h2>科研字段对比</h2>
+        {fieldOptions.length ? <>
+          <label>选择对比维度
+            <select value={activeField} onChange={event => { setContentField(event.target.value); setContentItem(0) }}>
+              {fieldOptions.map(option => <option key={option.field} value={option.field}>{option.label}</option>)}
+            </select>
+          </label>
+          <div className="table-scroll"><table>
+            <thead><tr><th>论文</th><th>提取条目数</th><th>科研内容</th></tr></thead>
+            <tbody>{[...new Set(contentRows.map((item: any) => item.doc_id))].map((docId: string) => {
+              const items = contentRows.filter((item: any) => item.doc_id === docId)
+              return <tr key={docId}>
+                <td>{paperTitle(docId)}</td>
+                <td>{items.length}</td>
+                <td>{items.map((item: any) => item.content).join('\n\n') || '未提取（不代表原文没有）'}</td>
+              </tr>
+            })}</tbody>
+          </table></div>
+          <details><summary>查看逐条科研记录与证据编号</summary>
+            <div className="table-scroll"><table>
+              <thead><tr><th>论文</th><th>条目</th><th>内容</th><th>PDF 页码</th></tr></thead>
+              <tbody>{contentRows.map((item: any, index: number) => <tr key={index}>
+                <td>{paperTitle(item.doc_id)}</td>
+                <td>{index + 1}</td>
+                <td>{item.content}</td>
+                <td>{pageList(item)}</td>
+              </tr>)}</tbody>
+            </table></div>
+          </details>
+          {contentRows.length > 0 && <>
+            <label>展开某一条科研记录
+              <select value={contentItem} onChange={event => setContentItem(Number(event.target.value))}>
+                {contentRows.map((item: any, index: number) =>
+                  <option key={index} value={index}>
+                    {paperTitle(item.doc_id)} · 条目 {index + 1} · {String(item.content).slice(0, 60)}
+                  </option>)}
+              </select>
+            </label>
+            {contentRows[contentItem] && <div className="panel research-stack">
+              <p>{contentRows[contentItem].content}</p>
+              <EvidenceTable items={contentRows[contentItem].evidence || []}
+                onPage={value => openPdf(contentRows[contentItem].doc_id, value)} />
+            </div>}
+          </>}
+        </> : <p className="muted">所选论文尚未提取到可对比的科研字段。</p>}
+        <h2>已有单篇 AI 全文归纳</h2>
+        {papers.filter((paper: any) => paper.has_report).map((paper: any) => {
+          const modules = itemsOf(comparison, 'research').filter((item: any) => item.doc_id === paper.doc_id)
+          return <details key={paper.doc_id} className="panel">
+            <summary>{paper.paper_id || paper.doc_id} · {paper.title}</summary>
+            {modules.length ? modules.map((item: any, index: number) => <div key={index} className="field-block">
+              <h3>{item.label || fieldLabel(item.field)}</h3>
+              <p className="report-text">{item.content || '未提供'}</p>
+              <p className="muted small">来源：{paper.model || 'AI 归纳'}</p>
+            </div>) : <p className="muted">该文献未提取归纳模块。</p>}
+          </details>
+        })}
+      </div>}
+
+      {tab === 'performance' && <div className="panel research-stack">
+        <h2>性能指标与归一化</h2>
+        <p className="muted small">引擎：{comparison.normalization?.engine || '—'} · 已换算 {comparison.normalization?.converted_count || 0} 处 ·
+          白名单指标 {comparison.normalization?.metric_count || 0} 项 / 单位 {comparison.normalization?.unit_count || 0} 个。</p>
+        <form className="row" onSubmit={event => event.preventDefault()}>
+          <input aria-label="搜索性能记录" placeholder="搜索样品、指标或实验条件" value={perfQuery}
+            onChange={event => setPerfQuery(event.target.value)} />
+          <button type="button" disabled={!filteredPerformance.length}
+            onClick={() => download('comparison_performance.csv',
+              tableCsv(['论文', '指标', '归一化内容', 'PDF页码'], filteredPerformance.map((item: any) =>
+                [paperTitle(item.doc_id), item.label || fieldLabel(item.field), item.content, pageList(item)])), 'text/csv')}>
+            下载当前筛选性能 CSV
+          </button>
+        </form>
+        <p className="muted small">显示 {filteredPerformance.length} / {performanceRows.length} 条。区间、缺失值与未知指标保留原文，不补零。</p>
+        <div className="table-scroll"><table>
+          <thead><tr><th>论文</th><th>指标</th><th>归一化内容</th><th>PDF 页码</th></tr></thead>
+          <tbody>{filteredPerformance.map((item: any, index: number) => <tr key={index}>
+            <td>{paperTitle(item.doc_id)}</td>
+            <td>{item.label || fieldLabel(item.field)}</td>
+            <td>{item.content}</td>
+            <td>{pageList(item)}</td>
+          </tr>)}</tbody>
+        </table></div>
+      </div>}
+
+      {tab === 'conditions' && <div className="panel research-stack">
+        <h2>实验条件可比性</h2>
+        <p role="status">同指标、同量纲只是进入比较的必要条件；没有自动排名，也不推断不同发电机理或测试方法等效。</p>
+        <button type="button" disabled={!conditionRows.length}
+          onClick={() => download('comparison_conditions.csv',
+            tableCsv(['论文', '维度', '内容', 'PDF页码'], conditionRows.map((item: any) =>
+              [paperTitle(item.doc_id), item.label || fieldLabel(item.field), item.content, pageList(item)])), 'text/csv')}>
+          下载实验条件 CSV
+        </button>
+        <div className="table-scroll"><table>
+          <thead><tr><th>论文</th><th>维度</th><th>内容</th><th>PDF 页码</th></tr></thead>
+          <tbody>{conditionRows.map((item: any, index: number) => <tr key={index}>
+            <td>{paperTitle(item.doc_id)}</td>
+            <td>{item.label || fieldLabel(item.field)}</td>
+            <td>{item.content}</td>
+            <td>{pageList(item)}</td>
+          </tr>)}</tbody>
+        </table></div>
+      </div>}
+
+      {tab === 'evidence' && <div className="panel research-stack">
+        <h2>跨文献证据查询</h2>
+        <div className="row">
+          <label>来源论文
+            <select value={evidencePaper} onChange={event => { setEvidencePaper(event.target.value); setEvidencePick(0) }}>
+              <option value="">全部</option>
+              {papers.map((paper: any) => <option key={paper.doc_id} value={paper.doc_id}>{paperTitle(paper.doc_id)}</option>)}
+            </select>
+          </label>
+          <label>科研类别
+            <select value={evidenceField} onChange={event => { setEvidenceField(event.target.value); setEvidencePick(0) }}>
+              <option value="">全部</option>
+              {evidenceFields.map((field: string) => <option key={field} value={field}>{fieldLabel(field)}</option>)}
+            </select>
+          </label>
+        </div>
+        <form className="row" onSubmit={event => event.preventDefault()}>
+          <input aria-label="搜索原文或提取内容" placeholder="搜索原文摘录" value={evidenceQuery}
+            onChange={event => { setEvidenceQuery(event.target.value); setEvidencePick(0) }} />
+        </form>
+        <p className="muted small">匹配 {filteredEvidence.length} 条原文引用。</p>
+        {pickedEvidence && <blockquote>
+          <p>{pickedEvidence.quote}</p>
+          <p className="small muted">{paperTitle(pickedEvidence.doc_id)} · {fieldLabel(pickedEvidence.field)} · 第 {pickedEvidence.page} 页</p>
+          <button onClick={() => openPdf(pickedEvidence.doc_id, Number(pickedEvidence.page) || 1)}>预览此页原文</button>
+        </blockquote>}
+        <h2>单篇证据核验</h2>
         <button disabled={verifying || !currentReportId()} onClick={() => void verifyEvidence()}>
           {verifying ? '核验中…' : '核验原文证据'}
         </button>
-        {(comparison.verification?.items || []).map((item: any, index: number) =>
-          <article className="panel" key={index}>
-            <p><strong>{item.auto_status}</strong> · 相似度 {item.score} · {item.locator}</p>
-            <blockquote>{item.quote}</blockquote>
-            <div className="row">
-              <button onClick={() => void reviewEvidence(index, 'confirmed')}>人工确认</button>
-              <button onClick={() => void reviewEvidence(index, 'rejected')}>驳回</button>
-              <span>{item.manual_status || 'pending'}</span>
-            </div>
-          </article>)}
-        {renderMatrix('evidence')}
+        {verification.map((item: any, index: number) => <article className="panel" key={index}>
+          <p><span className="badge">{item.auto_status}</span> · 相似度 {item.score} · 第 {item.page} 页</p>
+          <blockquote>{item.quote}</blockquote>
+          <p className="small muted">人工复核：{item.manual_status || 'pending'}</p>
+          <div className="row">
+            <button onClick={() => void reviewEvidence(index, 'confirmed')}>人工确认</button>
+            <button onClick={() => void reviewEvidence(index, 'rejected')}>驳回</button>
+            <button onClick={() => void reviewEvidence(index, 'uncertain')}>暂不确定</button>
+          </div>
+        </article>)}
+      </div>}
+
+      {tab === 'export' && <div className="panel research-stack">
+        <h2>导出本次完整对比</h2>
+        <div className="row">
+          <button className="primary" onClick={() => download(
+            `literature_comparison_${comparison.comparison_id?.slice(0, 12) || 'result'}.json`,
+            JSON.stringify(comparison, null, 2), 'application/json')}>下载完整对比 JSON</button>
+          <button onClick={() => download('literature_performance.csv',
+            tableCsv(['论文', '指标', '归一化内容', 'PDF页码'], performanceRows.map((item: any) =>
+              [paperTitle(item.doc_id), item.label || fieldLabel(item.field), item.content, pageList(item)])), 'text/csv')}>
+            下载全部性能 CSV</button>
+          <button onClick={() => download('literature_conditions.csv',
+            tableCsv(['论文', '维度', '内容', 'PDF页码'], conditionRows.map((item: any) =>
+              [paperTitle(item.doc_id), item.label || fieldLabel(item.field), item.content, pageList(item)])), 'text/csv')}>
+            下载实验条件 CSV</button>
+          <button onClick={() => void saveComparisonAsMaterial()}>存为综述素材</button>
+        </div>
+        <p className="muted small">CSV 采用 UTF-8 编码；导出的论文内容可能受版权或保密约束，请仅作授权范围内的科研使用。下载不写入数据库。</p>
       </div>}
     </>}
   </section>

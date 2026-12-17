@@ -814,6 +814,19 @@ a.btn-light { line-height: 1.5; }
 .pdf-comparison iframe { width: 100%; min-height: 36rem; border: 1px solid var(--line); }
 @media (max-width: 900px) { .pdf-comparison.with-preview { grid-template-columns: minmax(0, 1fr); } }
 
+/* 文献解读 / 文献对比：模块标签栏与报告字段。
+   颜色、字体全部取全站 CSS 变量，随整体主题切换，不使用 zip / Streamlit 的独立设置。 */
+.research-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.research-tabs button.active { background: var(--lavender); border-color: var(--indigo); color: var(--indigo); font-weight: 600; }
+.research-tabs button.active:hover:not(:disabled) { background: var(--lavender); border-color: var(--indigo); color: var(--indigo); }
+.metric-grid.four { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 1100px) { .metric-grid.four { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 860px) { .metric-grid.four { grid-template-columns: 1fr; } }
+.research-meta h2 { margin-bottom: 4px; }
+.field-block { margin-bottom: 14px; }
+.field-block h3 { margin-bottom: 4px; }
+.report-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
 /* 文献管理：图标操作，悬停与键盘聚焦都显示功能名 */
 .icon-btn {
   position: relative; display: inline-flex; align-items: center; justify-content: center;
