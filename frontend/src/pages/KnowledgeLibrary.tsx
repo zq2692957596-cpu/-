@@ -14,7 +14,7 @@ type Overview = {
 }
 
 /** 科研知识库总览：只统计真实记录，不补造数字。 */
-function KnowledgeOverview({ onSynced }: { onSynced?: () => void }) {
+function KnowledgeOverview({ revision, onSynced }: { revision: number; onSynced?: () => void }) {
   const [overview, setOverview] = useState<Overview | null>(null)
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
@@ -22,7 +22,7 @@ function KnowledgeOverview({ onSynced }: { onSynced?: () => void }) {
 
   useEffect(() => {
     api.knowledgeOverview().then(setOverview).catch(err => setError(err.message))
-  }, [])
+  }, [revision])
 
   async function sync() {
     setBusy(true)
@@ -104,6 +104,7 @@ export function KnowledgeEditor({ kind }: { kind: EntryKind }) {
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [revision, setRevision] = useState(0)
 
   useEffect(() => {
     Promise.all([
@@ -137,6 +138,7 @@ export function KnowledgeEditor({ kind }: { kind: EntryKind }) {
       const item = await api.saveEntry(kind, form, editing || undefined)
       setEntries(list => [item, ...list.filter(value => value.id !== item.id)])
       open(item)
+      setRevision(value => value + 1)
       setStatus('已保存')
     })
   }
@@ -147,6 +149,7 @@ export function KnowledgeEditor({ kind }: { kind: EntryKind }) {
       await api.deleteEntry(kind, entry.id)
       setEntries(list => list.filter(item => item.id !== entry.id))
       open()
+      setRevision(value => value + 1)
       setStatus('已删除')
     })
   }
@@ -172,13 +175,14 @@ export function KnowledgeEditor({ kind }: { kind: EntryKind }) {
       const item = await api.extractMaterials(form.doc_ids, form.title.trim())
       setEntries(list => [item, ...list.filter(value => value.id !== item.id)])
       open(item)
+      setRevision(value => value + 1)
       setStatus('已从所选文献抽取并保存综述素材，请核验内容。')
     })
   }
 
   return <section className="research-page">
     <h1>{labels[kind]}</h1>
-    <KnowledgeOverview onSynced={() => {
+    <KnowledgeOverview revision={revision} onSynced={() => {
       api.entries(kind).then(setEntries).catch(() => undefined)
     }} />
     <div className="knowledge-grid">
