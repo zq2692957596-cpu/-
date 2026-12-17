@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, PanelLeftClose, Search } from 'lucide-react'
-import { NavLink, useLocation } from 'react-router-dom'
-import { groups, home, HomeIcon } from './navigation'
+import { ChevronDown, LogOut, PanelLeftClose, Search, UserRound } from 'lucide-react'
+import { NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { accountMenu, dashboard, groups, home, HomeIcon } from './navigation'
 
 export default function Sidebar({ collapsed, expand, collapse, onSearch }: {
   collapsed: boolean
@@ -10,8 +10,10 @@ export default function Sidebar({ collapsed, expand, collapse, onSearch }: {
   onSearch: () => void
 }) {
   const { pathname } = useLocation()
+  const navigate = useNavigate()
   const current = groups.find(group => group.pages.some(page => page.path === pathname))?.label
   const [opened, setOpened] = useState<string[]>(() => current ? [current] : [])
+  const [accountOpen, setAccountOpen] = useState(false)
 
   useEffect(() => {
     if (current) setOpened(open => open.includes(current) ? open : [...open, current])
@@ -59,6 +61,30 @@ export default function Sidebar({ collapsed, expand, collapse, onSearch }: {
           </div>}
         </div>
       })}
+      <NavLink to={dashboard.path} title={dashboard.label} aria-label={dashboard.label}
+        className="workspace-menu">
+        <dashboard.icon size={17} /><span className="label">{dashboard.label}</span>
+      </NavLink>
     </nav>
+
+    {/* 账号入口固定在侧栏底部，点击向上弹出菜单 */}
+    <div className="account-menu">
+      {accountOpen && <div className="account-popup" role="menu">
+        {accountMenu.map((item, index) => <NavLink key={`${item.path}-${index}`} to={item.path}
+          role="menuitem" className="account-item" onClick={() => setAccountOpen(false)}>
+          <item.icon size={15} />{item.label}
+        </NavLink>)}
+        <button type="button" role="menuitem" className="account-item"
+          onClick={() => { setAccountOpen(false); navigate('/login') }}>
+          <LogOut size={15} />退出登录
+        </button>
+      </div>}
+      <button type="button" className="workspace-menu account-trigger" aria-label="个人账号"
+        aria-expanded={accountOpen} title="个人账号"
+        onClick={() => setAccountOpen(open => !open)}>
+        <UserRound size={17} /><span className="label">个人账号</span>
+        <ChevronDown size={15} className={accountOpen ? 'expanded' : ''} />
+      </button>
+    </div>
   </aside>
 }

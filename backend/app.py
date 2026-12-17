@@ -2,18 +2,20 @@
 from __future__ import annotations
 
 import math
+import os
 import tempfile
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import ai, algorithms, compare, feed, literature, papers, store
+from . import ai, algorithms, auth, compare, feed, literature, papers, store
+from .auth import require_user
 from .demo_data import DEMO_DOCUMENTS
 from .schemas import Document
 from .workspace import router as workspace_router
@@ -30,8 +32,71 @@ app.include_router(workspace_router)
 @app.on_event("startup")
 def startup() -> None:
     store.init()
+    auth.init()
     # 启动时顺带清理超过 30 天的回收站记录，只动应用自己管理的记录与附件副本
     papers.purge_expired()
+
+
+# ---- 账号鉴权 ----
+class AuthRegister(BaseModel):
+    username: str
+    password: str
+    display_name: str = ""
+
+
+class AuthLogin(BaseModel):
+    username: str
+    password: str
+
+
+class AuthProfile(BaseModel):
+    display_name: str
+
+
+@app.post("/api/auth/register")
+def auth_register(request: AuthRegister) -> Dict[str, Any]:
+    return auth.register(request.username, request.password, request.display_name)
+
+
+@app.post("/api/auth/login")
+def auth_login(request: AuthLogin) -> Dict[str, Any]:
+    return auth.login(request.username, request.password)
+
+
+@app.post("/api/auth/logout")
+def auth_logout(user: Dict[str, Any] = Depends(require_user),
+                authorization: Optional[str] = Header(default=None)) -> Dict[str, bool]:
+    auth.logout((authorization or "")[7:].strip())
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+def auth_me(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    return user
+
+
+@app.patch("/api/auth/profile")
+def auth_profile(request: AuthProfile,
+                 user: Dict[str, Any] = Depends(require_user),
+                 authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+    return auth.update_profile((authorization or "")[7:].strip(), request.display_name)
+
+
+@app.get("/api/auth/config")
+def auth_config() -> Dict[str, Any]:
+    """前端据此决定是否显示登录入口；默认宽松，K04_REQUIRE_LOGIN=1 时写操作需登录。"""
+    return {"require_login": os.getenv("K04_REQUIRE_LOGIN", "0") == "1"}
+
+
+def require_login_if_enforced(authorization: Optional[str] = Header(default=None)) -> Optional[Dict[str, Any]]:
+    """K04_REQUIRE_LOGIN=1 时要求 Bearer token；默认放行以兼容离线测试与旧部署。"""
+    if os.getenv("K04_REQUIRE_LOGIN", "0") != "1":
+        return None
+    token = authorization[7:].strip() if authorization and authorization.lower().startswith("bearer ") else None
+    user = auth.current_user(token)
+    if not user:
+        raise HTTPException(401, "请先登录后再执行此操作")
+    return user
 
 
 class SelectedDocsRequest(BaseModel):
@@ -813,14 +878,16 @@ def _selected_documents(doc_ids: List[str]) -> List[Any]:
 
 
 @app.post("/api/analysis/compare-selected")
-def compare_selected(request: SelectedDocsRequest, nr_topics: int = 4) -> Dict[str, Any]:
+def compare_selected(request: SelectedDocsRequest, nr_topics: int = 4,
+                     _user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, Any]:
     """按勾选文献分组并生成比较；AI 失败仍返回真实分组与状态。"""
     docs = _selected_documents(request.doc_ids)
     return compare.compare([doc.model_dump() for doc in docs], nr_topics)
 
 
 @app.post("/api/analysis/cluster")
-def cluster(request: ClusterRequest) -> Dict[str, Any]:
+def cluster(request: ClusterRequest,
+            _user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, Any]:
     docs = store.list_documents()
     if not docs:
         raise HTTPException(status_code=400, detail="请先导入文献或加载演示数据")
@@ -844,7 +911,7 @@ def topics() -> List[Any]:
 
 
 @app.post("/api/review/package")
-def review_package() -> Dict[str, str]:
+def review_package(_user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, str]:
     docs = [doc.model_dump() for doc in store.list_documents()]
     topics = [topic.model_dump() for topic in store.list_topics()]
     gaps = [gap.model_dump() for gap in store.list_gaps()]
@@ -853,7 +920,8 @@ def review_package() -> Dict[str, str]:
 
 
 @app.post("/api/gaps/analyze")
-def analyze_gaps(request: Optional[SelectedDocsRequest] = None) -> Dict[str, Any]:
+def analyze_gaps(request: Optional[SelectedDocsRequest] = None,
+                 _user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, Any]:
     """可传 doc_ids 只扫描勾选文献；不传时保持原有全库分析。"""
     docs = store.list_documents()
     if not docs:
@@ -880,7 +948,8 @@ def gaps() -> List[Any]:
 
 
 @app.patch("/api/gaps/{gap_id}/verify")
-def verify_gap(gap_id: str, request: VerifyRequest) -> Dict[str, Any]:
+def verify_gap(gap_id: str, request: VerifyRequest,
+               _user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, Any]:
     updated = store.set_gap_status(gap_id, request.status, request.note)
     if not updated:
         raise HTTPException(status_code=404, detail="候选不存在")

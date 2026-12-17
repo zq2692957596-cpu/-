@@ -4,10 +4,21 @@ import type { AiChatResult, AiInterpretResult, AiModel, AiReviewResult, AiStatus
 // 开发模式仍请求独立的 5174 后端；单端口打包后走同源 5187，避免写死端口
 const BASE = import.meta.env.VITE_API_BASE || (import.meta.env.DEV ? 'http://localhost:5174' : '')
 
+const TOKEN_KEY = 'k04-token'
+
+export const tokenStore = {
+  get: () => localStorage.getItem(TOKEN_KEY) || '',
+  set: (token: string) => token ? localStorage.setItem(TOKEN_KEY, token) : localStorage.removeItem(TOKEN_KEY),
+  clear: () => localStorage.removeItem(TOKEN_KEY),
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = tokenStore.get()
+  const headers = new Headers(init?.headers)
+  if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`)
   let response: Response
   try {
-    response = await fetch(`${BASE}${path}`, init)
+    response = await fetch(`${BASE}${path}`, { ...init, headers })
   } catch {
     // fetch 只在网络中断或后端未启动时抛错，原样抛出会是浏览器自带的英文提示
     throw new Error('无法连接后端服务，请确认服务已启动后重试')
@@ -19,12 +30,25 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json()
 }
 
+export type AuthUser = { id: string; username: string; display_name: string }
+
 const workspace = '/api/workspace'
 function write(method: string, value: unknown): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) }
 }
 
 export const api = {
+  // ---- 账号鉴权 ----
+  authConfig: () => request<{ require_login: boolean }>('/api/auth/config'),
+  register: (username: string, password: string, display_name = '') =>
+    request<AuthUser>('/api/auth/register', write('POST', { username, password, display_name })),
+  login: (username: string, password: string) =>
+    request<{ token: string; user: AuthUser }>('/api/auth/login', write('POST', { username, password })),
+  logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  me: () => request<AuthUser>('/api/auth/me'),
+  updateProfile: (display_name: string) =>
+    request<AuthUser>('/api/auth/profile', write('PATCH', { display_name })),
+
   workspacePdf: (id: string) => request<{ pages: number; title: string; readable: number }>(`${workspace}/pdf/${encodeURIComponent(id)}`),
   workspaceSearchPdf: (id: string, query: string) =>
     request<{ page: number; text: string }[]>(`${workspace}/pdf/${encodeURIComponent(id)}/search?q=${encodeURIComponent(query)}`),

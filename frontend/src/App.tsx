@@ -12,6 +12,8 @@ import LiteratureManage from './pages/LiteratureManage'
 import DataBoard from './pages/DataBoard'
 import Citations from './pages/Citations'
 import Settings from './pages/Settings'
+import Profile from './pages/Profile'
+import Login from './pages/Login'
 import Help from './pages/Help'
 
 export default function App() {
@@ -34,6 +36,8 @@ export default function App() {
       <Route path="/review" element={<Review />} />
       <Route path="/citations" element={<Citations />} />
       <Route path="/settings" element={<Settings />} />
+      <Route path="/profile" element={<Profile />} />
+      <Route path="/login" element={<Login />} />
       <Route path="/help" element={<Help />} />
     </Route>
   </Routes>
