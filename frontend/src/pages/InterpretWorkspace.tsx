@@ -76,16 +76,20 @@ const COMPARE_MAX = 10
 /** 阅读位置：离开本页去对比时记下，返回后恢复。 */
 const SCROLL_KEY = 'k04-interpret-scroll'
 
-function saveInterpretScroll(docKey: string, top: number): void {
-  try { sessionStorage.setItem(SCROLL_KEY, JSON.stringify({ docKey, top })) } catch { /* 忽略存储异常 */ }
+/**
+ * 以本批文献 id 作为键：离开时地址栏可能没有 doc 参数，
+ * 返回时又带着 doc 参数，用地址栏当键会读不到自己存的位置。
+ */
+function saveInterpretScroll(batchKey: string, top: number): void {
+  try { sessionStorage.setItem(SCROLL_KEY, JSON.stringify({ batchKey, top })) } catch { /* 忽略存储异常 */ }
 }
 
-function readInterpretScroll(docKey: string): number {
+function readInterpretScroll(batchKey: string): number {
   try {
     const raw = sessionStorage.getItem(SCROLL_KEY)
     if (!raw) return 0
     const parsed = JSON.parse(raw)
-    return parsed?.docKey === docKey ? Number(parsed.top) || 0 : 0
+    return parsed?.batchKey === batchKey ? Number(parsed.top) || 0 : 0
   } catch { return 0 }
 }
 
@@ -133,20 +137,43 @@ export default function InterpretWorkspace() {
   // 调整选择后写回本次分析范围：切换到别的分析模块时带的是这一批
   useEffect(() => { saveAnalysisScope(docIds) }, [docIds])
 
+  /** 本批文献的稳定标识：离开再回来时用它找到上次记下的阅读位置 */
+  const batchKey = docIds.join(',')
+  /**
+   * 阅读位置：滚动时实时记下。
+   * 卸载那一刻主容器可能已被新页面重置，直接读 scrollTop 会存到错的值。
+   */
+  const lastScroll = useRef(0)
+  useEffect(() => {
+    const main = document.querySelector('.main')
+    if (!main) return
+    const onScroll = () => { lastScroll.current = main.scrollTop }
+    main.addEventListener('scroll', onScroll)
+    return () => { main.removeEventListener('scroll', onScroll) }
+  }, [])
+
   // 右侧面板在「解读详情」与「问答」之间切换：只换面板，
   // 左侧文献列表、页面阅读位置与「选入对比」的勾选状态都保留。
   const [rightTab, setRightTab] = useState<'detail' | 'chat'>('detail')
-  const scrollPos = useRef(0)
+  /** 解读详情面板的阅读位置：切到问答时记下，切回来时恢复 */
+  const detailScroll = useRef(0)
   const chatThread = useChatThread(docIds)
   const switchTab = (next: 'detail' | 'chat') => {
     const main = document.querySelector('.main')
-    scrollPos.current = main ? main.scrollTop : 0
+    if (next === 'chat') {
+      // 只在离开解读详情时记录位置，切回来时不要用问答面板的位置覆盖它
+      detailScroll.current = main ? main.scrollTop : 0
+    } else {
+      // 切回解读详情时先把位置放回去，再交给下面的 effect 兜底
+      if (main) main.scrollTop = detailScroll.current
+    }
     setRightTab(next)
   }
-  // 切换面板后回到原来的阅读位置
+  // 切回解读详情后回到原来的阅读位置
   useLayoutEffect(() => {
+    if (rightTab !== 'detail') return
     const main = document.querySelector('.main')
-    if (main) main.scrollTop = scrollPos.current
+    if (main) main.scrollTop = detailScroll.current
   }, [rightTab])
 
   /** 用 ref 读最新一批，批次执行不依赖列表是否已渲染。 */
@@ -201,6 +228,17 @@ export default function InterpretWorkspace() {
   useEffect(() => {
     void loadBatch(docIds)
   }, [docIds, loadBatch])
+
+  /**
+   * 本批解读结果渲染完后，再恢复一次阅读位置。
+   * 解读内容是异步载入的，第一次恢复时页面还没撑开，只能停在很靠上的位置。
+   */
+  const pendingScroll = useRef(0)
+  useEffect(() => {
+    if (loading || !items.length || !pendingScroll.current) return
+    restoreScrollWhenReady(pendingScroll.current)
+    pendingScroll.current = 0
+  }, [loading, items.length])
 
   /** 解读单篇：缺全文与解析失败单独标记，其余交给接口；已有结果直接复用。 */
   const interpretOne = useCallback(async (id: string, opts: { refresh?: boolean } = {}) => {
@@ -311,18 +349,26 @@ export default function InterpretWorkspace() {
       filters: {},
       scrollTop: mainScrollTop(),
     })
-    saveInterpretScroll(docKey, mainScrollTop())
+    saveInterpretScroll(batchKey, lastScroll.current || mainScrollTop())
     navigate(`/analysis/compare?${params.toString()}`)
   }
 
   // 从对比页返回本页时恢复上次的阅读位置
   useEffect(() => {
-    const top = readInterpretScroll(docKey)
-    if (top) restoreScrollWhenReady(top)
-  }, [docKey])
+    const top = readInterpretScroll(batchKey)
+    if (!top) return
+    pendingScroll.current = top
+    restoreScrollWhenReady(top)
+  }, [batchKey])
 
-  // 离开本页时记下阅读位置，返回后接着读
-  useEffect(() => () => { saveInterpretScroll(docKey, mainScrollTop()) }, [docKey])
+  // 离开本页时记下阅读位置，返回后接着读。
+  // 只在还没有记录时补写：跳去对比页时已经按跳转那一刻的位置存过，
+  // 卸载时容器可能已被新页面重置，再写会把正确的位置覆盖掉。
+  useEffect(() => () => {
+    if (!readInterpretScroll(batchKey)) {
+      saveInterpretScroll(batchKey, lastScroll.current || mainScrollTop())
+    }
+  }, [batchKey])
 
   const backToSource = () => {
     const snapshot = readAnalysisReturn()
