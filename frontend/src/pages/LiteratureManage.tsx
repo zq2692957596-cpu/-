@@ -1,22 +1,37 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import {
   ArrowUpDown, BookOpenText, Download, FileText, Folder, FolderPlus, LayoutGrid, LayoutList,
-  LibraryBig, ListFilter, Pencil, Plus, RotateCcw, Search, Star, StarOff, Trash2, Wand2, X,
+  LibraryBig, ListFilter, Pencil, Plus, RotateCcw, Search, Sparkles, Star, StarOff, Trash2, Wand2, X,
 } from 'lucide-react'
 import { api } from '../services/api'
 import { AnalysisActionButton } from '../components/AnalysisActionButton'
+import ChatPanel from '../components/chat/ChatPanel'
+import type { ChatSuggestion } from '../components/chat/ChatPanel'
+import { useChatThread } from '../components/chat/useChatThread'
 import FavoriteToast from '../components/FavoriteToast'
 import EmptyLibrary from '../components/EmptyLibrary'
 import Pagination from '../components/Pagination'
 import PaperEntry from '../components/PaperEntry'
 import SmartGroupForm, { emptySmartRule } from '../components/SmartGroupForm'
 import type { SmartRule } from '../components/SmartGroupForm'
+import {
+  clearAnalysisReturn, mainScrollTop, readAnalysisReturn, restoreScrollWhenReady, saveAnalysisReturn,
+} from '../utils/analysisReturn'
+import { saveAnalysisScope } from '../utils/analysisScope'
 import type { LibraryFolder, Paper, PaperList, SmartRuleFields, TrashPaper } from '../types'
 
 /** 每页最多展示 10 篇文献，所有模块共用这一分页规则 */
 const PAGE_SIZE = 10
+
+/** 文献详情里的问答示例：类别 + 具体示例 */
+const DETAIL_SUGGESTIONS: ChatSuggestion[] = [
+  { label: '总结要点', text: '用三句话总结核心贡献', prompt: '请用三句话总结这篇文献的核心贡献，并标注来源。' },
+  { label: '提取方法', text: '它用了什么实验方法与表征手段', prompt: '请列出这篇文献使用的研究方法、实验条件与表征手段。' },
+  { label: '对照局限', text: '这篇文献的局限在哪里', prompt: '请指出这篇文献的局限之处，并说明判断依据。' },
+  { label: '延伸方向', text: '给我 3 个可以继续研究的方向', prompt: '基于这篇文献，请给出 3 个可以继续研究的方向。' },
+]
 
 type ModuleKey = 'library' | 'groups' | 'favorites' | 'trash'
 
@@ -88,6 +103,7 @@ const metaLine = (paper: Paper) => [
 
 export default function LiteratureManage() {
   const [params] = useSearchParams()
+  const location = useLocation()
   const [moduleKey, setModuleKey] = useState<ModuleKey>('library')
   const [states, setStates] = useState<Record<ModuleKey, ModuleState>>(() => ({
     library: makeState(), groups: makeState(), favorites: makeState(), trash: makeState(),
@@ -102,6 +118,11 @@ export default function LiteratureManage() {
   const [groups, setGroups] = useState<LibraryFolder[]>([])
   const [collections, setCollections] = useState<LibraryFolder[]>([])
   const [detail, setDetail] = useState<Paper | null>(null)
+  // 文献详情里的内嵌问答：只针对当前这篇文献，换文献时清空对话
+  const [detailChatOpen, setDetailChatOpen] = useState(false)
+  const detailThread = useChatThread(detail ? [detail.id] : [])
+  const detailChatId = detail?.id || ''
+  useEffect(() => { detailThread.reset() }, [detailChatId])
   const [edit, setEdit] = useState<Record<string, string> | null>(null)
   const [targetGroup, setTargetGroup] = useState('')
   const [targetCollection, setTargetCollection] = useState('')
@@ -123,6 +144,9 @@ export default function LiteratureManage() {
 
   const state = states[moduleKey]
   const selected = selection[moduleKey]
+
+  /** 勾选即写入本次分析范围：解读、对比、研究空白三个模块共用这一批文献与顺序。 */
+  useEffect(() => { saveAnalysisScope([...selected]) }, [selected])
 
   const patch = (next: Partial<ModuleState>) => setStates(prev => ({
     ...prev, [moduleKey]: { ...prev[moduleKey], ...next },
@@ -246,8 +270,6 @@ export default function LiteratureManage() {
   const toggleAll = () => patchSelection(allSelected ? new Set() : new Set(visible.map(item => item.id)))
   const toggleSelect = (id: string) => patchSelection(new Set(
     [...selected].filter(item => item !== id).concat(selected.has(id) ? [] : [id])))
-  const singleSelected = selected.size === 1 ? items.find(item => selected.has(item.id)) : undefined
-  const canReadSelected = Boolean(singleSelected?.pdf_path)
   const activeGroup = groups.find(folder => folder.id === state.groupId)
   const sortLabel = SORT_OPTIONS.find(([value]) => value === state.sort)?.[1] || '排序'
   const cycleSort = () => {
@@ -255,6 +277,48 @@ export default function LiteratureManage() {
     const next = SORT_OPTIONS[(index + 1) % SORT_OPTIONS.length][0]
     patch({ sort: next, page: 1 })
   }
+
+  /** 进入解读 / 对比前记下勾选、筛选与滚动位置，返回本页时恢复。 */
+  const saveSnapshot = useCallback(() => {
+    saveAnalysisReturn({
+      source: 'manage',
+      path: `${location.pathname}${location.search}`,
+      selected: [...selected],
+      docIds: [...selected],
+      filters: {
+        moduleKey, page: state.page, q: state.q, sort: state.sort,
+        category: state.category, view: state.view, groupId: state.groupId,
+      },
+      scrollTop: mainScrollTop(),
+    })
+  }, [location.pathname, location.search, selected, moduleKey, state])
+
+  /** 从解读 / 对比返回本页：恢复原来的模块、筛选、分页、勾选与滚动位置。 */
+  const restoredRef = useRef(false)
+  useEffect(() => {
+    if (restoredRef.current) return
+    restoredRef.current = true
+    const snapshot = readAnalysisReturn()
+    if (!snapshot || snapshot.source !== 'manage') return
+    const filters = snapshot.filters || {}
+    const key = (typeof filters.moduleKey === 'string' ? filters.moduleKey : 'library') as ModuleKey
+    setModuleKey(key)
+    setStates(prev => ({
+      ...prev,
+      [key]: {
+        ...prev[key],
+        page: typeof filters.page === 'number' ? filters.page : prev[key].page,
+        q: typeof filters.q === 'string' ? filters.q : prev[key].q,
+        sort: typeof filters.sort === 'string' ? filters.sort : prev[key].sort,
+        category: typeof filters.category === 'string' ? filters.category : prev[key].category,
+        view: filters.view === 'list' || filters.view === 'card' ? filters.view : prev[key].view,
+        groupId: typeof filters.groupId === 'string' ? filters.groupId : prev[key].groupId,
+      },
+    }))
+    setSelection(prev => ({ ...prev, [key]: new Set(snapshot.selected) }))
+    clearAnalysisReturn()
+    restoreScrollWhenReady(snapshot.scrollTop)
+  }, [])
 
   const setStars = async (ids: string[], starred: boolean) => {
     if (!ids.length) return
@@ -505,15 +569,18 @@ export default function LiteratureManage() {
     {iconButton(`排序：${sortLabel}`, <ArrowUpDown size={15} />, cycleSort)}
     {iconButton('智能分组', <Wand2 size={15} />, () => setSmartDraft({ name: '', rule: emptySmartRule() }))}
     <AnalysisActionButton action="interpret"
-      docIds={canReadSelected && singleSelected ? [singleSelected.id] : []}
-      disabled={!canReadSelected}
-      disabledTip="勾选 1 篇带 PDF 的文献后可解读" />
+      docIds={selected.size >= 1 && selected.size <= 10 ? [...selected] : []}
+      disabled={selected.size === 0 || selected.size > 10}
+      disabledTip={selected.size > 10 ? '一次最多解读 10 篇，请先减少勾选' : '勾选 1 至 10 篇文献后可逐篇解读'}
+      onBeforeNavigate={saveSnapshot} />
     <AnalysisActionButton action="compare"
       docIds={selected.size >= 2 && selected.size <= 10 ? [...selected] : []}
-      disabledTip="勾选 2 至 10 篇文献后自动生成对比" />
+      disabledTip="勾选 2 至 10 篇文献后生成对比"
+      onBeforeNavigate={saveSnapshot} />
     <AnalysisActionButton action="gaps"
       docIds={selected.size >= 2 ? [...selected] : []}
-      disabledTip="勾选 2 篇以上文献后自动提取研究空白" />
+      disabledTip="勾选 2 篇以上文献后自动提取研究空白"
+      onBeforeNavigate={saveSnapshot} />
     {iconButton('收藏所选', <Star size={15} fill="none" />, () => void setStars([...selected], true), '', selected.size === 0 || busy === 'star')}
     {iconButton('取消收藏', <StarOff size={15} />, () => void setStars([...selected], false), '', selected.size === 0 || busy === 'star')}
     {iconButton('删除所选', <Trash2 size={15} />, () => setConfirmDelete([...selected]), 'danger', selected.size === 0)}
@@ -795,6 +862,12 @@ export default function LiteratureManage() {
             {moduleKey !== 'trash' && iconButton('重新解析', <RotateCcw size={15} />, () => void reparseDetail(), '', busy === 'reparse' || !detail.pdf_path)}
             {moduleKey !== 'trash' && detail.pdf_path && <AnalysisActionButton action="interpret"
               docIds={[detail.id]} />}
+            {moduleKey !== 'trash' && <button type="button" className="btn-light"
+              aria-expanded={detailChatOpen}
+              onClick={() => setDetailChatOpen(value => !value)}
+              title="只依据这篇文献提问">
+              <Sparkles size={14} /> {detailChatOpen ? '收起问答' : '问 AI'}
+            </button>}
           </div>
           <input ref={attachRef} type="file" accept=".pdf" style={{ display: 'none' }}
             onChange={event => {
@@ -879,6 +952,23 @@ export default function LiteratureManage() {
                     : '缺少 PDF 与摘要，暂时无法分析。'}
               </p>}
           </div>
+
+          {/* 内嵌问答：只切换问答面板，外层文献、阅读位置与勾选状态都保留 */}
+          {detailChatOpen && <div className="detail-chat">
+            <h4 style={{ marginBottom: 6 }}>问问 Light（只依据这一篇）</h4>
+            <ChatPanel
+              variant="inline"
+              messages={detailThread.messages}
+              busy={detailThread.busy}
+              error={detailThread.error}
+              onSend={value => void detailThread.send(value)}
+              onRetry={detailThread.retry}
+              suggestions={DETAIL_SUGGESTIONS}
+              welcomeTitle="就这一篇提问"
+              welcomeDesc="只依据这篇文献的题录与摘要作答，不编造文献、数据与结论。"
+              placeholder="Enter 发送，Shift+Enter 换行"
+            />
+          </div>}
         </>}
       </div>
     </aside>

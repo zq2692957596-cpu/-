@@ -172,6 +172,10 @@ export interface Project {
   name: string
   /** default 默认记忆（可跨聊天共享）；project_only 仅限项目的记忆 */
   memory_mode: 'default' | 'project_only'
+  /** 置顶项目排在列表前面 */
+  pinned: boolean
+  /** 项目简介 */
+  description: string
   created_at: string
 }
 
@@ -280,6 +284,7 @@ export interface FeedItem {
   image_license: string
   in_library: boolean
   doc_id: string
+  starred: boolean
 }
 
 export interface FeedResponse {

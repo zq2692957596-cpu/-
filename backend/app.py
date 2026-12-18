@@ -187,6 +187,14 @@ class ProjectRequest(BaseModel):
     """新建项目：名称与记忆模式。"""
     name: str = ""
     memory_mode: str = "default"
+    description: str = ""
+
+
+class ProjectUpdateRequest(BaseModel):
+    """项目设置：名称、简介与置顶状态，未提供的字段保持原值。"""
+    name: Optional[str] = None
+    description: Optional[str] = None
+    pinned: Optional[bool] = None
 
 
 class TrashRequest(BaseModel):
@@ -213,6 +221,27 @@ class ChatRequest(BaseModel):
     message: str = ""
     history: List[Dict[str, str]] = Field(default_factory=list)
     doc_ids: List[str] = Field(default_factory=list)
+    # auto：通用问答，只有用户明确提到文献时才带文献库上下文；
+    # library：文献类面板，始终以文献库条目为依据回答
+    scope: str = "auto"
+
+
+# 用户明确要求文献依据时的关键词：命中即按文献问答处理
+LIBRARY_KEYWORDS = (
+    "文献", "论文", "引用", "综述", "参考文献", "文献库", "库内", "我的文献",
+    "citation", "reference", "literature", "paper",
+)
+
+
+def _wants_library_context(message: str, history: List[Dict[str, str]]) -> bool:
+    """判断用户是否明确要文献依据：当前问题或最近一条用户消息命中关键词即认为是。"""
+    texts = [message]
+    for item in reversed(history):
+        if isinstance(item, dict) and item.get("role") == "user" and item.get("content"):
+            texts.append(str(item["content"]))
+            break
+    blob = " ".join(texts).lower()
+    return any(keyword in blob for keyword in LIBRARY_KEYWORDS)
 
 
 def _paper_payload(document: Document) -> Dict[str, Any]:
@@ -309,33 +338,44 @@ def ai_interpret(request: InterpretRequest) -> Dict[str, Any]:
 
 @app.post("/api/ai/chat")
 def ai_chat(request: ChatRequest) -> Dict[str, Any]:
-    """文献库 AI 对话：只依据库内文献信息回答，不编造文献与数据。"""
+    """AI 对话：文献类问题只依据库内文献回答，通用问题走通用问答、不带文献库上下文。"""
     message = request.message.strip()
     if not message:
         raise HTTPException(status_code=400, detail="请输入问题")
     documents = store.list_documents()
-    if request.doc_ids:
-        picked = [doc for doc in documents if doc.id in set(request.doc_ids)]
-    else:
-        picked = documents[:8]
-    context_lines = []
-    for index, doc in enumerate(picked, start=1):
-        abstract = (doc.abstract or "").strip().replace("\n", " ")
-        context_lines.append(
-            f"[{index}] {doc.title}（{doc.year or '年份未知'}，{doc.journal or '期刊未知'}）"
-            f" DOI: {doc.doi or '无'}；摘要：{abstract[:500] or '未收录'}"
-        )
-    context = "\n".join(context_lines) if context_lines else "（文献库暂无可引用文献）"
-    system = (
-        "你是纺织科研文献综述助手。只能依据用户文献库中给出的条目回答，"
-        "不得编造文献、作者、DOI、数据或结论；信息不足时直接说明缺少哪些依据。"
-        "回答用简体中文，先给结论再分点说明，涉及文献时用 [序号] 标注来源。"
-        f"\n\n可用文献：\n{context}"
-    )
     history = [
         item for item in request.history[-6:]
         if isinstance(item, dict) and item.get("content")
     ]
+    # 文献类面板（scope=library）始终以文献为依据；通用面板只在用户明确提到文献时才带文献库
+    library_mode = request.scope == "library" or _wants_library_context(message, history)
+    if library_mode:
+        if request.doc_ids:
+            picked = [doc for doc in documents if doc.id in set(request.doc_ids)]
+        else:
+            picked = documents[:8]
+        context_lines = []
+        for index, doc in enumerate(picked, start=1):
+            abstract = (doc.abstract or "").strip().replace("\n", " ")
+            context_lines.append(
+                f"[{index}] {doc.title}（{doc.year or '年份未知'}，{doc.journal or '期刊未知'}）"
+                f" DOI: {doc.doi or '无'}；摘要：{abstract[:500] or '未收录'}"
+            )
+        context = "\n".join(context_lines) if context_lines else "（文献库暂无可引用文献）"
+        system = (
+            "你是纺织科研文献综述助手。只能依据用户文献库中给出的条目回答，"
+            "不得编造文献、作者、DOI、数据或结论；信息不足时直接说明缺少哪些依据。"
+            "回答用简体中文，先给结论再分点说明，涉及文献时用 [序号] 标注来源。"
+            f"\n\n可用文献：\n{context}"
+        )
+    else:
+        picked = []
+        system = (
+            "你是 Light，一个严谨的中文科研助手，可以回答通用问题，例如概念解释、文本润色、"
+            "头脑风暴与计划安排。回答用简体中文，先给结论再分点说明，语言简洁。"
+            "不得编造文献、作者、DOI、数据或结论；"
+            "若问题需要文献依据而当前没有可引用的文献，请直接说明需要用户提供文献或指定研究方向。"
+        )
     prompt = message
     if history:
         lines = [f"{'用户' if item.get('role') == 'user' else '助手'}：{item['content']}"
@@ -699,9 +739,22 @@ def list_projects() -> Dict[str, Any]:
 @app.post("/api/projects")
 def create_project(request: ProjectRequest) -> Dict[str, Any]:
     try:
-        return store.create_project(request.name, request.memory_mode)
+        return store.create_project(request.name, request.memory_mode, request.description)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.patch("/api/projects/{project_id}")
+def update_project(project_id: str, request: ProjectUpdateRequest) -> Dict[str, Any]:
+    """项目设置：改名、改简介、置顶或取消置顶。"""
+    try:
+        project = store.update_project(
+            project_id, name=request.name, description=request.description, pinned=request.pinned)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    return project
 
 
 @app.delete("/api/projects/{project_id}")

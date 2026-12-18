@@ -324,12 +324,77 @@ class ChatTest(LibraryTestBase):
             return FakeResult()
 
         with patch.object(ai, "chat", side_effect=fake_chat):
-            response = self.client.post("/api/ai/chat", json={"message": "水洗会影响导电性吗"})
+            response = self.client.post("/api/ai/chat", json={"message": "库内文献里水洗会影响导电性吗"})
         self.assertEqual(response.status_code, 200)
         self.assertIn("水洗 20 次", response.json()["reply"])
         self.assertIn("导电纱线水洗耐久性研究", captured["system"])
-        self.assertEqual(captured["prompt"], "水洗会影响导电性吗")
+        self.assertEqual(captured["prompt"], "库内文献里水洗会影响导电性吗")
+        self.assertEqual([doc["id"] for doc in response.json()["documents"]], ["d1"])
         self.assertEqual(store.count_events("ai_chat"), 1)
+
+    def test_general_question_uses_no_library_context(self) -> None:
+        store.save_paper(_make_document("d1", "导电纱线水洗耐久性研究", doi="10.1/abc"))
+
+        class FakeResult:
+            content = "API 是应用程序之间约定好的一套调用规则。"
+            model = "deepseek-flash"
+
+        captured = {}
+
+        def fake_chat(prompt: str, system: str, **_kwargs):
+            captured["prompt"] = prompt
+            captured["system"] = system
+            return FakeResult()
+
+        with patch.object(ai, "chat", side_effect=fake_chat):
+            response = self.client.post("/api/ai/chat", json={"message": "用生活例子讲讲什么是 API"})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("导电纱线水洗耐久性研究", captured["system"])
+        self.assertEqual(response.json()["documents"], [])
+        self.assertEqual(captured["prompt"], "用生活例子讲讲什么是 API")
+
+    def test_history_keyword_switches_to_library_context(self) -> None:
+        store.save_paper(_make_document("d1", "导电纱线水洗耐久性研究", doi="10.1/abc"))
+
+        class FakeResult:
+            content = "依据 [1]，继续说明。"
+            model = "deepseek-flash"
+
+        captured = {}
+
+        def fake_chat(prompt: str, system: str, **_kwargs):
+            captured["system"] = system
+            return FakeResult()
+
+        history = [{"role": "user", "content": "请综述库内文献的水洗耐久性"}]
+        with patch.object(ai, "chat", side_effect=fake_chat):
+            response = self.client.post("/api/ai/chat", json={
+                "message": "那它和织物基传感器相比呢", "history": history,
+            })
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("导电纱线水洗耐久性研究", captured["system"])
+        self.assertEqual([doc["id"] for doc in response.json()["documents"]], ["d1"])
+
+    def test_library_scope_always_uses_documents(self) -> None:
+        store.save_paper(_make_document("d1", "导电纱线水洗耐久性研究", doi="10.1/abc"))
+
+        class FakeResult:
+            content = "依据 [1] 继续回答。"
+            model = "deepseek-flash"
+
+        captured = {}
+
+        def fake_chat(prompt: str, system: str, **_kwargs):
+            captured["system"] = system
+            return FakeResult()
+
+        with patch.object(ai, "chat", side_effect=fake_chat):
+            response = self.client.post("/api/ai/chat", json={
+                "message": "继续讲讲", "scope": "library", "doc_ids": ["d1"],
+            })
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("导电纱线水洗耐久性研究", captured["system"])
+        self.assertEqual([doc["id"] for doc in response.json()["documents"]], ["d1"])
 
     def test_chat_reports_missing_config(self) -> None:
         def raise_config(*_args, **_kwargs):

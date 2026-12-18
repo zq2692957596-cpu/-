@@ -1,14 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
-  ArrowRight, ArrowUp, BookOpen, Check, ChevronLeft, ChevronRight, ExternalLink, FileUp,
-  FolderInput, Plus, RefreshCw, Search, X,
+  BookOpen, Check, ChevronLeft, ChevronRight, ExternalLink, FileUp,
+  FolderInput, Lock, Plus, RefreshCw, Search, Star, X,
 } from 'lucide-react'
 import { api } from '../services/api'
 import { useData } from '../hooks/useData'
 import ExploreIcon from '../components/home/ExploreIcon'
+import ChatPanel from '../components/chat/ChatPanel'
+import type { ChatSuggestion } from '../components/chat/ChatPanel'
 import { isImeEnter } from '../utils/ime'
+import {
+  appendMessage, getSession, patchMessage, setMessages, updateSession, useSessions,
+} from '../utils/chatSessions'
 import type { FeedItem, FeedResponse } from '../types'
 
 const DOI_PATTERN = /^\s*(?:doi:\s*)?10\.\d{4,9}\/\S+\s*$/i
@@ -16,12 +21,16 @@ const PAGE_SIZE = 6
 const BACKGROUND_REFRESH_DELAY = 10000
 const BACKGROUND_REFRESH_MAX = 3
 
-/** 欢迎引导页的快捷提问：点击后填入输入框并直接发送 */
-const QUICK_PROMPTS = [
-  '帮我做智能纺织品方向的文献综述',
-  '对比几篇电致发光纤维文献的技术路线',
-  '梳理该方向的研究空白',
-  '总结传感器课程建设思路',
+/**
+ * 首页空对话的快捷提问：每行一项，左对齐。
+ * 左边是类别（主题强调色），右边是具体示例（正文色）；
+ * 点击后示例进入输入框并聚焦，用户可继续编辑、补充原文再发送。
+ */
+const HOME_SUGGESTIONS: ChatSuggestion[] = [
+  { label: '解释概念', text: '用生活例子讲讲什么是 API' },
+  { label: '润色文字', text: '帮我把一段话改得更自然' },
+  { label: '头脑风暴', text: '帮我想三个社团活动创意' },
+  { label: '制定计划', text: '帮我安排一周的英语学习' },
 ]
 
 /** 工作模式的检索类型：DOI 走精确检索，研究主题与论文标题都走综合检索。 */
@@ -76,10 +85,17 @@ const buildPageTokens = (total: number, current: number): (number | '…')[] => 
 
 export default function Dashboard() {
   const { refresh } = useData()
+  // 带 :sessionId 的路由是「某一条对话」：历史从本地会话记录读，回复按会话 id 写回
+  const { sessionId = '' } = useParams()
+  const sessions = useSessions()
+  const activeSession = sessionId ? sessions.find(session => session.id === sessionId) : undefined
+  const sessionMode = Boolean(sessionId)
+  const sessionLocked = Boolean(activeSession?.locked)
   const [mode, setMode] = useState<'chat' | 'work'>('chat')
   const [question, setQuestion] = useState('')
-  const [chatDraft, setChatDraft] = useState('')
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([])
+  const [localMessages, setLocalMessages] = useState<ChatMessage[]>([])
+  // 会话模式直接读本地会话记录；首页的临时对话仍用页面内状态
+  const chatMessages: ChatMessage[] = sessionMode ? (activeSession?.messages ?? []) : localMessages
   const [chatBusy, setChatBusy] = useState(false)
   const [chatError, setChatError] = useState('')
   const [aiConfigured, setAiConfigured] = useState<boolean | null>(null)
@@ -138,6 +154,10 @@ export default function Dashboard() {
   const sendChat = async (text: string, historyOverride?: ChatMessage[]) => {
     const content = text.trim()
     if (!content || chatBusy) return
+    if (sessionLocked) {
+      setChatError('这条对话已锁定，解锁后才能继续聊天。')
+      return
+    }
     if (aiConfigured === false) {
       setChatError('请先配置 DeepSeek（DEEPSEEK_API_KEY）后再使用 AI 对话')
       return
@@ -147,32 +167,55 @@ export default function Dashboard() {
       .filter(item => !item.failed)
       .map(item => ({ role: item.role, content: item.content }))
     const id = `m${Date.now()}`
+    // 发起请求时就固定会话 id：等待期间即使切到别的对话，回复也写回原对话
+    const targetSessionId = sessionId
     setChatBusy(true); setChatError('')
-    setChatMessages(prev => [...prev, { id, role: 'user', content }])
-    setChatDraft('')
+    if (targetSessionId) {
+      appendMessage(targetSessionId, { id, role: 'user', content, createdAt: new Date().toISOString() })
+      const current = getSession(targetSessionId)
+      if (current && (!current.title || current.title === '新对话')) {
+        updateSession(targetSessionId, { title: content.slice(0, 30) })
+      }
+    } else {
+      setLocalMessages(prev => [...prev, { id, role: 'user', content }])
+    }
     try {
       // 只把本次上传成功的文献交给后端；后端返回的 documents 才是真正被引用的来源
       const docIds = uploads.map(row => row.documentId).filter((value): value is string => Boolean(value))
       const result = await api.aiChat(content, history, docIds)
-      setChatMessages(prev => [...prev, {
-        id: `${id}-a`, role: 'assistant', content: result.reply, documents: result.documents || [],
-      }])
+      if (targetSessionId) {
+        appendMessage(targetSessionId, {
+          id: `${id}-a`, role: 'assistant', content: result.reply,
+          documents: result.documents || [], createdAt: new Date().toISOString(),
+        })
+      } else {
+        setLocalMessages(prev => [...prev, {
+          id: `${id}-a`, role: 'assistant', content: result.reply, documents: result.documents || [],
+        }])
+      }
     } catch (exc) {
-      setChatMessages(prev => prev.map(item => (item.id === id ? { ...item, failed: true } : item)))
+      if (targetSessionId) patchMessage(targetSessionId, id, { failed: true })
+      else setLocalMessages(prev => prev.map(item => (item.id === id ? { ...item, failed: true } : item)))
       setChatError(exc instanceof Error ? exc.message : 'AI 对话失败')
     } finally { setChatBusy(false) }
   }
 
   const retryChat = (message: ChatMessage) => {
-    setChatMessages(prev => prev.filter(item => item.id !== message.id))
+    if (sessionId) {
+      const rest = (getSession(sessionId)?.messages ?? []).filter(item => item.id !== message.id)
+      setMessages(sessionId, rest)
+      void sendChat(message.content, rest)
+      return
+    }
+    setLocalMessages(prev => prev.filter(item => item.id !== message.id))
     void sendChat(message.content, chatMessages.filter(item => item.id !== message.id))
   }
 
-  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+  // 工作模式的检索框：Enter 检索、Shift+Enter 换行，中文输入法选词回车不触发检索
+  const onWorkKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey || isImeEnter(event)) return
     event.preventDefault()
-    if (mode === 'chat') void sendChat(chatDraft)
-    else submitSearch()
+    submitSearch()
   }
 
   // ＋ 菜单：点击外部、再次点击 ＋ 或按 Esc 关闭；菜单浮层不挤动布局
@@ -306,6 +349,14 @@ export default function Dashboard() {
     goToPage(value)
   }
 
+  /** 跳页按钮可用性：页码为空或不在可用范围内时禁用 */
+  const jumpValid = (() => {
+    const raw = jumpValue.trim()
+    if (!raw) return false
+    const value = Number(raw)
+    return Number.isInteger(value) && value >= 1 && value <= totalPages
+  })()
+
   const openSearch = () => {
     setSearchOpen(true)
     window.setTimeout(() => searchInputRef.current?.focus(), 0)
@@ -352,79 +403,85 @@ export default function Dashboard() {
     }
   }
 
-  const addToLibrary = async (item: FeedItem) => {
-    if (addedKeys[item.key]?.status === 'working' || item.in_library) return
+  /**
+   * 星形收藏键：未入库的动态先复用既有导入逻辑入库，再打上收藏标记；
+   * 已入库的直接切换收藏标记。取消收藏只解除标记，文献仍留在文献库。
+   */
+  const toggleFeedStar = async (item: FeedItem) => {
+    if (addedKeys[item.key]?.status === 'working') return
     setAddedKeys(current => ({ ...current, [item.key]: { status: 'working' } }))
     try {
-      const result = await api.importPapers([toSearchResult(item)], true)
-      const outcome = (result.results || [])[0] || {}
-      const docId = outcome.document?.id || outcome.duplicate_of?.id || ''
+      let docId = item.doc_id
+      if (!docId) {
+        const result = await api.importPapers([toSearchResult(item)], true)
+        const outcome = (result.results || [])[0] || {}
+        docId = outcome.document?.id || outcome.duplicate_of?.id || ''
+        if (!docId) throw new Error('入库失败，无法收藏')
+      }
+      const next = !item.starred
+      await api.starPapers([docId], next)
+      // 本地先更新星标，刷新后由接口返回的 starred 兜底
+      setFeed(current => current ? {
+        ...current,
+        items: current.items.map(it => (it.key === item.key
+          ? { ...it, starred: next, in_library: true, doc_id: docId } : it)),
+      } : current)
       setAddedKeys(current => ({ ...current, [item.key]: { status: 'in', docId } }))
       await refresh()
     } catch (exc) {
-      setAddedKeys(current => ({
-        ...current,
-        [item.key]: { status: 'error' },
-      }))
-      setUploadError(`「${item.title.slice(0, 30)}…」入库失败：${exc instanceof Error ? exc.message : '请重试'}`)
+      setAddedKeys(current => ({ ...current, [item.key]: { status: 'error' } }))
+      setUploadError(`「${item.title.slice(0, 30)}…」收藏失败：${exc instanceof Error ? exc.message : '请重试'}`)
     }
   }
 
   const chatReady = aiConfigured !== false
-  const failedMessage = chatMessages.find(item => item.failed)
   // 没有任何消息时渲染欢迎引导页；一旦产生消息就切回常规对话消息流
   const chatHasMessages = chatMessages.length > 0 || chatBusy
 
-  // 提问框：对话模式固定在页面底部常驻，工作模式仍留在标题下方
-  const askForm = (
-    <form className={`home-ask${mode === 'chat' ? ' is-chat' : ''}`} onSubmit={event => {
-      event.preventDefault()
-      if (mode === 'chat') void sendChat(chatDraft)
-      else submitSearch()
-    }}>
+  // 「＋」附件入口：对话模式与工作模式共用同一个浮层菜单
+  const attachmentMenu = (
+    <div className="home-plus" ref={plusRef}>
+      <input ref={fileRef} type="file" accept=".pdf,application/pdf" multiple style={{ display: 'none' }}
+        onChange={event => {
+          const files = Array.from(event.target.files || [])
+          event.target.value = ''
+          setMenuOpen(false)
+          void handleFiles(files)
+        }} />
+      <button type="button" className="home-plus-btn" aria-label="添加附件" aria-haspopup="menu"
+        aria-expanded={menuOpen} title="添加附件"
+        onClick={() => setMenuOpen(value => !value)}>
+        <Plus size={16} />
+      </button>
+      {menuOpen && <div className="home-plus-menu" role="menu" aria-label="添加附件菜单"
+        onKeyDown={event => { if (event.key === 'Escape') { setMenuOpen(false); plusRef.current?.querySelector('button')?.focus() } }}>
+        <button type="button" role="menuitem" disabled={uploading} onClick={() => fileRef.current?.click()}>
+          <FileUp size={15} /> {uploading ? '正在导入…' : '添加文件'}
+        </button>
+        <button type="button" role="menuitem" disabled title="暂未开放">
+          <FolderInput size={15} /> 选择项目工作
+          <span className="small muted">暂未开放</span>
+        </button>
+      </div>}
+    </div>
+  )
+
+  // 工作模式的检索框：留在标题下方，与对话模式的输入框互不影响
+  const workForm = (
+    <form className="home-ask" onSubmit={event => { event.preventDefault(); submitSearch() }}>
       <textarea rows={3}
-        aria-label={mode === 'chat' ? '问问 Light' : '研究主题、论文标题或 DOI'}
-        placeholder={mode === 'chat'
-          ? (chatReady ? '输入你的文献问题，或者点击上方示例提问。' : '请先配置 DeepSeek')
-          : '输入研究主题、论文标题或 DOI，例如：织物基柔性应变传感器的耐洗性'}
-        value={mode === 'chat' ? chatDraft : question}
-        onChange={event => mode === 'chat' ? setChatDraft(event.target.value) : setQuestion(event.target.value)}
-        onKeyDown={onKeyDown} />
+        aria-label="研究主题、论文标题或 DOI"
+        placeholder="输入研究主题、论文标题或 DOI，例如：织物基柔性应变传感器的耐洗性"
+        value={question}
+        onChange={event => setQuestion(event.target.value)}
+        onKeyDown={onWorkKeyDown} />
       <div className="home-tools">
-        <div className="home-plus" ref={plusRef}>
-          <input ref={fileRef} type="file" accept=".pdf,application/pdf" multiple style={{ display: 'none' }}
-            onChange={event => {
-              const files = Array.from(event.target.files || [])
-              event.target.value = ''
-              setMenuOpen(false)
-              void handleFiles(files)
-            }} />
-          <button type="button" className="home-plus-btn" aria-label="添加附件" aria-haspopup="menu"
-            aria-expanded={menuOpen} title="添加附件"
-            onClick={() => setMenuOpen(value => !value)}>
-            <Plus size={16} />
-          </button>
-          {menuOpen && <div className="home-plus-menu" role="menu" aria-label="添加附件菜单"
-            onKeyDown={event => { if (event.key === 'Escape') { setMenuOpen(false); plusRef.current?.querySelector('button')?.focus() } }}>
-            <button type="button" role="menuitem" disabled={uploading} onClick={() => fileRef.current?.click()}>
-              <FileUp size={15} /> {uploading ? '正在导入…' : '添加文件'}
-            </button>
-            <button type="button" role="menuitem" disabled title="暂未开放">
-              <FolderInput size={15} /> 选择项目工作
-              <span className="small muted">暂未开放</span>
-            </button>
-          </div>}
-        </div>
+        {attachmentMenu}
         <span className="spacer" />
-        {mode === 'chat'
-          ? <button type="submit" className="home-search-btn" aria-label="发送" title="发送"
-            disabled={!chatDraft.trim() || chatBusy || !chatReady}>
-            <ArrowUp size={17} />
-          </button>
-          : <button type="submit" className="home-search-btn" aria-label="检索文献" title="检索文献"
-            disabled={!question.trim() || submitting}>
-            <Search size={17} />
-          </button>}
+        <button type="submit" className="home-search-btn" aria-label="检索文献" title="检索文献"
+          disabled={!question.trim() || submitting}>
+          <Search size={17} />
+        </button>
       </div>
     </form>
   )
@@ -432,55 +489,21 @@ export default function Dashboard() {
   // 顶部：对话模式把「问问 Light」主标题放在模式切换上方，工作模式保留「探索未知」
   const headBlock = (
     <div className="home-head">
-      {mode === 'chat'
-        ? <h1 className="home-title home-chat-title">问问 Light</h1>
-        : <h1 className="home-title work-title"><ExploreIcon size={44} />探索未知</h1>}
-      <div className="mode-switch" role="tablist" aria-label="首页模式">
+      {sessionMode
+        ? <h1 className="home-title home-chat-title is-session" title={activeSession?.title}>
+          {sessionLocked && <Lock size={20} aria-hidden />}
+          {activeSession?.title || '对话'}
+        </h1>
+        : mode === 'chat'
+          ? <h1 className="home-title home-chat-title">问问 Light</h1>
+          : <h1 className="home-title work-title"><ExploreIcon size={44} />探索未知</h1>}
+      {!sessionMode && <div className="mode-switch" role="tablist" aria-label="首页模式">
         <button type="button" role="tab" aria-selected={mode === 'chat'}
           className={mode === 'chat' ? 'active' : ''} onClick={() => setMode('chat')}>对话</button>
         <button type="button" role="tab" aria-selected={mode === 'work'}
           className={mode === 'work' ? 'active' : ''} onClick={() => setMode('work')}>工作</button>
-      </div>
-    </div>
-  )
-
-  // 对话区：没有消息时是欢迎引导页，有消息后是常规消息流；来源只跟在真实回复下方
-  const chatRegion = (
-    <section className={`home-chat-region${chatHasMessages ? '' : ' is-welcome'}`} aria-label="对话区">
-      {chatHasMessages
-        ? <div className="home-chat-panel">
-            <div className="home-chat-log">
-              {chatMessages.map(message => <div key={message.id}>
-                <div className={`home-chat-msg ${message.role}${message.failed ? ' failed' : ''}`}>{message.content}</div>
-                {message.documents && message.documents.length > 0 && <div className="home-chat-sources">
-                  <span className="small muted">来源：</span>
-                  {message.documents.map(doc => <Link className="home-chat-source" key={doc.id}
-                    to={`/papers/manage?doc=${doc.id}`} title={doc.title}>{doc.label} {doc.title}</Link>)}
-                </div>}
-              </div>)}
-              {chatBusy && <div className="home-chat-msg pending">正在查阅文献…</div>}
-            </div>
-          </div>
-        : <div className="home-welcome">
-            <p className="home-welcome-sub">纺织科研文献综述助手</p>
-            <p className="home-welcome-desc">基于你上传的文献库，输出带出处标注的文献归纳、对比与综述。</p>
-            <p className="home-welcome-note">仅依据库内已有文献作答，不编造文献、数据、DOI。</p>
-            <div className="home-quick">
-              {QUICK_PROMPTS.map(text => <button key={text} type="button" className="home-quick-chip"
-                disabled={!chatReady || chatBusy}
-                onClick={() => { setChatDraft(text); void sendChat(text) }}>
-                <span>{text}</span><ArrowRight size={15} />
-              </button>)}
-            </div>
-          </div>}
-      {chatError && <div className="panel notice" style={{ marginTop: 10 }}>
-        <p className="small" style={{ margin: '0 0 6px' }}>{chatError}</p>
-        {failedMessage && <button type="button" onClick={() => retryChat(failedMessage)}>重试</button>}
       </div>}
-      {!chatReady && <p className="home-chat-note">
-        请先配置 DeepSeek（DEEPSEEK_API_KEY）后使用对话；文献检索与文献库功能不受影响。
-      </p>}
-    </section>
+    </div>
   )
 
   // 上传结果：对话模式贴在输入条上方，工作模式留在提问框下方
@@ -501,17 +524,50 @@ export default function Dashboard() {
     </div>}
   </div> : null
 
+  // 对话区：没有消息时是欢迎引导，有消息后是消息流；来源只跟在对应回复下方
+  const chatRegion = (
+    <section className={`home-chat-region${chatHasMessages ? '' : ' is-welcome'}`} aria-label="对话区">
+      {sessionMode && !activeSession && <div className="panel notice" role="alert">
+        <p className="small" style={{ margin: '0 0 6px' }}>找不到这条对话，它可能已被删除。</p>
+        <Link to="/">回到首页</Link>
+      </div>}
+      {sessionLocked && <div className="panel notice" role="status">
+        <p className="small" style={{ margin: 0 }}>
+          这条对话已锁定：可以阅读，解锁后才能继续聊天、修改或删除。可在侧栏的对话菜单里解锁。
+        </p>
+      </div>}
+      {sessionMode && !activeSession
+        ? null
+        : <ChatPanel
+          messages={chatMessages}
+          busy={chatBusy}
+          error={chatError}
+          onSend={text => void sendChat(text)}
+          onRetry={retryChat}
+          suggestions={HOME_SUGGESTIONS}
+          suggestionAction="fill"
+          placeholder={sessionLocked
+            ? '这条对话已锁定，解锁后可继续聊天。'
+            : chatReady ? '输入你的问题，或者点击上方示例提问。' : '请先配置 DeepSeek'}
+          disabled={sessionLocked || !chatReady}
+          aboveComposer={uploadStatus}
+          composerExtra={attachmentMenu}
+        />}
+      {!chatReady && <p className="home-chat-note">
+        请先配置 DeepSeek（DEEPSEEK_API_KEY）后使用对话；文献检索与文献库功能不受影响。
+      </p>}
+    </section>
+  )
+
   return <div className={`home${mode === 'chat' ? ' is-chat' : ''}`}>
     {mode === 'chat'
       ? <div className="home-chat-screen">
           {headBlock}
           {chatRegion}
-          {uploadStatus}
-          {askForm}
         </div>
-      : <>{headBlock}{askForm}{uploadStatus}</>}
+      : <>{headBlock}{workForm}{uploadStatus}</>}
 
-    <section className="home-feed" aria-label="纺织研究动态">
+    {!sessionMode && <section className="home-feed" aria-label="纺织研究动态">
       <div className="feed-head">
         <h2 ref={feedTitleRef}>纺织研究动态</h2>
         <span className="spacer" />
@@ -556,8 +612,8 @@ export default function Dashboard() {
           : <>
             <div className="feed-grid">
               {pageItems.map(item => {
-                const added = addedKeys[item.key]?.status === 'in' || item.in_library
                 const working = addedKeys[item.key]?.status === 'working'
+                const starred = Boolean(item.starred)
                 // 紧凑题录：只保留标题与来源/时间，图文与摘要放在详情抽屉里
                 return <article className="feed-card is-compact" key={item.key}>
                   <h3 className="feed-title" title={item.title}>{item.title}</h3>
@@ -569,16 +625,16 @@ export default function Dashboard() {
                     <button type="button" className="icon-btn feed-action"
                       data-tip="查看详情" aria-label={`查看《${item.title}》详情`} title="查看详情"
                       onClick={() => openDetail(item)}><BookOpen size={15} /></button>
-                    {added
-                      ? <span className="icon-btn feed-action is-added" data-tip="已在文献库"
-                        aria-label="已在文献库" title="已在文献库"><Check size={15} /></span>
-                      : <button type="button" className="icon-btn feed-action" disabled={working}
-                        data-tip={working ? '正在入库' : '加入文献库'}
-                        aria-label={`把《${item.title}》加入文献库`}
-                        title={item.doi ? `加入文献库 · DOI：${item.doi}` : '加入文献库（按标题去重）'}
-                        onClick={() => void addToLibrary(item)}>
-                        {working ? <RefreshCw size={15} className="spinning" /> : <Plus size={15} />}
-                      </button>}
+                    <button type="button" className={`icon-btn feed-action${starred ? ' is-starred' : ''}`}
+                      disabled={working}
+                      data-tip={working ? '正在收藏' : starred ? '取消收藏' : '收藏'}
+                      aria-label={working ? '正在收藏' : starred ? `取消收藏《${item.title}》` : `收藏《${item.title}》`}
+                      title={working ? '正在收藏' : starred ? '取消收藏（只解除收藏标记）' : '收藏这篇文献'}
+                      onClick={() => void toggleFeedStar(item)}>
+                      {working
+                        ? <RefreshCw size={15} className="spinning" />
+                        : <Star size={15} fill={starred ? 'var(--rose)' : 'none'} />}
+                    </button>
                   </div>
                 </article>
               })}
@@ -601,12 +657,16 @@ export default function Dashboard() {
                   onChange={event => { setJumpValue(event.target.value); setJumpError('') }}
                   onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); confirmJump() } }} />
                 页
-                <button type="button" onClick={() => confirmJump()}>确认</button>
+                <button type="button" className="feed-jump-go" data-tip="跳转到指定页"
+                  aria-label="跳转到指定页" title="跳转到指定页" disabled={!jumpValid}
+                  onClick={() => confirmJump()}>
+                  <Check size={16} />
+                </button>
               </span>
             </div>}
             {jumpError && <p className="feed-pager-error" role="alert">{jumpError}</p>}
           </>)}
-    </section>
+    </section>}
 
     {detail && <div className="feed-detail-mask" role="dialog" aria-modal="true"
       aria-label={`《${detail.title}》文献详情`} onClick={closeDetail}>

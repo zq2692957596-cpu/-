@@ -1,15 +1,15 @@
 import { Link, useNavigate } from 'react-router-dom'
-import { analysisAction, analysisHref, nextRunId } from '../utils/analysisActions'
+import { analysisAction, analysisHref } from '../utils/analysisActions'
 import type { AnalysisActionKey } from '../utils/analysisActions'
 
 /** 三个分析入口按钮：只显示图标，悬停显示名称与将要执行的动作。
  *
  * 图标、文案、跳转目标都来自 utils/analysisActions 的同一份定义，
- * 点击时额外带上唯一的 run 编号，目标页据此自动执行一次对应操作
- * （文献解读 → 开始精读；对比所选 → 生成对比；研究空白分析 → 提取研究空白）。
+ * 点击时把勾选的文献带进目标页；目标页只带入文献，不自动运行分析，
+ * 要等用户在目标页点「开始解读 / 开始对比 / 提取线索」才执行。
  */
 export function AnalysisActionButton({ action, docIds = [], disabled = false,
-  disabledTip = '', variant = '' }: {
+  disabledTip = '', variant = '', onBeforeNavigate }: {
   action: AnalysisActionKey
   docIds?: string[]
   disabled?: boolean
@@ -17,6 +17,8 @@ export function AnalysisActionButton({ action, docIds = [], disabled = false,
   disabledTip?: string
   /** 附加样式：compact 为紧凑尺寸 */
   variant?: string
+  /** 跳转前执行：来源页在这里保存勾选、筛选与滚动位置，返回时恢复 */
+  onBeforeNavigate?: () => void
 }) {
   const navigate = useNavigate()
   const meta = analysisAction(action)
@@ -34,9 +36,9 @@ export function AnalysisActionButton({ action, docIds = [], disabled = false,
   return <Link className={classes} to={analysisHref(action, docIds)} aria-label={meta.label}
     data-tip={tip} title={tip}
     onClick={event => {
-      // 阻止默认跳转，改带 run 编号导航：目标页据此自动执行一次对应操作
       event.preventDefault()
-      navigate(analysisHref(action, docIds, nextRunId()))
+      onBeforeNavigate?.()
+      navigate(analysisHref(action, docIds))
     }}>
     <Icon size={15} aria-hidden />
   </Link>

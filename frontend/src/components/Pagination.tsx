@@ -5,10 +5,12 @@ import { ChevronLeft, ChevronRight, CornerDownLeft } from 'lucide-react'
  * 通用分页组件：圆角页码按钮、页码过多时省略中间页、右侧跳页输入框与确认图标。
  * 全站各模块共用一套分页逻辑与样式，页码由父组件持有，切换页码后由父组件重新取数。
  */
-export default function Pagination({ page, pageCount, onChange }: {
+export default function Pagination({ page, pageCount, onChange, strict = false }: {
   page: number
   pageCount: number
   onChange: (page: number) => void
+  /** 严格模式：超出范围的页码不提交，留在当前页 */
+  strict?: boolean
 }) {
   const [jump, setJump] = useState('')
 
@@ -19,6 +21,7 @@ export default function Pagination({ page, pageCount, onChange }: {
   const submit = () => {
     const target = Number(jump)
     if (!Number.isFinite(target) || target < 1) return
+    if (strict && target > pageCount) return
     onChange(Math.min(pageCount, Math.max(1, Math.round(target))))
   }
 

@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, LogOut, PanelLeftClose, Search } from 'lucide-react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { accountMenu, groups, home, HomeIcon, topLinks } from './navigation'
+import { accountMenu, dashboard, groups, home, HomeIcon, topLinks } from './navigation'
 import ProjectSection from './ProjectSection'
+import RecentSection from './RecentSection'
 import { clearCurrentUser, displayNameOf, initialsOf, useCurrentUser } from '../../utils/currentUser'
+import { sessionIdFromPath } from '../../utils/chatSessions'
 
 export default function Sidebar({ collapsed, expand, collapse, onSearch }: {
   collapsed: boolean
@@ -16,10 +18,22 @@ export default function Sidebar({ collapsed, expand, collapse, onSearch }: {
   const current = groups.find(group => group.pages.some(page => page.path === pathname))?.label
   const [opened, setOpened] = useState<string[]>(() => current ? [current] : [])
   const [accountOpen, setAccountOpen] = useState(false)
+  const [notice, setNotice] = useState('')
   const accountRef = useRef<HTMLDivElement>(null)
   const user = useCurrentUser()
   const accountName = displayNameOf(user)
   const accountInitials = initialsOf(user, accountName)
+  // 当前打开的对话：用于在「项目」「最近」里高亮同一条记录
+  const currentSessionId = sessionIdFromPath(pathname)
+
+  const notify = useCallback((message: string) => setNotice(message), [])
+
+  // 提示语自动消失，避免长期占住侧栏
+  useEffect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => setNotice(''), 4500)
+    return () => window.clearTimeout(timer)
+  }, [notice])
 
   useEffect(() => {
     if (current) setOpened(open => open.includes(current) ? open : [...open, current])
@@ -87,10 +101,18 @@ export default function Sidebar({ collapsed, expand, collapse, onSearch }: {
           </div>}
         </div>
       })}
+      {/* 数据看板：个人附属功能，在侧栏可见，「项目」「最近」紧随其后 */}
+      <NavLink to={dashboard.path} end title={dashboard.label} aria-label={dashboard.label}
+        className="workspace-menu">
+        <dashboard.icon size={17} /><span className="label">{dashboard.label}</span>
+      </NavLink>
     </nav>
 
-    {/* 项目模块：位于一级导航下方，收起时只占一行 */}
-    <ProjectSection />
+    {/* 项目与最近：两块可折叠区块，共享同一份对话记录 */}
+    <ProjectSection notify={notify} currentSessionId={currentSessionId} />
+    <RecentSection notify={notify} currentSessionId={currentSessionId} />
+
+    {notice && <p className="sidebar-notice" role="status">{notice}</p>}
 
     {/* 个人账号入口固定在侧栏底部：收起态是头像 + 姓名 + 会员标识的平铺一行，点击向上弹出菜单 */}
     <div className="account-menu" ref={accountRef}>

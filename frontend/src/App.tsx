@@ -5,6 +5,7 @@ import Clustering from './pages/Clustering'
 import Graph from './pages/Graph'
 import Trends from './pages/Trends'
 import { LiteratureAnalysis, PdfAnalysis } from './pages/ResearchWorkspace'
+import InterpretWorkspace from './pages/InterpretWorkspace'
 import { KnowledgeEditor, MaterialExport } from './pages/KnowledgeLibrary'
 import Gaps from './pages/Gaps'
 import Review from './pages/Review'
@@ -21,12 +22,15 @@ export default function App() {
   return <Routes>
     <Route element={<AppShell />}>
       <Route path="/" element={<Dashboard />} />
+      {/* 单条对话：从侧栏「项目」「最近」打开，历史从本地会话记录读取 */}
+      <Route path="/chat/:sessionId" element={<Dashboard />} />
       <Route path="/papers" element={<LiteratureImport />} />
       <Route path="/papers/manage" element={<LiteratureManage />} />
       <Route path="/papers/dashboard" element={<DataBoard />} />
       <Route path="/clustering" element={<Clustering />} />
       <Route path="/graph" element={<Graph />} />
       <Route path="/trends" element={<Trends />} />
+      <Route path="/analysis/interpret" element={<InterpretWorkspace />} />
       <Route path="/analysis/pdf" element={<PdfAnalysis />} />
       <Route path="/analysis/compare" element={<LiteratureAnalysis />} />
       <Route path="/gaps" element={<Gaps />} />

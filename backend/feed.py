@@ -259,6 +259,8 @@ def _with_library_status(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             "image_license": str(item.get("image_license") or meta.get("image_license") or ""),
             "in_library": bool(document),
             "doc_id": document.id if document else "",
+            # 收藏状态与收藏夹、我的文献共享同一标记：首页星标据此显示实心或空心
+            "starred": bool(document.starred) if document else False,
         })
     return enriched
 

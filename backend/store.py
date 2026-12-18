@@ -101,6 +101,12 @@ EXTRA_COLUMNS: Dict[str, str] = {
 
 JSON_COLUMNS = ("authors", "keywords", "missing_fields")
 
+# 项目扩展列：置顶标记与项目简介，增量加列不影响历史数据
+PROJECT_EXTRA_COLUMNS: Dict[str, str] = {
+    "pinned": "INTEGER DEFAULT 0",
+    "description": "TEXT DEFAULT ''",
+}
+
 
 def now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
@@ -157,6 +163,11 @@ def _migrate(connection: sqlite3.Connection) -> None:
     group_columns = {row["name"] for row in connection.execute("PRAGMA table_info(groups)")}
     if "rule" not in group_columns:
         connection.execute("ALTER TABLE groups ADD COLUMN rule TEXT DEFAULT ''")
+    # 项目扩展列：置顶与简介，增量加列，不改动原有列与 id
+    project_columns = {row["name"] for row in connection.execute("PRAGMA table_info(projects)")}
+    for name, column_type in PROJECT_EXTRA_COLUMNS.items():
+        if name not in project_columns:
+            connection.execute(f"ALTER TABLE projects ADD COLUMN {name} {column_type}")
 
 
 def init() -> None:
@@ -950,10 +961,11 @@ PROJECT_MEMORY_MODES = ("default", "project_only")
 
 
 def list_projects() -> List[Dict[str, Any]]:
-    """项目列表，按创建时间倒序。"""
+    """项目列表：置顶优先，其余按创建时间倒序。"""
     with connect() as connection:
         rows = connection.execute(
-            "SELECT id, name, memory_mode, created_at FROM projects ORDER BY created_at DESC, id DESC"
+            "SELECT id, name, memory_mode, created_at, pinned, description "
+            "FROM projects ORDER BY pinned DESC, created_at DESC, id DESC"
         ).fetchall()
     return [
         {
@@ -961,12 +973,15 @@ def list_projects() -> List[Dict[str, Any]]:
             "name": row["name"],
             "memory_mode": row["memory_mode"] or "default",
             "created_at": row["created_at"] or "",
+            "pinned": bool(row["pinned"]),
+            "description": row["description"] or "",
         }
         for row in rows
     ]
 
 
-def create_project(name: str, memory_mode: str = "default") -> Dict[str, Any]:
+def create_project(name: str, memory_mode: str = "default",
+                   description: str = "") -> Dict[str, Any]:
     """新建项目；记忆模式只接受 default（默认记忆）与 project_only（仅限项目的记忆）。"""
     name = (name or "").strip()
     if not name:
@@ -976,12 +991,61 @@ def create_project(name: str, memory_mode: str = "default") -> Dict[str, Any]:
         raise ValueError(f"未知的记忆模式：{memory_mode}")
     project_id = f"p_{uuid4().hex[:10]}"
     stamp = now_iso()
+    intro = (description or "").strip()
     with connect() as connection:
         connection.execute(
-            "INSERT INTO projects (id, name, memory_mode, created_at) VALUES (?,?,?,?)",
-            (project_id, name, mode, stamp),
+            "INSERT INTO projects (id, name, memory_mode, created_at, description) "
+            "VALUES (?,?,?,?,?)",
+            (project_id, name, mode, stamp, intro),
         )
-    return {"id": project_id, "name": name, "memory_mode": mode, "created_at": stamp}
+    return {"id": project_id, "name": name, "memory_mode": mode,
+            "created_at": stamp, "pinned": False, "description": intro}
+
+
+def update_project(project_id: str, *, name: Optional[str] = None,
+                   description: Optional[str] = None,
+                   pinned: Optional[bool] = None) -> Optional[Dict[str, Any]]:
+    """更新项目名称、简介或置顶状态；未提供的字段保持原值。"""
+    fields: Dict[str, Any] = {}
+    if name is not None:
+        trimmed = name.strip()
+        if not trimmed:
+            raise ValueError("项目名称不能为空")
+        fields["name"] = trimmed
+    if description is not None:
+        fields["description"] = description.strip()
+    if pinned is not None:
+        fields["pinned"] = 1 if pinned else 0
+    if not fields:
+        return get_project(project_id)
+    assignments = ", ".join(f"{key}=?" for key in fields)
+    with connect() as connection:
+        cursor = connection.execute(
+            f"UPDATE projects SET {assignments} WHERE id=?",
+            (*fields.values(), project_id),
+        )
+        if cursor.rowcount == 0:
+            return None
+    return get_project(project_id)
+
+
+def get_project(project_id: str) -> Optional[Dict[str, Any]]:
+    """读取单个项目；不存在时返回 None。"""
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT id, name, memory_mode, created_at, pinned, description "
+            "FROM projects WHERE id=?", (project_id,)
+        ).fetchone()
+    if not row:
+        return None
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "memory_mode": row["memory_mode"] or "default",
+        "created_at": row["created_at"] or "",
+        "pinned": bool(row["pinned"]),
+        "description": row["description"] or "",
+    }
 
 
 def delete_project(project_id: str) -> bool:

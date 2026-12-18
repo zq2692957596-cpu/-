@@ -112,9 +112,22 @@ Push-Location $wt; py k04_local_app.py; Pop-Location     # http://127.0.0.1:5187
 
 ## 首页（`/`）
 
-- 组件 `frontend/src/pages/Dashboard.tsx`：对话式研究台（「有什么我能帮你的吗？」+ 对话/工作双标签 + 纺织研究动态流），右侧为「研究空间」导航区。
+- 组件 `frontend/src/pages/Dashboard.tsx`：对话式研究台（「问问 Light」主标题 + 对话/工作双标签 + 快捷提问 + 纺织研究动态流），右侧为「研究空间」导航区。
+- 首页对话纵向顺序固定为：主标题「问问 Light」→ 对话/工作切换 → 副标题与一句描述 → 边界提示 → 快捷提问（单列带箭头）→ 聊天输入框 → 纺织研究动态。输入框在流内排布、不使用固定底栏，避免遮挡下方动态模块。
+- 聊天区底色只用 `color-mix` 从现有 token 混合（会话区 `var(--bg-sub)` + `var(--grape)`，AI 回复框 `var(--rose)` + `var(--paper)`），不新增色值；所有页面共用 `frontend/src/styles/tokens.css`。
+- 有历史消息时欢迎引导页隐藏、渲染常规消息流，消息区内部滚动（`max-height: min(56vh, 520px)`），输入框位置不动；来源标签只跟在后端实际引用的文献下方。
 - 检索与上传能力收在文献库「文献导入」页（`/papers`）：在线检索（主题/DOI）、PDF 批量上传、AI 扩词与检索词提示。
 - 首页问答调用 `/api/ai/chat`，只依据库内文献回答，不编造引用。
+
+## 文献知识图谱（`backend/analysis/knowledge_graph_service.py`）
+
+- 只读能力：统计文献库中 PDF 解析逐页原文、AI 精读条目与题录摘要里的高频术语，不写数据库、不调用大模型、不发网络请求。
+- 术语归一：内置纺织中英同义词典（`GLOSSARY`），同义词折叠为同一术语；不足时用英文普通词兜底，只做单复数归一，不翻译、不推断。
+- 共现：在同一句或同一段（≤600 字符）内、且同属该篇高频词的两个术语配对；阈值 1–10，每个词最多保留 4 条较强共现边。
+- 接口：`POST /api/analysis/knowledge-graph`，入参 `doc_ids`（1–10 篇）、`top_n`（5–20）、`min_cooccurrence`（1–10）、`source_mode`（`auto`/`pdf`/`extracted`）。
+- 前端组件 `frontend/src/components/analysis/LiteratureGraph.tsx`：Canvas 力导向图 + 右侧详情栏，支持文献筛选、选点、拖动、平移、缩放、重置、共现连线开关、查看各篇词频与页码、导出 HTML/CSV/JSON。配色与字体全部读全站 CSS 变量，随配色方案切换。
+- 接入位置：文献解读 `/analysis/pdf` 与文献对比 `/analysis/compare` 的「知识图谱」标签页。
+- 界面文案固定提示：词频只反映文本出现情况，连线仅表示归属或共现，不代表因果或已验证科研结论。
 
 ## 导航（定稿，`frontend/src/components/layout/navigation.ts`）
 

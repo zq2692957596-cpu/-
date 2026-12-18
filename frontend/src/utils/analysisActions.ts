@@ -1,10 +1,11 @@
-/** 三个分析入口的统一定义：文案、图标、目标页与自动触发参数。
+/**
+ * 三个分析入口的统一定义：文案、图标与目标页。
  *
- * 按钮文案、跳转目标与目标页的自动执行都引用这一份定义，
+ * 按钮文案、跳转目标都引用这一份定义，
  * 保证「文献解读 / 对比所选 / 研究空白分析」三者一一对应，不会出现文案与行为不一致。
  *
- * 跳转地址统一带 run 编号：目标页据此自动执行一次对应操作；
- * run 值每次点击都不同，重复点击同一入口也能重新触发。
+ * 跳转地址只带文献 id：目标页带入这批文献后不自动运行，
+ * 要等用户点「开始解读 / 开始对比 / 提取线索」才执行。
  */
 import { BookOpen, ChartColumn, Puzzle } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -18,28 +19,28 @@ export type AnalysisAction = {
   path: string
   /** 按钮图标 */
   icon: LucideIcon
-  /** 自动触发后的行为说明，鼠标悬停可见 */
+  /** 按钮的悬停说明 */
   hint: string
 }
 
 export const ANALYSIS_ACTIONS: Record<AnalysisActionKey, AnalysisAction> = {
   interpret: {
     label: '文献解读',
-    path: '/analysis/pdf',
+    path: '/analysis/interpret',
     icon: BookOpen,
-    hint: '自动开始解读：需把 PDF 全文发送至 DeepSeek',
+    hint: '带入所选文献，在解读页点「开始解读」',
   },
   compare: {
     label: '对比所选',
     path: '/analysis/compare',
     icon: ChartColumn,
-    hint: '自动生成所选文献的对比结果',
+    hint: '带入所选文献，在对比页点「开始对比」',
   },
   gaps: {
     label: '研究空白分析',
     path: '/gaps',
     icon: Puzzle,
-    hint: '自动按所选文献提取研究空白',
+    hint: '带入所选文献，在空白页点「提取线索」',
   },
 }
 
@@ -47,18 +48,9 @@ export function analysisAction(key: AnalysisActionKey): AnalysisAction {
   return ANALYSIS_ACTIONS[key]
 }
 
-/** 生成带文献 id 与自动触发编号的跳转地址；不传 run 时只带文献预选。 */
-export function analysisHref(key: AnalysisActionKey, docIds: string[], run?: string): string {
+/** 生成带文献 id 的跳转地址；只带文献，不自动运行分析。 */
+export function analysisHref(key: AnalysisActionKey, docIds: string[]): string {
   const params = new URLSearchParams(docIds.map(id => ['doc', id]))
-  if (run) params.set('run', run)
   const query = params.toString()
   return query ? `${ANALYSIS_ACTIONS[key].path}?${query}` : ANALYSIS_ACTIONS[key].path
-}
-
-let runSeq = 0
-
-/** 每次点击生成一个唯一编号：目标页按编号判断「这一次需要自动执行」。 */
-export function nextRunId(): string {
-  runSeq += 1
-  return `${Date.now().toString(36)}-${runSeq}`
 }

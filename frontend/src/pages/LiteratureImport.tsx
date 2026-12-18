@@ -1,18 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import {
-  ArrowUpDown, BookOpenText, Download, FilePlus2, FileText, FolderPlus, Image as ImageIcon,
-  LayoutGrid, LayoutList, Mic, Plus, RotateCcw, Search, Sparkles, Star, StarOff, Trash2, Wand2, X,
+  ArrowUpDown, BookOpenText, Download, FilePlus2, FileText, FileUp, FolderOpen, FolderPlus,
+  Image as ImageIcon, LayoutGrid, LayoutList, Mic, Plus, RefreshCw, RotateCcw, Search, Sparkles,
+  Star, StarOff, Trash2, Wand2, WandSparkles, X,
 } from 'lucide-react'
 import { api } from '../services/api'
 import { AnalysisActionButton } from '../components/AnalysisActionButton'
+import ChatPanel from '../components/chat/ChatPanel'
+import type { ChatSuggestion } from '../components/chat/ChatPanel'
+import { useChatThread } from '../components/chat/useChatThread'
 import ImportSuccessToast, { type ImportBatch } from '../components/ImportSuccessToast'
 import Pagination from '../components/Pagination'
 import PaperEntry from '../components/PaperEntry'
 import SmartGroupForm, { emptySmartRule } from '../components/SmartGroupForm'
 import type { SmartRule } from '../components/SmartGroupForm'
 import { isImeEnter } from '../utils/ime'
+import {
+  clearAnalysisReturn, mainScrollTop, readAnalysisReturn, restoreScrollWhenReady, saveAnalysisReturn,
+} from '../utils/analysisReturn'
+import { saveAnalysisScope } from '../utils/analysisScope'
 import type { AiStatus, LibraryFolder, Paper, PaperSearchResponse, PaperSearchResult } from '../types'
 
 /** 检索字段：可用字段真正按该字段查询，不可用字段置灰并写明原因。 */
@@ -45,7 +53,7 @@ const PLACEHOLDERS: Record<string, string> = {
   doi: '输入 DOI，例如 10.1016/j.carbpol.2023.120xxx',
 }
 
-/** 「全部文献」列表每页展示的篇数 */
+/** 「导入文献」列表每页展示的篇数 */
 const PAGE_SIZE = 10
 /** 导入成功提示的合并窗口：窗口内的新导入累加进同一批次 */
 const MERGE_WINDOW_MS = 3000
@@ -74,7 +82,7 @@ interface UploadRow {
 }
 
 /**
- * 「全部文献」列表条目：本地 PDF、在线检索结果与库内文献统一在一处展示，
+ * 「导入文献」列表条目：本地 PDF、在线检索结果与库内文献统一在一处展示，
  * 用状态标签区分来源与处理结果。
  */
 type ListRow =
@@ -86,6 +94,21 @@ type DrawerState =
   | { kind: 'doc'; paper: Paper }
   | { kind: 'search'; result: PaperSearchResult }
   | null
+
+/** 「本次导入」的来源：收藏夹、分组、本地 PDF 或在线检索。 */
+type BatchSource = 'favorite' | 'group' | 'upload' | 'search'
+
+/** 「本次导入」条目：同一篇文献只保留一条。 */
+interface BatchEntry {
+  id: string
+  title: string
+  label: string
+  source: BatchSource
+}
+
+const sourceLabel = (source: BatchSource) =>
+  source === 'favorite' ? '收藏夹' : source === 'group' ? '分组'
+    : source === 'upload' ? '本地上传' : '在线检索'
 
 const statusLabel = (status: string) =>
   status === 'created' ? '新增' : status === 'attached' ? '补附件' : status === 'duplicate' ? '重复' : '失败'
@@ -105,6 +128,7 @@ const metaLine = (authors: string[], year: number | null, journal: string, doi: 
 
 export default function LiteratureImport() {
   const [params] = useSearchParams()
+  const location = useLocation()
   const [queryType, setQueryType] = useState('natural')
   const [text, setText] = useState(params.get('q') || '')
   const [yearFrom, setYearFrom] = useState('')
@@ -117,7 +141,6 @@ export default function LiteratureImport() {
   const [lastQuery, setLastQuery] = useState<{ text: string; label: string } | null>(null)
   const [uploads, setUploads] = useState<UploadRow[]>([])
   const [library, setLibrary] = useState<Paper[]>([])
-  const [total, setTotal] = useState<number | null>(null)
   const [groups, setGroups] = useState<LibraryFolder[]>([])
   const [collections, setCollections] = useState<LibraryFolder[]>([])
   const [page, setPage] = useState(1)
@@ -137,13 +160,27 @@ export default function LiteratureImport() {
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [toolNote, setToolNote] = useState('')
-  const [askAi, setAskAi] = useState<{ draft: string; reply: string; busy: boolean; sent: boolean } | null>(null)
+  const [askAiOpen, setAskAiOpen] = useState(false)
+  // 「问 AI」面板的消息状态：多轮追问，来源只显示对应回复引用到的文献
+  const askAiThread = useChatThread()
   const [speaking, setSpeaking] = useState(false)
   const [batch, setBatch] = useState<ImportBatch | null>(null)
+  // 工具栏「＋」菜单与两个导入面板：上传 PDF、收藏夹、分组导入
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [favOpen, setFavOpen] = useState(false)
+  const [groupOpen, setGroupOpen] = useState(false)
+  const [favPapers, setFavPapers] = useState<Paper[]>([])
+  const [favPicked, setFavPicked] = useState<Set<string>>(new Set())
+  const [groupId, setGroupId] = useState('')
+  const [groupPapers, setGroupPapers] = useState<Paper[]>([])
+  const [groupPicked, setGroupPicked] = useState<Set<string>>(new Set())
+  // 「本次导入」：本次会话通过各入口选入的文献，同一篇只保留一条
+  const [importBatch, setImportBatch] = useState<BatchEntry[]>([])
   const autoRan = useRef('')
   const inputRef = useRef<HTMLInputElement>(null)
   const imageRef = useRef<HTMLInputElement>(null)
   const recognition = useRef<any>(null)
+  const plusRef = useRef<HTMLDivElement>(null)
   // 合并窗口：窗口内新导入累加数量并重置计时器，窗口结束才弹出提示
   const mergeTimer = useRef<number | null>(null)
   const pendingIds = useRef<string[]>([])
@@ -162,8 +199,9 @@ export default function LiteratureImport() {
         current += 1
       }
       setLibrary(collected)
-      setTotal(totalItems)
+      return collected
     } catch { /* 读取失败不阻塞页面 */ }
+    return [] as Paper[]
   }, [])
 
   const fetchFolders = useCallback(async () => {
@@ -251,25 +289,114 @@ export default function LiteratureImport() {
     } finally { setBusy('') }
   }
 
-  // 问 AI：把当前输入带入对话，确认后才发送
+  // 问 AI：把当前输入带进面板，确认后即可发送，也可以直接点示例
   const openAskAi = () => {
     const keyword = text.trim()
     if (!keyword) { setToolNote('先写下检索内容，再交给 Light 帮你拆解'); return }
     setToolNote('')
-    setAskAi({ draft: keyword, reply: '', busy: false, sent: false })
+    askAiThread.reset()
+    setAskAiOpen(true)
   }
 
-  const sendAskAi = async () => {
-    if (!askAi) return
-    setAskAi({ ...askAi, busy: true })
-    try {
-      const result = await api.aiChat(askAi.draft)
-      setAskAi({ draft: askAi.draft, reply: result.reply, busy: false, sent: true })
-    } catch (exc) {
-      setAskAi({ ...askAi, busy: false, sent: false })
-      setToolNote(exc instanceof Error ? exc.message : 'AI 对话失败')
+  /**
+   * 把选中的文献并入「本次导入」：同一篇只保留一条，并同步勾选到下方列表。
+   * 返回新增与跳过数量，用于完成提示。
+   */
+  const mergeBatch = (papers: Paper[], source: BatchSource) => {
+    const known = new Set(importBatch.map(entry => entry.id))
+    const fresh = papers.filter(paper => !known.has(paper.id))
+    const skipped = papers.length - fresh.length
+    if (fresh.length) {
+      setImportBatch(prev => [...prev, ...fresh.map(paper => ({
+        id: paper.id, title: paper.title, label: paper.label || '', source,
+      }))])
+      setSelected(prev => {
+        const next = new Set(prev)
+        fresh.forEach(paper => next.add(`d-${paper.id}`))
+        return next
+      })
     }
+    return { added: fresh.length, skipped }
   }
+
+  /** 收藏夹导入：读取已收藏文献，支持勾选一篇或多篇加入本次导入。 */
+  const openFavorites = async () => {
+    setMenuOpen(false)
+    setFavOpen(true); setFavPicked(new Set()); setBusy('fav'); setError('')
+    try {
+      const result = await api.papers({ starred: true, page_size: 100, sort: 'created_desc' })
+      setFavPapers(result.items || [])
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : '读取收藏夹失败')
+    } finally { setBusy('') }
+  }
+
+  /** 分组导入：先取分组列表，再按分组读取组内文献。 */
+  const openGroups = async () => {
+    setMenuOpen(false)
+    setGroupOpen(true); setGroupPapers([]); setGroupPicked(new Set())
+    await fetchFolders()
+  }
+
+  /** 切换分组：读取该组文献，支持整组导入或只勾选其中几篇。 */
+  const chooseGroup = async (id: string) => {
+    setGroupId(id); setGroupPicked(new Set()); setGroupPapers([])
+    if (!id) return
+    setBusy('group'); setError('')
+    try {
+      const result = await api.folderPapers('group', id)
+      setGroupPapers(result.items || [])
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : '读取分组文献失败')
+    } finally { setBusy('') }
+  }
+
+  const importFavorites = () => {
+    const picked = favPapers.filter(paper => favPicked.has(paper.id))
+    if (!picked.length) return
+    const { added, skipped } = mergeBatch(picked, 'favorite')
+    setMessage(`本次导入新增 ${added} 篇，跳过 ${skipped} 篇（已在本次导入中）`)
+    setFavOpen(false)
+  }
+
+  const importGroupPapers = (papers: Paper[]) => {
+    if (!papers.length) return
+    const { added, skipped } = mergeBatch(papers, 'group')
+    setMessage(`本次导入新增 ${added} 篇，跳过 ${skipped} 篇（已在本次导入中）`)
+    setGroupOpen(false)
+  }
+
+  // 「＋」菜单：点击外部、再次点击 ＋ 或按 Esc 关闭
+  useEffect(() => {
+    if (!menuOpen) return
+    const onPointerDown = (event: MouseEvent) => {
+      if (plusRef.current && !plusRef.current.contains(event.target as Node)) setMenuOpen(false)
+    }
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') { setMenuOpen(false); plusRef.current?.querySelector('button')?.focus() }
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [menuOpen])
+
+  // 只展示与「拆解检索需求」相关的示例：类别 + 具体示例，点一次即发出完整提问
+  const askAiSuggestions: ChatSuggestion[] = useMemo(() => {
+    const topic = text.trim() || '（当前检索内容）'
+    return [
+      { label: '拆解需求', text: '这份需求对应哪些研究问题与关键词',
+        prompt: `请帮我拆解下面这个检索需求：说明它对应哪些研究问题、应该用哪些检索字段与关键词。${topic}` },
+      { label: '拟定检索式', text: '帮我写 3 组布尔检索式',
+        prompt: `请为下面这个主题拟定 3 组布尔检索式（中文、英文各一组），并说明每组的适用场景。${topic}` },
+      { label: '扩展关键词', text: '给我中英文关键词与同义词',
+        prompt: `请为下面这个主题扩展中英文关键词与同义词，并标注适合哪些数据库。${topic}` },
+      { label: '评估可行性', text: '这个主题的文献量够不够',
+        prompt: `请评估下面这个主题的文献量与可行性，并给出扩大或缩小检索范围的具体建议。${topic}` },
+    ]
+  }, [text])
 
   // 语音：浏览器原生识别，转写后回填输入框，仍可编辑
   const startVoice = () => {
@@ -343,7 +470,9 @@ export default function LiteratureImport() {
       recordImported(created)
       setSelected(new Set())
       setPage(1)
-      await fetchLibrary()
+      const docs = await fetchLibrary()
+      // 入库的文献也计入本次导入，与收藏夹、分组选入的文献去重合并
+      mergeBatch(docs.filter(doc => created.includes(doc.id)), 'search')
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : '导入失败')
     } finally { setBusy('') }
@@ -410,7 +539,9 @@ export default function LiteratureImport() {
     if (rejected) setError((prev: string) => [prev, `已跳过 ${rejected} 个非 PDF 文件`].filter(Boolean).join('；'))
     // 本地上传的成功篇同样进入合并窗口
     recordImported(created)
-    await fetchLibrary()
+    const docs = await fetchLibrary()
+    // 新入库的文献计入本次导入，与其他入口选入的去重合并
+    mergeBatch(docs.filter(doc => created.includes(doc.id)), 'upload')
     setBusy('')
   }
 
@@ -468,10 +599,39 @@ export default function LiteratureImport() {
 
   const selectedRows = rows.filter(row => selected.has(row.key))
   const selectedDocs = selectedRows.filter(row => row.kind === 'doc') as Extract<ListRow, { kind: 'doc' }>[]
-  const selectedHits = selectedRows.filter(row => row.kind === 'search') as Extract<ListRow, { kind: 'search' }>[]
   const selectedDocIds = selectedDocs.map(row => row.paper.id)
-  const singleDoc = selectedDocs.length === 1 ? selectedDocs[0].paper : undefined
-  const canReadSelected = Boolean(singleDoc?.pdf_path)
+
+  /** 勾选即写入本次分析范围：解读、对比、研究空白三个模块共用这一批文献与顺序。 */
+  useEffect(() => { saveAnalysisScope(selectedDocIds) }, [selectedDocIds])
+
+  /** 进入解读 / 对比前记下勾选、筛选与滚动位置，返回本页时恢复。 */
+  const saveSnapshot = useCallback(() => {
+    saveAnalysisReturn({
+      source: 'import',
+      path: `${location.pathname}${location.search}`,
+      selected: [...selected],
+      docIds: selectedDocIds,
+      filters: { page, view, sort, showMeta },
+      scrollTop: mainScrollTop(),
+    })
+  }, [location.pathname, location.search, selected, selectedDocIds, page, view, sort, showMeta])
+
+  /** 从解读 / 对比返回本页：恢复原来的勾选、筛选、分页与滚动位置。 */
+  const restoredRef = useRef(false)
+  useEffect(() => {
+    if (restoredRef.current) return
+    restoredRef.current = true
+    const snapshot = readAnalysisReturn()
+    if (!snapshot || snapshot.source !== 'import') return
+    const filters = snapshot.filters || {}
+    setSelected(new Set(snapshot.selected))
+    if (typeof filters.page === 'number') setPage(filters.page)
+    if (filters.view === 'list' || filters.view === 'card') setView(filters.view)
+    if (typeof filters.sort === 'string') setSort(filters.sort)
+    if (typeof filters.showMeta === 'boolean') setShowMeta(filters.showMeta)
+    clearAnalysisReturn()
+    restoreScrollWhenReady(snapshot.scrollTop)
+  }, [])
 
   const sortLabel = SORT_OPTIONS.find(([value]) => value === sort)?.[1] || '排序'
   const cycleSort = () => {
@@ -637,7 +797,6 @@ export default function LiteratureImport() {
     <div className="row" style={{ marginBottom: 6 }}>
       <h1 style={{ margin: 0 }}>文献导入</h1>
       <span className="spacer" />
-      <span className="small muted">库内共 {total ?? '—'} 篇</span>
       <Link className="badge" to="/papers/manage">我的文献</Link>
     </div>
 
@@ -666,19 +825,30 @@ export default function LiteratureImport() {
           onChange={event => setYearFrom(event.target.value)} />
         <input className="year-field" aria-label="结束年" placeholder="结束年" value={yearTo}
           onChange={event => setYearTo(event.target.value)} />
-        <button className="btn-light" disabled={busy === 'hint' || ai?.configured === false}
-          title={ai?.configured === false ? '请先配置 DeepSeek（DEEPSEEK_API_KEY）；不配置也可用原始输入直接检索' : '让 DeepSeek 把需求整理成中英文检索词'}
-          onClick={() => void suggest()}>
-          {busy === 'hint' ? '整理中…' : '智能扩词'}
-        </button>
       </div>
 
       <div className="lib-search-tools">
-        <button type="button" className="icon-btn" data-tip="上传本地 PDF" aria-label="上传本地 PDF"
-          title="上传本地 PDF（可多选，也可把文件拖到卡片上）"
-          onClick={() => inputRef.current?.click()}>
-          <Plus size={16} strokeWidth={1.5} />
-        </button>
+        {/* 「＋」展开三个入口：上传 PDF、收藏夹、分组导入 */}
+        <div className="lib-plus" ref={plusRef}>
+          <button type="button" className="icon-btn" data-tip="添加文献" aria-label="添加文献"
+            aria-haspopup="menu" aria-expanded={menuOpen}
+            title="添加文献：上传 PDF、从收藏夹或分组导入"
+            onClick={() => setMenuOpen(value => !value)}>
+            <Plus size={16} strokeWidth={1.5} />
+          </button>
+          {menuOpen && <div className="lib-plus-menu" role="menu" aria-label="添加文献菜单"
+            onKeyDown={event => { if (event.key === 'Escape') { setMenuOpen(false); plusRef.current?.querySelector('button')?.focus() } }}>
+            <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); inputRef.current?.click() }}>
+              <FileUp size={15} /> 上传 PDF
+            </button>
+            <button type="button" role="menuitem" onClick={() => void openFavorites()}>
+              <Star size={15} /> 收藏夹
+            </button>
+            <button type="button" role="menuitem" onClick={() => void openGroups()}>
+              <FolderOpen size={15} /> 分组导入
+            </button>
+          </div>}
+        </div>
         <button type="button" className="btn-light" onClick={openAskAi}
           disabled={ai?.configured === false}
           title={ai?.configured === false ? '请先配置 DeepSeek（DEEPSEEK_API_KEY）' : '把当前输入交给 Light，确认后发送'}>
@@ -691,6 +861,12 @@ export default function LiteratureImport() {
         <button type="button" className="btn-light" onClick={pickImage}
           title="图片识别未接通：当前只接入 DeepSeek 文字模型">
           <ImageIcon size={14} /> 图片
+        </button>
+        <button type="button" className="icon-btn" data-tip="智能扩词" aria-label="智能扩词"
+          title={ai?.configured === false ? '智能扩词（需先配置 DeepSeek）' : '智能扩词'}
+          disabled={busy === 'hint' || ai?.configured === false}
+          onClick={() => void suggest()}>
+          {busy === 'hint' ? <RefreshCw size={15} className="spin" /> : <WandSparkles size={15} />}
         </button>
         <input ref={imageRef} type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" style={{ display: 'none' }}
           onChange={event => {
@@ -713,19 +889,107 @@ export default function LiteratureImport() {
         }} />
     </div>
 
-    {askAi && <div className="panel lib-ask-ai">
+    {favOpen && <div className="panel lib-picker">
+      <div className="row" style={{ marginBottom: 8 }}>
+        <strong>从收藏夹导入</strong>
+        <span className="spacer" />
+        <span className="small muted">收藏夹共 {favPapers.length} 篇，已选 {favPicked.size} 篇</span>
+        <button type="button" className="btn-light" onClick={() => setFavOpen(false)}>关闭</button>
+      </div>
+      {favPapers.length === 0
+        ? <p className="small muted">收藏夹里还没有文献：先在研究动态或我的文献页点星标收藏。</p>
+        : <>
+          <label className="small lib-picker-all">
+            <input type="checkbox" checked={favPicked.size === favPapers.length}
+              onChange={() => setFavPicked(favPicked.size === favPapers.length
+                ? new Set() : new Set(favPapers.map(paper => paper.id)))} />
+            全选
+          </label>
+          <div className="lib-picker-list">
+            {favPapers.map(paper => <label className="lib-picker-row" key={paper.id}>
+              <input type="checkbox" checked={favPicked.has(paper.id)}
+                onChange={() => setFavPicked(prev => {
+                  const next = new Set(prev)
+                  next.has(paper.id) ? next.delete(paper.id) : next.add(paper.id)
+                  return next
+                })} />
+              <span className="lib-picker-title" title={paper.title}>{paper.title}</span>
+              <span className="small muted">{paper.label || '—'}</span>
+            </label>)}
+          </div>
+          <button type="button" className="primary" disabled={!favPicked.size}
+            onClick={importFavorites}>导入所选</button>
+        </>}
+    </div>}
+
+    {groupOpen && <div className="panel lib-picker">
+      <div className="row" style={{ marginBottom: 8 }}>
+        <strong>从分组导入</strong>
+        <span className="spacer" />
+        <select aria-label="选择要导入的分组" value={groupId}
+          onChange={event => void chooseGroup(event.target.value)}>
+          <option value="">选择分组</option>
+          {groups.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
+        </select>
+        <button type="button" className="btn-light" onClick={() => setGroupOpen(false)}>关闭</button>
+      </div>
+      {groups.length === 0
+        ? <p className="small muted">还没有分组：先在下方「组织」区新建一个分组。</p>
+        : !groupId
+          ? <p className="small muted">选择一个分组后，可整组导入或只勾选其中几篇。</p>
+          : groupPapers.length === 0
+            ? <p className="small muted">这个分组里还没有文献。</p>
+            : <>
+              <div className="row" style={{ marginBottom: 6 }}>
+                <button type="button" className="btn-light"
+                  onClick={() => importGroupPapers(groupPapers)}>整组导入（{groupPapers.length} 篇）</button>
+                <label className="small">
+                  <input type="checkbox" checked={groupPicked.size === groupPapers.length}
+                    onChange={() => setGroupPicked(groupPicked.size === groupPapers.length
+                      ? new Set() : new Set(groupPapers.map(paper => paper.id)))} />
+                  全选
+                </label>
+                <span className="small muted">该组共 {groupPapers.length} 篇，已选 {groupPicked.size} 篇</span>
+              </div>
+              <div className="lib-picker-list">
+                {groupPapers.map(paper => <label className="lib-picker-row" key={paper.id}>
+                  <input type="checkbox" checked={groupPicked.has(paper.id)}
+                    onChange={() => setGroupPicked(prev => {
+                      const next = new Set(prev)
+                      next.has(paper.id) ? next.delete(paper.id) : next.add(paper.id)
+                      return next
+                    })} />
+                  <span className="lib-picker-title" title={paper.title}>{paper.title}</span>
+                  <span className="small muted">{paper.label || '—'}</span>
+                </label>)}
+              </div>
+              <button type="button" className="primary" disabled={!groupPicked.size}
+                onClick={() => importGroupPapers(groupPapers.filter(paper => groupPicked.has(paper.id)))}>
+                导入所选
+              </button>
+            </>}
+    </div>}
+
+    {askAiOpen && <div className="panel lib-ask-ai">
       <div className="row" style={{ marginBottom: 8 }}>
         <strong>让 Light 帮你拆解这个检索需求</strong>
         <span className="spacer" />
-        <button type="button" className="btn-light" onClick={() => setAskAi(null)}>关闭</button>
+        <button type="button" className="btn-light" onClick={() => setAskAiOpen(false)}>关闭</button>
       </div>
-      <p className="small" style={{ margin: '0 0 8px' }}>将要发送：{askAi.draft}</p>
-      <div className="row">
-        <button type="button" className="primary" disabled={askAi.busy}
-          onClick={() => void sendAskAi()}>{askAi.busy ? '发送中…' : '确认发送'}</button>
-        {!askAi.sent && <button type="button" onClick={() => setAskAi(null)}>取消</button>}
-      </div>
-      {askAi.reply && <p className="small lib-ask-ai-reply" style={{ marginTop: 10, marginBottom: 0 }}>{askAi.reply}</p>}
+      <ChatPanel
+        variant="inline"
+        messages={askAiThread.messages}
+        busy={askAiThread.busy}
+        error={askAiThread.error}
+        onSend={value => void askAiThread.send(value)}
+        onRetry={askAiThread.retry}
+        suggestions={askAiSuggestions}
+        welcomeTitle="把检索需求交给 Light"
+        welcomeDesc="只依据你写下的需求与文献库条目拆解，不编造文献与数据。"
+        welcomeNote="回复里的 [序号] 对应下方来源文献，点击可跳到文献详情。"
+        initialDraft={text.trim()}
+        placeholder="补充你的检索需求，Enter 发送，Shift+Enter 换行"
+      />
     </div>}
 
     {hint && <p className="small muted" style={{ margin: '-6px 0 12px' }}>{hint}</p>}
@@ -740,11 +1004,28 @@ export default function LiteratureImport() {
         onCancel={() => setSmartDraft(null)} onSubmit={(name, rule) => void saveSmartGroup(name, rule)} />
     </div>}
 
-    {/* 全部文献：本地 PDF、在线检索结果与库内文献统一在这里展示 */}
+    {/* 本次导入：各入口选入的文献，同一篇只出现一次 */}
+    {importBatch.length > 0 && <div className="panel lib-batch">
+      <div className="row" style={{ marginBottom: 6 }}>
+        <strong>本次导入</strong>
+        <span className="spacer" />
+        <span className="small muted">共 {importBatch.length} 篇</span>
+        <button type="button" className="btn-light" onClick={() => setImportBatch([])}>清空</button>
+      </div>
+      <div className="lib-batch-list">
+        {importBatch.map(entry => <div className="lib-batch-row" key={entry.id}>
+          <span className="small muted">{entry.label || '—'}</span>
+          <span className="lib-batch-title" title={entry.title}>{entry.title}</span>
+          <span className="small muted">{sourceLabel(entry.source)}</span>
+        </div>)}
+      </div>
+    </div>}
+
+    {/* 导入文献：本地 PDF、在线检索结果与库内文献统一在这里展示 */}
     <section className="lit-result-section">
       <div className="lit-section-head">
         <FileText size={16} />
-        <h3>全部文献</h3>
+        <h3>导入文献</h3>
         <span className="small muted">共 {rows.length} 篇</span>
         <span className="spacer" />
         {lastQuery && searched && <span className="small muted">本次检索：{lastQuery.text}（{lastQuery.label}）</span>}
@@ -768,18 +1049,22 @@ export default function LiteratureImport() {
           {iconButton(`排序：${sortLabel}`, <ArrowUpDown size={15} />, cycleSort)}
           {iconButton('智能分组', <Wand2 size={15} />, () => setSmartDraft({ name: '', rule: emptySmartRule() }))}
           <AnalysisActionButton action="interpret"
-            docIds={canReadSelected && singleDoc ? [singleDoc.id] : []}
-            disabled={!canReadSelected}
-            disabledTip="勾选 1 篇带 PDF 的文献后可解读" />
+            docIds={selectedDocIds.length >= 1 && selectedDocIds.length <= 10 ? selectedDocIds : []}
+            disabled={selectedDocIds.length === 0 || selectedDocIds.length > 10}
+            disabledTip={selectedDocIds.length > 10
+              ? '一次最多解读 10 篇，请先减少勾选'
+              : '勾选 1 至 10 篇文献后可逐篇解读'}
+            onBeforeNavigate={saveSnapshot} />
           <AnalysisActionButton action="compare"
             docIds={selectedDocIds.length >= 2 && selectedDocIds.length <= 10 ? selectedDocIds : []}
-            disabledTip="勾选 2 至 10 篇文献后自动生成对比" />
+            disabledTip="勾选 2 至 10 篇文献后生成对比"
+            onBeforeNavigate={saveSnapshot} />
           <AnalysisActionButton action="gaps"
             docIds={selectedDocIds.length >= 2 ? selectedDocIds : []}
-            disabledTip="勾选 2 篇以上文献后自动提取研究空白" />
+            disabledTip="勾选 2 篇以上文献后自动提取研究空白"
+            onBeforeNavigate={saveSnapshot} />
           {iconButton('收藏所选', <Star size={15} fill="none" />, () => void setStars(selectedDocIds, true), '', !selectedDocIds.length || busy === 'star')}
           {iconButton('取消收藏', <StarOff size={15} />, () => void setStars(selectedDocIds, false), '', !selectedDocIds.length || busy === 'star')}
-          {iconButton('加入文献库', <FilePlus2 size={15} />, () => void importHits(selectedHits.map(row => row.result)), '', !selectedHits.length || busy === 'import')}
           {iconButton('删除所选', <Trash2 size={15} />, () => void removeDocs(selectedDocIds), 'danger', !selectedDocIds.length || busy === 'delete')}
         </div>
       </div>

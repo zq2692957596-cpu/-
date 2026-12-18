@@ -18,6 +18,11 @@ FIELD_LABELS = {
     "results": "性能结果", "materials": "材料体系", "methods": "制备与测试方法",
 }
 
+# 对比条目的三种状态：报告已写 / 报告没写 / 这篇只有题录
+STATUS_REPORTED = "reported"
+STATUS_NOT_REPORTED = "not_reported"
+STATUS_BIBLIOGRAPHIC = "bibliographic"
+
 
 class ComparisonError(ValueError):
     pass
@@ -46,10 +51,22 @@ def _evidence_for(items: List[Dict[str, Any]], field: str) -> List[Dict[str, Any
     } for item in items if item.get("field") == field]
 
 
+def _public_ref(doc: Any) -> str:
+    """对外展示用的文献标识：优先公开编号 P001，其次标题前段；不暴露内部 id。"""
+    label = str(getattr(doc, "label", "") or "").strip()
+    if label:
+        return label
+    title = str(getattr(doc, "title", "") or "").strip()
+    if not title:
+        return "未命名文献"
+    return title[:18] + "…" if len(title) > 18 else title
+
+
 def _paper(doc: Any, report: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     return {
         "doc_id": doc.id,
         "paper_id": doc.paper_id or doc.id,
+        "label": getattr(doc, "label", "") or "",
         "title": doc.title,
         "doi": doc.doi,
         "year": doc.year,
@@ -57,6 +74,8 @@ def _paper(doc: Any, report: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "report_id": report.get("report_id", "") if report else "",
         "model": report.get("model", "") if report else "",
         "has_report": bool(report),
+        # 来源类型：有精读报告 / 只有题录信息
+        "source": "report" if report else "bibliographic",
     }
 
 
@@ -83,25 +102,30 @@ def build_comparison(doc_ids: List[str], dimension: str = "research") -> Dict[st
         fields = report.get("fields") or {} if report else {}
         evidence = report.get("evidence") or [] if report else []
         papers.append(_paper(doc, report))
+        ref = _public_ref(doc)
         if doc.doi:
             if doc.doi.lower() in seen_doi:
-                warnings.append(f"{doc.id} 与已有文献 DOI 相同，疑似重复研究")
+                warnings.append(f"{ref} 与已有文献 DOI 相同，疑似重复研究")
             seen_doi.add(doc.doi.lower())
         else:
-            warnings.append(f"{doc.id} 缺少 DOI，独立研究身份需人工确认")
+            warnings.append(f"{ref} 缺少 DOI，独立研究身份需人工确认")
         if not fields:
-            warnings.append(f"{doc.id} 尚无 AI 精读报告，本次只比较题录信息")
+            warnings.append(f"{ref} 尚无 AI 精读报告，本次只比较题录信息")
 
         for name, keys in DIMENSIONS.items():
             items = []
             for key in keys:
-                value = str(fields.get(key) or "未提及")
-                if name == "performance":
-                    value = normalize_performance(value)
+                raw = str(fields.get(key) or "").strip()
+                value = raw
+                if name == "performance" and raw:
+                    value = normalize_performance(raw)
                 items.append({
                     "field": key,
                     "label": FIELD_LABELS.get(key, key),
                     "content": value,
+                    # 报告写了这个维度 / 报告没写 / 这篇只有题录
+                    "status": STATUS_REPORTED if raw else (
+                        STATUS_NOT_REPORTED if report else STATUS_BIBLIOGRAPHIC),
                     "evidence": _evidence_for(evidence, key),
                 })
             matrix[name].append({"doc_id": doc.id, "paper_id": doc.paper_id or doc.id, "items": items})
@@ -118,7 +142,7 @@ def build_comparison(doc_ids: List[str], dimension: str = "research") -> Dict[st
 
     missing_conditions = sum(
         1 for row in matrix["conditions"]
-        if all(item["content"] == "未提及" for item in row["items"])
+        if all(item["status"] != STATUS_REPORTED for item in row["items"])
     )
     if missing_conditions:
         warnings.append(f"{missing_conditions} 篇缺少材料/方法描述，实验条件不可直接横向排名")

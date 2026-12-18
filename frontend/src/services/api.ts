@@ -200,12 +200,18 @@ export const api = {
   folders: (kind: 'group' | 'collection') => request<FolderListResponse>(`/api/library/folders?kind=${kind}`),
   // ---- 项目 ----
   projects: () => request<{ items: Project[] }>('/api/projects'),
-  createProject: (name: string, memoryMode: 'default' | 'project_only' = 'default') =>
+  createProject: (name: string, memoryMode: 'default' | 'project_only' = 'default', description = '') =>
     request<Project>('/api/projects', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, memory_mode: memoryMode }),
+      body: JSON.stringify({ name, memory_mode: memoryMode, description }),
     }),
-  deleteProject: (id: string) => request<{ deleted: number }>(`/api/projects/${id}`, { method: 'DELETE' }),  createFolder: (kind: 'group' | 'collection', name: string, rule?: Partial<SmartRuleFields> | null) =>
+  updateProject: (id: string, patch: { name?: string; description?: string; pinned?: boolean }) =>
+    request<Project>(`/api/projects/${id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }),
+  deleteProject: (id: string) => request<{ deleted: number }>(`/api/projects/${id}`, { method: 'DELETE' }),
+  createFolder: (kind: 'group' | 'collection', name: string, rule?: Partial<SmartRuleFields> | null) =>
     request<LibraryFolder>('/api/library/folders', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ kind, name, rule: rule || {} }),
@@ -253,9 +259,10 @@ export const api = {
     request<FeedTakeawayResult>(`/api/feed/takeaway?topic=${encodeURIComponent(topic)}&key=${encodeURIComponent(key)}`),
 
   // ---- AI 对话 ----
-  aiChat: (message: string, history: { role: string; content: string }[] = [], docIds: string[] = []) =>
+  aiChat: (message: string, history: { role: string; content: string }[] = [], docIds: string[] = [],
+    scope: 'auto' | 'library' = 'auto') =>
     request<AiChatResult>('/api/ai/chat', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, history, doc_ids: docIds }),
+      body: JSON.stringify({ message, history, doc_ids: docIds, scope }),
     }),
 }

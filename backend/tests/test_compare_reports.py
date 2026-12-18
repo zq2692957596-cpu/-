@@ -80,6 +80,43 @@ class CompareReportsTest(unittest.TestCase):
         response = self.client.post("/api/analysis/compare-reports", json={"doc_ids": ["a"]})
         self.assertEqual(response.status_code, 400)
 
+    def test_compare_reports_marks_bibliographic_and_unreported_without_internal_ids(self) -> None:
+        """只有题录的文献标「仅题录」，报告未写的维度标「未报告」，提示语不出现内部 id。"""
+        literature_report_service.save_report(
+            "a", "hash", "deepseek-flash", {
+                "version": "fulltext-read-v1",
+                "fields": {"overview": "织物传感器研究", "results": "电阻 1200 kPa"},
+                "evidence": [{"field": "results", "quote": "Washing decreased resistance.", "page": 1}],
+                "model": "deepseek-flash",
+            })
+        store.save_paper(Document(
+            id="internal-only-id", title="只有题录的文献", year=2024,
+        ))
+        response = self.client.post("/api/analysis/compare-reports", json={
+            "doc_ids": ["a", "internal-only-id"], "dimension": "research",
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        papers = {paper["doc_id"]: paper for paper in payload["papers"]}
+        self.assertEqual(papers["a"]["source"], "report")
+        self.assertEqual(papers["internal-only-id"]["source"], "bibliographic")
+
+        research = {row["doc_id"]: row for row in payload["comparison_matrix"]["research"]}
+        reported = {item["field"]: item for item in research["a"]["items"]}
+        self.assertEqual(reported["overview"]["status"], "reported")
+        self.assertEqual(reported["overview"]["content"], "织物传感器研究")
+        # 报告里没有这个维度 -> 未报告
+        self.assertEqual(reported["conclusion"]["status"], "not_reported")
+        self.assertEqual(reported["conclusion"]["content"], "")
+        # 这篇完全没有精读报告 -> 仅题录
+        only_bib = {item["field"]: item for item in research["internal-only-id"]["items"]}
+        self.assertEqual(only_bib["overview"]["status"], "bibliographic")
+        self.assertEqual(only_bib["overview"]["content"], "")
+
+        warnings = " ".join(payload["quality_warnings"])
+        self.assertNotIn("internal-only-id", warnings)
+        self.assertTrue(any("只比较题录信息" in warning for warning in payload["quality_warnings"]))
+
     def test_performance_normalization_whitelist_and_units(self) -> None:
         from backend.analysis import performance_service as p
         # 结构化：白名单指标 + 白名单单位 ->  Decimal 精确换算

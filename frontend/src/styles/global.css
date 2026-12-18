@@ -263,9 +263,7 @@ th:first-child, td:first-child { padding-left: 0; }
   resize: vertical; outline: none; field-sizing: content;
 }
 .home-ask textarea:focus { background: transparent; }
-/* 对话模式输入框：夹在快捷提问与研究动态之间，单行高度即可，上下各留间距 */
-.home-ask.is-chat { margin-top: 16px; }
-.home-ask.is-chat textarea { min-height: 62px; max-height: 200px; }
+/* 工作模式的检索框：对话模式的输入框由共享问答面板提供 */
 .home-tools { display: flex; align-items: center; flex-wrap: nowrap; gap: 8px; padding: 4px 0 0; }
 .home-tools .spacer { flex: 1 1 auto; }
 .home-tools button { display: inline-flex; align-items: center; gap: 6px; }
@@ -312,51 +310,9 @@ th:first-child, td:first-child { padding-left: 0; }
 /* 对话区：欢迎页整体居中；出现消息后消息流在会话区内滚动，输入框位置不动 */
 .home-chat-region { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; justify-content: flex-start; }
 .home-chat-region.is-welcome { justify-content: center; }
-/* 消息流限高：对话变长时只滚动消息区，输入框仍停在研究动态上方 */
-.home-chat-panel {
-  flex: 1 1 auto; min-height: 0; overflow-y: auto; max-height: min(56vh, 520px);
-  padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-panel);
-  background: color-mix(in srgb, var(--bg-sub) 86%, var(--grape));
-}
-.home-chat-log { display: flex; flex-direction: column; gap: 10px; }
-.home-chat-msg {
-  border-radius: 12px; padding: 10px 14px;
-  font-size: 13.5px; line-height: 1.75; white-space: pre-wrap; overflow-wrap: anywhere;
-}
-.home-chat-msg.user { background: var(--paper); border: 1px solid var(--line); }
-.home-chat-msg.assistant {
-  background: color-mix(in srgb, var(--rose) 14%, var(--paper));
-  border: 1px solid var(--line);
-}
-.home-chat-msg.failed { border-color: var(--danger); color: var(--danger); }
-.home-chat-msg.pending { color: var(--text-soft); background: var(--paper); border: 1px dashed var(--line); }
-.home-chat-sources { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.home-chat-source {
-  font-size: 11.5px; color: var(--text-soft); background: var(--paper);
-  border: 1px solid var(--line); border-radius: var(--radius-pill); padding: 2px 10px;
-}
-.home-chat-source:hover { border-color: var(--indigo); color: var(--indigo); }
+/* 首页里的共享问答面板占满对话区 */
+.home-chat-region > .chat-panel { flex: 1 1 auto; min-height: 0; }
 .home-chat-note { margin: 10px 0 0; text-align: center; font-size: 12.5px; color: var(--text-soft); }
-
-/* 欢迎引导页：副标题 + 一句描述 + 边界提示 + 快捷提问（主标题已上移到模式切换上方） */
-.home-welcome { text-align: center; padding: 4px 0 14px; }
-.home-welcome-sub { font-size: 14px; margin: 0 0 8px; color: var(--grape); }
-.home-welcome-desc { margin: 0 auto 12px; max-width: 460px; font-size: 13px; color: var(--text-soft); }
-.home-welcome-note { margin: 0 auto 16px; max-width: 520px; font-size: 12px; color: var(--text-soft); }
-
-/* 快捷提问：单列圆角条目，右侧箭头提示可直接发问 */
-.home-quick { display: flex; flex-direction: column; gap: 8px; max-width: 620px; margin: 0 auto; }
-.home-quick-chip {
-  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
-  border-radius: var(--radius-control); background: var(--bg-sub); border: 1px solid transparent;
-  padding: 9px 12px; font-size: 13px; font-weight: 400; color: var(--text);
-}
-.home-quick-chip span { flex: 1 1 auto; }
-.home-quick-chip svg { flex: 0 0 auto; color: var(--text-soft); }
-.home-quick-chip:hover:not(:disabled) {
-  background: var(--paper); border-color: var(--line); color: var(--indigo);
-}
-.home-quick-chip:hover:not(:disabled) svg { color: var(--indigo); }
 
 /* 上传结果：细线分隔的文件行 */
 .home-status { text-align: left; margin-top: 12px; }
@@ -454,6 +410,8 @@ th:first-child, td:first-child { padding-left: 0; }
 }
 .feed-actions .icon-btn { width: 26px; height: 26px; }
 .feed-action.is-added { color: var(--rose-deep); border-color: var(--rose); cursor: default; }
+/* 收藏态：实心星标，沿用全站收藏的玫瑰色 */
+.feed-action.is-starred { color: var(--rose-deep); border-color: var(--rose); }
 .feed-action .spinning { animation: feed-spin 900ms linear infinite; }
 
 /* 文献详情：右侧面板，关闭后回到原页码与滚动位置 */
@@ -516,7 +474,8 @@ th:first-child, td:first-child { padding-left: 0; }
   font-size: 12.5px; color: var(--text-soft);
 }
 .feed-pager .pager-jump input { width: 58px; padding: 4px 6px; text-align: center; font-size: 12.5px; }
-.feed-pager .pager-jump button { height: 28px; padding: 0 10px; font-size: 12.5px; }
+/* 跳页确认：居中的对勾图标，尺寸与圆角和左右翻页键一致 */
+.feed-pager .pager-jump button { min-width: 32px; height: 32px; padding: 0; }
 .feed-pager-error { margin: 6px 0 0; text-align: center; font-size: 12.5px; color: var(--danger); }
 @keyframes feed-spin { to { transform: rotate(360deg); } }
 /* 刷新结果反馈：贴在刷新按钮右侧，不占独立状态行 */
@@ -573,13 +532,16 @@ th:first-child, td:first-child { padding-left: 0; }
   .home { max-width: none; }
   /* 首页对话：窄屏下欢迎引导、输入框、研究动态依次纵向排列，互不遮挡 */
   .home.is-chat { --chat-top-pad: 12px; padding: var(--chat-top-pad) 0 40px; }
-  .home-chat-panel { max-height: min(52vh, 420px); }
   .home-chat-title { font-size: 26px; }
-  .home-welcome { padding: 4px 0 14px; }
-  .home-welcome-sub { font-size: 14px; }
-  .home-quick { gap: 6px; }
-  .home-quick-chip { padding: 8px 10px; font-size: 12.5px; }
-  .home-ask.is-chat textarea { min-height: 64px; }
+  /* 共享问答面板：窄屏下消息流限高更矮，示例按钮自动换行 */
+  .chat-log { max-height: min(52vh, 420px); }
+  .chat-panel.is-inline .chat-log { max-height: 280px; }
+  .chat-welcome { padding: 4px 0 14px; }
+  .chat-welcome-sub { font-size: 14px; }
+  .chat-suggestions { gap: 6px; }
+  .chat-suggest { padding: 5px 12px; font-size: 12.5px; gap: 8px; }
+  .chat-composer { padding: 6px 8px 6px 12px; }
+  .chat-composer textarea { font-size: 14.5px; }
   /* 分类检索：字段下拉与输入框换行，工具栏按钮保持完整可见 */
   .lib-search-top { flex-wrap: wrap; }
   .lib-search-top .search-input-wrap { flex: 1 1 100%; }
@@ -722,9 +684,43 @@ input[type="checkbox"], input[type="radio"] { width: auto; padding: 0; margin: 0
 /* 工具栏最左的上传加号：与检索按钮同列，线性图标 + 悬浮提示 */
 .lib-search-tools .icon-btn { width: 30px; height: 30px; margin-right: 2px; }
 .lib-tool-note { margin: 0; }
-/* 问 AI 确认面板 */
+/* 工具栏「＋」菜单：上传 PDF、收藏夹、分组导入三个入口 */
+.lib-plus { position: relative; display: inline-flex; flex: 0 0 auto; }
+.lib-plus-menu {
+  position: absolute; left: 0; top: calc(100% + 8px); z-index: 6;
+  min-width: 180px; padding: 6px; border-radius: var(--radius-modal);
+  background: var(--paper); border: 1px solid var(--line);
+  box-shadow: 0 6px 18px rgba(38, 43, 68, 0.10);
+}
+.lib-plus-menu button {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  border: 0; background: transparent; padding: 8px 10px; text-align: left; font-size: 13px;
+}
+.lib-plus-menu button:hover:not(:disabled) { background: var(--glacier); color: var(--indigo); }
+/* 收藏夹 / 分组导入面板：勾选文献后并入本次导入 */
+.lib-picker { margin-bottom: 12px; }
+.lib-picker-all { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.lib-picker-list {
+  display: flex; flex-direction: column; gap: 2px;
+  max-height: 240px; overflow-y: auto; margin-bottom: 10px;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 6px 0;
+}
+.lib-picker-row { display: flex; align-items: center; gap: 8px; padding: 4px 2px; cursor: pointer; }
+.lib-picker-title {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13px;
+}
+/* 本次导入：本次会话各入口选入的文献，同一篇只出现一次 */
+.lib-batch { margin-bottom: 12px; }
+.lib-batch-list { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow-y: auto; }
+.lib-batch-row { display: flex; align-items: center; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.lib-batch-row:last-child { border-bottom: none; }
+.lib-batch-title {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13px;
+}
+/* 问 AI 面板：回复由共享问答面板渲染 */
 .lib-ask-ai { margin-bottom: 12px; }
-.lib-ask-ai-reply { white-space: pre-wrap; line-height: 1.75; }
 
 /* 结果分区：检索卡片下方按「外部检索结果 / 本地上传结果」分区展示，靠细线分区不用卡片 */
 .lit-results { display: flex; flex-direction: column; gap: 26px; }
@@ -755,23 +751,110 @@ input[type="checkbox"], input[type="radio"] { width: auto; padding: 0; margin: 0
 .row-actions { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
 .library-table .row-actions { flex-wrap: nowrap; white-space: nowrap; }
 
-/* AI 对话：用户消息浅薰衣草紫底，助手消息取页面底色 */
-.chat { display: flex; flex-direction: column; }
-.chat-log {
-  max-height: 360px; overflow-y: auto; padding: 8px 0;
-  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
-  display: flex; flex-direction: column; gap: 8px;
-}
-.chat-msg { font-size: 13px; line-height: 1.75; white-space: pre-wrap; padding: 8px 10px; }
-.chat-msg.user { background: var(--lavender); border-left: 2px solid var(--indigo); }
-.chat-msg.assistant { background: var(--bg); border-left: 2px solid var(--grape); }
+/* ── 共享问答面板：首页、文献详情与分析页共用 ───────────────
+   面板为纵向弹性布局：消息流在上（内部滚动），输入框固定在聊天区域底部；
+   空会话显示简短欢迎语与短标签示例，发出第一条消息后自动切成消息流。
+   消息流带 data-no-page-advance，滚动聊天记录不会触发整站翻页。 */
+.chat-panel { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.chat-panel.is-inline { gap: 8px; }
+
+/* 欢迎引导：副标题 + 一句描述 + 边界提示 */
+.chat-welcome { margin: auto 0; text-align: center; padding: 4px 0 12px; }
+.chat-welcome-sub { font-size: 14px; margin: 0 0 8px; color: var(--grape); }
+.chat-welcome-desc { margin: 0 auto 12px; max-width: 460px; font-size: 13px; color: var(--text-soft); }
+.chat-welcome-note { margin: 0 auto 16px; max-width: 520px; font-size: 12px; color: var(--text-soft); }
+
+/* 快捷示例：放在输入框正上方，左对齐、每行一项，宽度随文字自适应；窄屏时文字自然换行 */
+.chat-suggestions { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .chat-suggest {
-  display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line);
-  background: transparent; padding: 6px 0; font-size: 12.5px; color: var(--text-soft);
+  display: inline-flex; align-items: baseline; gap: 10px; width: auto; max-width: 100%;
+  border: 1px solid var(--line); border-radius: var(--radius-control);
+  background: transparent; padding: 6px 14px; font-size: 13px; font-weight: 400; text-align: left;
 }
-.chat-suggest:hover:not(:disabled) { border-color: var(--line); background: transparent; color: var(--indigo); }
-.chat-input { display: flex; gap: 8px; align-items: flex-end; margin-top: 10px; }
-.chat-input textarea { flex: 1 1 auto; min-width: 0; }
+/* 类别用当前主题强调色，具体示例用正文色 */
+.chat-suggest-label { flex: 0 0 auto; color: var(--accent); font-weight: 600; }
+.chat-suggest-text { color: var(--text); }
+.chat-suggest:hover:not(:disabled) { border-color: var(--indigo); background: var(--paper); }
+.chat-suggest:hover:not(:disabled) .chat-suggest-label { color: var(--indigo); }
+
+/* 消息流：透明背景，直接露出当前页面的浅色主题底色；只保留滚动，不加底板 */
+.chat-log {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; max-height: min(56vh, 520px);
+  padding: 4px 0;
+  display: flex; flex-direction: column; gap: 14px;
+}
+.chat-panel.is-inline .chat-log { max-height: 340px; padding: 2px 0; }
+
+/* 单条消息：用户靠右带浅色气泡，AI 回复靠左直接排在页面上 */
+.chat-row { display: flex; flex-direction: column; }
+.chat-row.user { align-items: flex-end; }
+.chat-row.assistant { align-items: flex-start; }
+.chat-msg {
+  max-width: 88%; border-radius: 12px; padding: 10px 14px;
+  font-size: 13.5px; line-height: 1.75; overflow-wrap: anywhere;
+}
+/* 用户消息：很浅的主题色气泡 */
+.chat-msg.user {
+  background: color-mix(in srgb, var(--bg-sub) 70%, var(--paper));
+  border: 1px solid var(--line); white-space: pre-wrap;
+}
+/* AI 回复：透明底，直接落在页面底色上 */
+.chat-msg.assistant { background: transparent; border: 0; padding: 4px 0; }
+.chat-msg.is-failed { border-color: var(--danger); color: var(--danger); }
+.chat-msg.is-pending { color: var(--text-soft); background: transparent; border: 0; padding: 4px 0; }
+
+/* 来源：只挂在对应回复下方，可点击跳到文献详情 */
+.chat-sources { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; max-width: 88%; }
+.chat-source {
+  font-size: 11.5px; color: var(--text-soft);
+  background: color-mix(in srgb, var(--bg-sub) 45%, var(--paper));
+  border: 1px solid var(--line); border-radius: var(--radius-pill); padding: 2px 10px;
+}
+.chat-source:hover { border-color: var(--indigo); color: var(--indigo); }
+.chat-retry { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 12.5px; }
+.chat-error { margin: 0; font-size: 12.5px; color: var(--danger); }
+
+/* 输入框：固定在聊天区域底部，多行输入 */
+.chat-composer {
+  display: flex; align-items: flex-end; gap: 8px; flex: 0 0 auto;
+  border: 1px solid var(--line); border-radius: var(--radius-input); background: var(--paper);
+  padding: 8px 10px 8px 14px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.chat-composer:focus-within {
+  border-color: var(--indigo);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--indigo) 14%, transparent);
+}
+.chat-composer textarea {
+  flex: 1 1 auto; min-width: 0; border: 0; background: transparent; resize: none; outline: none;
+  font-size: 15px; line-height: 1.7; padding: 6px 0; max-height: 160px; overflow-y: auto;
+}
+.chat-send {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; padding: 0; border-radius: 50%; flex: 0 0 auto;
+  border-color: var(--indigo); background: var(--indigo); color: #fff;
+}
+.chat-send:hover:not(:disabled) { background: var(--indigo-deep); border-color: var(--indigo-deep); color: #fff; }
+
+/* AI 回复里的 Markdown：标题、加粗、列表、表格、引用 */
+.chat-md > :first-child { margin-top: 0; }
+.chat-md > :last-child { margin-bottom: 0; }
+.chat-md h3, .chat-md h4, .chat-md h5, .chat-md h6 { margin: 10px 0 6px; color: var(--indigo); line-height: 1.4; }
+.chat-md h3 { font-size: 15px; }
+.chat-md h4 { font-size: 14px; }
+.chat-md h5, .chat-md h6 { font-size: 13.5px; }
+.chat-md p { margin: 6px 0; white-space: pre-wrap; }
+.chat-md ul, .chat-md ol { margin: 6px 0; padding-left: 20px; }
+.chat-md li { margin: 3px 0; }
+.chat-md strong { font-weight: 600; }
+.chat-md code { background: var(--bg-sub); border-radius: var(--radius-tag); padding: 1px 5px; font-size: 12.5px; }
+.chat-md blockquote { margin: 8px 0; padding: 6px 12px; border-left: 3px solid var(--lavender-deep); color: var(--text-soft); }
+.chat-md blockquote p { margin: 0; }
+.chat-md hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+.chat-md-table { overflow-x: auto; margin: 8px 0; }
+.chat-md-table table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+.chat-md-table th, .chat-md-table td { border: 1px solid var(--line); padding: 5px 8px; text-align: left; }
+.chat-md-table th { background: var(--bg-sub); font-weight: 600; }
 
 /* 轻量行内操作：透明底、灰紫文字，悬停冰川浅蓝底 */
 .btn-light {
@@ -828,6 +911,10 @@ a.btn-light { line-height: 1.5; }
 .detail-info { background: var(--glacier); border-left: 2px solid var(--indigo); color: var(--text); padding: 10px 12px; }
 .detail-info .muted, .detail-info .badge { color: var(--text); }
 .detail-info h4 { color: var(--indigo); }
+
+/* 文献详情里的内嵌问答：消息流独立滚动，不影响抽屉其他内容 */
+.detail-chat { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.detail-chat h4 { color: var(--indigo); margin: 0 0 6px; font-size: 13.5px; }
 
 /* ── 数据看板 ─────────────────────────────────── */
 .metric-grid {
@@ -951,6 +1038,160 @@ a.btn-light { line-height: 1.5; }
 .field-block { margin-bottom: 14px; }
 .field-block h3 { margin-bottom: 4px; }
 .report-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* 文献解读（批量）：左侧本批篇名与状态，右侧当前一篇的解读结果。
+   颜色、字体全部取全站 CSS 变量，随配色方案切换。 */
+.interpret-page { gap: 1rem; }
+.interpret-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.interpret-layout { display: grid; grid-template-columns: minmax(13rem, 20rem) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.interpret-list { display: grid; gap: .6rem; align-content: start; position: sticky; top: 0; }
+.interpret-list-head { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+.interpret-list-head h2 { font-size: 15px; }
+.interpret-items { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-height: min(52vh, 30rem); overflow-y: auto; overflow-x: hidden; }
+.interpret-item { border: 1px solid transparent; border-radius: var(--radius-control); padding: 6px 8px; min-width: 0; }
+.interpret-item:hover { border-color: var(--line); }
+.interpret-item.is-active { border-color: var(--indigo); background: var(--lavender); }
+.interpret-item-main {
+  display: flex; align-items: center; gap: .5rem; width: 100%; min-width: 0;
+  background: none; border: 0; padding: 0; text-align: left; cursor: pointer; color: inherit;
+}
+.interpret-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.interpret-item-actions { display: flex; align-items: center; gap: .6rem; margin-top: 4px; flex-wrap: wrap; }
+.interpret-item-actions label { display: inline-flex; align-items: center; gap: .3rem; margin: 0; }
+.interpret-item-actions label input { width: auto; }
+.interpret-item-actions button { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; padding: 2px 8px; }
+.interpret-item-actions button.icon-btn { width: 24px; height: 24px; padding: 0; font-size: inherit; }
+.interpret-status {
+  display: inline-flex; align-items: center; gap: 3px; flex: none;
+  font-size: 11px; padding: 1px 7px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--text-soft); background: var(--paper);
+}
+.interpret-status.is-done { color: var(--sage); border-color: var(--sage); }
+.interpret-status.is-running { color: var(--indigo); border-color: var(--indigo); }
+.interpret-status.is-failed, .interpret-status.is-no_fulltext { color: var(--danger); border-color: var(--danger); }
+.interpret-status.is-summary { color: var(--grape); border-color: var(--grape); }
+.interpret-compare { display: grid; gap: .3rem; border-top: 1px solid var(--line); padding-top: .6rem; }
+.interpret-detail { display: grid; gap: .6rem; align-content: start; min-width: 0; }
+.interpret-detail-head { display: flex; align-items: baseline; justify-content: space-between; gap: .8rem; }
+.interpret-detail-head h2 { font-size: 16px; overflow-wrap: anywhere; }
+.interpret-fields { display: grid; gap: .4rem; }
+.interpret-evidence { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.interpret-evidence li { border-left: 2px solid var(--line); padding-left: .7rem; }
+.interpret-evidence p { margin: 2px 0; overflow-wrap: anywhere; }
+.interpret-detail-actions { flex-wrap: wrap; align-items: center; gap: .6rem; }
+.interpret-detail-actions .analysis-action { display: inline-flex; align-items: center; gap: 4px; }
+/* 右侧面板切换：只换面板，文献列表、阅读位置与勾选状态都保留 */
+.interpret-tabs { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius-control); overflow: hidden; }
+.interpret-tabs button {
+  border: 0; border-right: 1px solid var(--line); border-radius: 0;
+  background: transparent; padding: 4px 14px; font-size: 12.5px; color: var(--text-soft);
+}
+.interpret-tabs button:last-child { border-right: 0; }
+.interpret-tabs button.active { background: var(--lavender); color: var(--indigo); font-weight: 600; }
+.interpret-tabs button:hover:not(:disabled) { background: var(--glacier); color: var(--indigo); }
+.spin { animation: k04-spin 1.1s linear infinite; }
+@keyframes k04-spin { to { transform: rotate(360deg); } }
+@media (max-width: 900px) {
+  .interpret-layout { grid-template-columns: minmax(0, 1fr); }
+  .interpret-list { position: static; }
+}
+
+/* 文献对比：行是比较维度、列是论文。生成后收起选择器，首屏直接给对比表；
+   长说明按需展开，「仅题录」与「未报告」分开标注，证据可回到原文页。
+   颜色、字体全部取全站 CSS 变量，随配色方案切换。 */
+.compare-page { gap: 1rem; min-width: 0; }
+.compare-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.compare-stats { margin: 0; }
+.compare-tools { align-items: center; gap: .4rem; }
+.compare-tools .spacer { flex: 1 1 auto; }
+.compare-table-wrap { overflow-x: auto; }
+.compare-table { width: 100%; min-width: 40rem; border-collapse: collapse; font-size: 13px; }
+.compare-table th, .compare-table td { border-bottom: 1px solid var(--line); padding: 8px 10px; vertical-align: top; text-align: left; }
+.compare-table thead th { font-size: 12px; color: var(--text-soft); font-weight: 600; }
+.compare-table tbody th { width: 8rem; min-width: 6rem; color: var(--text-soft); font-weight: 600; }
+.compare-col-label { display: block; font-size: 11px; color: var(--text-soft); }
+.compare-col-title { display: block; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compare-flag {
+  display: inline-block; margin-top: 2px; padding: 1px 7px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--paper); color: var(--text-soft); font-size: 11px;
+}
+.compare-flag.is-bibliographic { color: var(--grape); border-color: var(--grape); }
+.compare-flag.is-unreported { border-style: dashed; }
+.compare-cell-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.compare-cell-foot { display: flex; align-items: center; gap: .3rem; margin-top: 4px; }
+.compare-cell-foot .icon-btn { width: 24px; height: 24px; }
+.compare-quotes { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+.compare-quotes p { margin: 0; overflow-wrap: anywhere; }
+.compare-warnings { margin: 0; padding-inline-start: 1.1rem; display: grid; gap: .25rem; font-size: 12.5px; color: var(--text-soft); }
+
+/* 窄屏：只有对比表横向滚动，其余内容不产生横向溢出 */
+@media (max-width: 760px) {
+  .compare-head { flex-direction: column; align-items: stretch; }
+  .compare-tools { flex-wrap: wrap; }
+  .compare-table { min-width: 34rem; }
+  .compare-col-title { max-width: 12rem; }
+}
+
+/* 来源文献折叠区：标题行显示已选篇数与展开箭头，收起时仍保留主操作按钮。 */
+.source-scope { gap: .6rem; }
+.source-scope-head { align-items: center; gap: .5rem; }
+.source-scope-toggle {
+  display: inline-flex; align-items: center; gap: .4rem;
+  background: none; border: 0; padding: 0; cursor: pointer;
+  font-size: 13px; font-weight: 600; color: var(--text);
+}
+.source-scope-toggle:hover { color: var(--indigo); }
+.source-scope-body[hidden] { display: none; }
+
+/* 研究空白分析：候选线索紧凑列表 + 行内详情 + 收起的历史候选。 */
+.gaps-page { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+.gaps-list-head { display: flex; align-items: baseline; gap: .5rem; margin: .2rem 0 .4rem; }
+.gaps-list-head h2 { font-size: 15px; }
+.gaps-list-head select { max-width: 8rem; }
+.gap-rows { display: grid; gap: .3rem; }
+.gap-row { border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--paper); }
+.gap-row.is-open { border-color: var(--indigo); background: var(--lavender); }
+.gap-row-head {
+  display: flex; align-items: center; gap: .6rem; width: 100%;
+  padding: 8px 10px; background: none; border: 0; cursor: pointer; text-align: left; color: inherit;
+}
+.gap-row-head:hover { color: var(--indigo); }
+.gap-row-title { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gap-row-status {
+  flex: none; font-size: 11px; color: var(--text-soft);
+  border: 1px solid var(--line); border-radius: 999px; padding: 1px 7px;
+}
+.gap-row-batch {
+  flex: none; font-size: 11px; color: var(--indigo);
+  border: 1px solid var(--indigo); border-radius: 999px; padding: 1px 7px;
+}
+.gap-row-detail { display: grid; gap: .35rem; padding: .6rem 10px 10px; border-top: 1px solid var(--line); }
+.gap-row-detail h4 { margin: .2rem 0 0; font-size: 12px; color: var(--text-soft); }
+.gap-row-detail p { margin: 0; }
+.gap-level { gap: .25rem; }
+.gap-row-actions { gap: .4rem; margin-top: .2rem; }
+.gaps-history { gap: .5rem; }
+.gaps-history-toggle {
+  display: inline-flex; align-items: center; gap: .4rem; justify-self: start;
+  background: none; border: 0; padding: 0; cursor: pointer;
+  font-size: 13px; font-weight: 600; color: var(--text);
+}
+.gaps-history-toggle:hover { color: var(--indigo); }
+.gaps-history-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .25rem; }
+.gaps-history-list li {
+  display: flex; align-items: center; gap: .6rem;
+  padding: 5px 10px; border: 1px solid var(--line); border-radius: var(--radius-control);
+  background: var(--paper);
+}
+.gaps-history-list .gap-row-title { color: var(--text-soft); }
+
+/* 窄屏：候选标题最多两行，其余内容不产生横向溢出 */
+@media (max-width: 760px) {
+  .gap-row-title {
+    white-space: normal; overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  }
+}
 
 /* 文献知识图谱：Canvas 图谱 + 右侧详情栏。
    颜色、字体、圆角全部取全站 CSS 变量，随配色方案切换。 */
@@ -1435,3 +1676,170 @@ a.btn-light { line-height: 1.5; }
 .memory-option-text strong { font-size: 13px; font-weight: 600; }
 .memory-option-text .muted { line-height: 1.6; }
 .memory-option svg { flex: 0 0 auto; margin-top: 3px; color: var(--indigo); }
+
+/* ══ 操作菜单：桌面浮层 / 窄屏底部面板 ════════════════════════════════ */
+
+.action-menu-anchor { display: inline-flex; }
+.action-menu {
+  position: fixed; z-index: 95;
+  min-width: 208px; max-width: 288px; max-height: min(78vh, 520px);
+  overflow-y: auto; overscroll-behavior: contain;
+  padding: 6px;
+  border: 1px solid var(--line); border-radius: var(--radius-modal);
+  background: var(--paper);
+  box-shadow: 0 14px 34px rgba(38, 43, 68, 0.18);
+  animation: drawer-fade 120ms ease;
+}
+.action-menu-group {
+  margin: 6px 9px 4px; font-size: 11.5px; letter-spacing: .05em; color: var(--text-soft);
+}
+.action-menu-sep { height: 1px; margin: 5px 6px; background: var(--line); }
+.action-menu-item {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 7px 9px; text-align: left;
+  border: 0; border-radius: var(--radius-control); background: transparent;
+  color: var(--text); font-size: 13px;
+}
+.action-menu-item:hover:not(:disabled), .action-menu-item:focus-visible {
+  background: var(--lavender); color: var(--indigo); outline: none;
+}
+.action-menu-item:disabled { color: var(--text-soft); cursor: default; }
+.action-menu-item.is-danger { color: var(--danger); }
+.action-menu-item.is-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 10%, var(--paper)); color: var(--danger);
+}
+.action-menu-icon { flex: 0 0 auto; display: inline-flex; color: var(--text-soft); }
+.action-menu-item:hover:not(:disabled) .action-menu-icon { color: var(--indigo); }
+.action-menu-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.action-menu-hint { flex: 0 0 auto; font-size: 11px; color: var(--text-soft); }
+.action-menu-more { flex: 0 0 auto; color: var(--text-soft); }
+
+/* 二级选择器：作为菜单的下一级显示，可返回上一级 */
+.action-submenu { display: flex; flex-direction: column; }
+.action-submenu-note { margin: 4px 9px 2px; font-size: 11.5px; color: var(--text-soft); }
+.action-menu-item.is-back {
+  margin-top: 5px; border-top: 1px solid var(--line);
+  border-radius: 0 0 var(--radius-control) var(--radius-control);
+}
+
+/* 窄屏：菜单改为底部操作面板 */
+.action-sheet-mask {
+  position: fixed; inset: 0; z-index: 95;
+  display: flex; align-items: flex-end;
+  background: rgba(38, 43, 68, 0.30);
+  animation: drawer-fade 160ms ease;
+}
+.action-sheet-mask > div { width: 100%; }
+.action-menu.is-sheet {
+  position: static; width: 100%; max-width: none; max-height: 74vh;
+  border-radius: var(--radius-modal) var(--radius-modal) 0 0; border-bottom: 0;
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+}
+
+/* ══ 侧栏「项目」「最近」区块 ═══════════════════════════════════════ */
+
+.projects-head-actions, .recent-head-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.projects-filter, .recent-filter {
+  width: 26px; height: 26px; border-color: transparent; background: transparent;
+}
+.projects-filter:hover:not(:disabled), .projects-filter:focus-visible,
+.recent-filter:hover:not(:disabled), .recent-filter:focus-visible {
+  border-color: transparent; background: color-mix(in srgb, var(--bg-sub) 58%, transparent);
+}
+
+.recent { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+.recent-head { display: flex; align-items: center; gap: 4px; }
+.recent-toggle {
+  flex: 1 1 auto; min-width: 0;
+  display: flex; align-items: center; gap: 6px;
+  padding: 6px 8px; text-align: left;
+  border: 0; border-radius: var(--radius-control); background: transparent;
+  color: var(--text-soft); font-size: 12.8px;
+}
+.recent-toggle:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bg-sub) 58%, transparent); color: var(--indigo);
+}
+.recent-toggle svg { flex: 0 0 auto; margin-left: auto; transition: transform 120ms ease; }
+.recent-toggle svg.expanded { transform: rotate(180deg); }
+.recent-list { display: flex; flex-direction: column; gap: 1px; margin-top: 4px; }
+.recent-empty { margin: 4px 8px 8px; }
+.recent-hint { margin: 6px 8px 2px; line-height: 1.6; }
+
+/* 项目行：图钉 + 名称（过长省略）+ 行尾「…」 */
+.project-item { display: flex; flex-direction: column; }
+.project-row-wrap { display: flex; align-items: center; gap: 2px; }
+.project-row .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-pin { flex: 0 0 auto; color: var(--rose-deep); }
+.project-more {
+  width: 24px; height: 24px; flex: 0 0 auto;
+  border-color: transparent; background: transparent; opacity: .6;
+}
+.project-row-wrap:hover .project-more, .project-more:focus-visible { opacity: 1; }
+
+/* 项目内对话：左侧一条细线表示层级归属 */
+.project-sessions {
+  display: flex; flex-direction: column; gap: 1px;
+  margin: 2px 0 4px 10px; padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.project-empty { margin: 2px 4px 4px; }
+.project-new-chat {
+  display: flex; align-items: center; gap: 5px; align-self: flex-start;
+  padding: 4px 8px; margin-top: 2px;
+  border: 0; border-radius: var(--radius-control); background: transparent;
+  color: var(--text-soft); font-size: 12.5px;
+}
+.project-new-chat:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bg-sub) 58%, transparent); color: var(--indigo);
+}
+
+/* 对话行：当前对话高亮，长标题省略，行尾「…」始终可点 */
+.session-row { display: flex; align-items: center; gap: 2px; border-radius: var(--radius-control); }
+.session-row:hover { background: color-mix(in srgb, var(--bg-sub) 58%, transparent); }
+.session-row.is-current { background: var(--lavender); }
+.session-row-main {
+  flex: 1 1 auto; min-width: 0;
+  display: flex; align-items: center; gap: 5px;
+  padding: 5px 8px; text-align: left;
+  border: 0; border-radius: var(--radius-control); background: transparent;
+  color: var(--text-soft); font-size: 12.8px;
+}
+.session-row.is-current .session-row-main { color: var(--indigo); font-weight: 600; }
+.session-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-pin { flex: 0 0 auto; color: var(--rose-deep); }
+.session-lock { flex: 0 0 auto; color: var(--text-soft); }
+.session-menu-wrap { flex: 0 0 auto; display: inline-flex; }
+.session-more {
+  width: 24px; height: 24px; flex: 0 0 auto;
+  border-color: transparent; background: transparent; opacity: .6;
+}
+.session-row:hover .session-more, .session-more:focus-visible { opacity: 1; }
+
+/* 侧栏提示条：复制结果、保存失败等短反馈 */
+.sidebar-notice {
+  margin: 8px 0 0; padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: var(--bg-sub); color: var(--text);
+  font-size: 12.5px; line-height: 1.6;
+}
+
+/* 确认框里的正文与危险按钮 */
+.confirm-text { margin: 0 0 8px; font-size: 14px; color: var(--text); }
+button.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 38%, var(--line)); }
+button.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 10%, var(--paper));
+  border-color: var(--danger); color: var(--danger);
+}
+
+/* 会话页标题：标题 + 锁定标记 */
+.home-chat-title.is-session {
+  display: inline-flex; align-items: center; gap: 8px;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* 侧栏收起：只保留图标行，列表不展开 */
+.shell.collapsed .recent-toggle .label { display: none; }
+.shell.collapsed .recent-toggle { justify-content: center; }
+.shell.collapsed .recent-toggle svg { margin-left: 0; }
+.shell.collapsed .project-row > svg:last-child { display: none; }
+.shell.collapsed .projects-list, .shell.collapsed .recent-list { display: none; }

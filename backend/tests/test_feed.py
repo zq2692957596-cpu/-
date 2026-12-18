@@ -118,6 +118,16 @@ class GetFeedTest(FeedTestBase):
         self.assertEqual(item["doc_id"], "d1")
         self.assertEqual(item["key"], "doi:10.1/aaa")
         self.assertEqual(item["image_url"], "")
+        # 收藏标记与收藏夹、我的文献共享：入库未收藏时为空心，收藏后为实心
+        self.assertFalse(item["starred"])
+        store.set_starred(["d1"], True)
+        with patch.object(feed, "_fetch_openalex_list", return_value=rows):
+            payload = feed.get_feed("smart")
+        self.assertTrue(payload["items"][0]["starred"])
+        store.set_starred(["d1"], False)
+        with patch.object(feed, "_fetch_openalex_list", return_value=rows):
+            payload = feed.get_feed("smart")
+        self.assertFalse(payload["items"][0]["starred"])
 
     def test_stale_cache_triggers_background_refresh(self) -> None:
         rows = [_result("w1", "10.1/aaa", "缓存里的论文", "2026-09-01")]

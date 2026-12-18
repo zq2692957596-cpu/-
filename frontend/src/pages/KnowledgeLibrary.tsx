@@ -2,7 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { api } from '../services/api'
 import type { Entry, EntryInput, EntryKind } from '../types/workspace'
-import { PaperPicker, useLibraryDocuments } from './ResearchWorkspace'
+import { PaperPicker } from '../components/analysis/SourceScope'
+import { useLibraryDocuments } from './ResearchWorkspace'
 
 const labels = { material: '综述素材整理', card: '知识卡片', package: '阶段性素材包' }
 const empty: EntryInput = { title: '', body: '', doc_ids: [], item_ids: [] }

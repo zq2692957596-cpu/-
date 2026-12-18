@@ -23,7 +23,7 @@ export const topLinks: (Page & { icon: LucideIcon })[] = [
  */
 export const groups: Group[] = [
   { label: '文献分析', icon: FlaskConical, pages: [
-    { path: '/analysis/pdf', label: '文献解读' },
+    { path: '/analysis/interpret', label: '文献解读' },
     { path: '/analysis/compare', label: '文献对比' },
     { path: '/gaps', label: '研究空白分析' },
   ] },

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { CircleCheck, X } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { analysisHref, nextRunId } from '../utils/analysisActions'
+import { analysisHref } from '../utils/analysisActions'
+import { saveAnalysisScope } from '../utils/analysisScope'
 import { importHintDisabled, setImportHintDisabled } from '../utils/importHint'
 
 /** 合并窗口：导入成功后等待这么久，期间的新导入会累加进同一批次 */
@@ -71,12 +72,13 @@ export default function ImportSuccessToast({ batch, onDismiss }: {
     onDismiss()
   }
 
-  // 单篇走解读、多篇走对比；带 run 编号，目标页据此自动执行一次分析
+  // 单篇走解读、多篇走对比；只带入文献，分析由用户在目标页发起
   const analyzeHref = batch.docIds.length === 1
-    ? analysisHref('interpret', batch.docIds, nextRunId())
+    ? analysisHref('interpret', batch.docIds)
     : batch.docIds.length >= 2
-      ? analysisHref('compare', batch.docIds, nextRunId())
+      ? analysisHref('compare', batch.docIds)
       : ''
+  const analyzeLabel = batch.docIds.length === 1 ? '去解读' : '去对比'
 
   return <div className="import-toast" role="status" aria-live="polite"
     onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
@@ -84,7 +86,7 @@ export default function ImportSuccessToast({ batch, onDismiss }: {
     <span className="import-toast-text">导入成功，共 {batch.count} 篇文献</span>
     <span className="import-toast-actions">
       {analyzeHref && <Link className="primary import-toast-primary" to={analyzeHref}
-        onClick={close}>立即分析</Link>}
+        onClick={() => { saveAnalysisScope(batch.docIds); close() }}>{analyzeLabel}</Link>}
       <button type="button" className="import-toast-later" onClick={close}>稍后再说</button>
       <button type="button" className="import-toast-close" aria-label="关闭提示"
         title="关闭提示" onClick={close}><X size={14} /></button>
