@@ -5,7 +5,7 @@ import hashlib
 import json
 from typing import Any, Dict, List, Optional
 
-from .. import store
+from .. import eligibility, store
 from . import literature_report_service, performance_service
 
 DIMENSIONS: Dict[str, tuple] = {
@@ -62,7 +62,8 @@ def _public_ref(doc: Any) -> str:
     return title[:18] + "…" if len(title) > 18 else title
 
 
-def _paper(doc: Any, report: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def _paper(doc: Any, report: Optional[Dict[str, Any]], info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    source = (info or {}).get("source") or ("report" if report else "bibliographic")
     return {
         "doc_id": doc.id,
         "paper_id": doc.paper_id or doc.id,
@@ -74,14 +75,16 @@ def _paper(doc: Any, report: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "report_id": report.get("report_id", "") if report else "",
         "model": report.get("model", "") if report else "",
         "has_report": bool(report),
-        # 来源类型：有精读报告 / 只有题录信息
-        "source": "report" if report else "bibliographic",
+        # 精读报告是否带有可回查的原文证据（摘录 + 页码）
+        "traceable": bool((info or {}).get("report_ok", bool(report))),
+        # 来源类型：精读报告 / 仅解析成功（无精读报告）
+        "source": source,
     }
 
 
 def build_comparison(doc_ids: List[str], dimension: str = "research") -> Dict[str, Any]:
     wanted = list(dict.fromkeys(doc_ids or []))
-    if not 2 <= len(wanted) <= 10:
+    if not wanted or len(wanted) > 10:
         raise ComparisonError("请选择 2 至 10 篇不同文献")
     docs = []
     for doc_id in wanted:
@@ -92,16 +95,24 @@ def build_comparison(doc_ids: List[str], dimension: str = "research") -> Dict[st
     if dimension not in DIMENSIONS:
         raise ComparisonError("未知的比较维度")
 
+    # 来源准入：题名可识别且可追溯到原文；不足 2 篇可分析文献时提示还差几篇
+    admission = eligibility.admit(docs, minimum=2)
+    if admission["shortage"]:
+        raise ComparisonError(eligibility.shortage_message(
+            "compare", 2, len(docs), len(admission["admitted"]), admission["excluded"]))
+    eligible_docs = admission["admitted"]
+
     papers: List[Dict[str, Any]] = []
     matrix: Dict[str, List[Dict[str, Any]]] = {name: [] for name in (*DIMENSIONS, "evidence")}
     warnings: List[str] = []
     seen_doi: set[str] = set()
 
-    for doc in docs:
+    for doc in eligible_docs:
         report = literature_report_service.get_cached_report(doc.id)
+        info = eligibility.assess(doc, report)
         fields = report.get("fields") or {} if report else {}
         evidence = report.get("evidence") or [] if report else []
-        papers.append(_paper(doc, report))
+        papers.append(_paper(doc, report, info))
         ref = _public_ref(doc)
         if doc.doi:
             if doc.doi.lower() in seen_doi:
@@ -110,7 +121,7 @@ def build_comparison(doc_ids: List[str], dimension: str = "research") -> Dict[st
         else:
             warnings.append(f"{ref} 缺少 DOI，独立研究身份需人工确认")
         if not fields:
-            warnings.append(f"{ref} 尚无 AI 精读报告，本次只比较题录信息")
+            warnings.append(f"{ref} 尚无 AI 精读报告，对比矩阵中该篇只能标为未报告")
 
         for name, keys in DIMENSIONS.items():
             items = []
@@ -123,9 +134,8 @@ def build_comparison(doc_ids: List[str], dimension: str = "research") -> Dict[st
                     "field": key,
                     "label": FIELD_LABELS.get(key, key),
                     "content": value,
-                    # 报告写了这个维度 / 报告没写 / 这篇只有题录
-                    "status": STATUS_REPORTED if raw else (
-                        STATUS_NOT_REPORTED if report else STATUS_BIBLIOGRAPHIC),
+                    # 报告写了这个维度 / 报告没写（含尚无精读报告）
+                    "status": STATUS_REPORTED if raw else STATUS_NOT_REPORTED,
                     "evidence": _evidence_for(evidence, key),
                 })
             matrix[name].append({"doc_id": doc.id, "paper_id": doc.paper_id or doc.id, "items": items})
@@ -154,7 +164,7 @@ def build_comparison(doc_ids: List[str], dimension: str = "research") -> Dict[st
     if normalized_count:
         warnings.append(f"性能对比已按白名单统一 {normalized_count} 处单位（括号内为原值）；"
                         "白名单外的指标与复合单位保留原样，未做换算")
-    warnings.append("单位换算仅为等价展示；实验条件不同的数据不直接排名，须人工核验原文。")
+    warnings.append("单位换算仅为等价展示；实验条件不同的数据不直接排名，请以原始文献为准。")
 
     result = {
         "schema_version": "1.0",
@@ -169,6 +179,8 @@ def build_comparison(doc_ids: List[str], dimension: str = "research") -> Dict[st
             "unit_count": len(performance_service.UNITS),
         },
         "quality_warnings": warnings,
+        # 本次实际进入对比的合格文献与被排除的待补全文献（含原因与下一步操作）
+        "scope": eligibility.scope_payload(eligible_docs, admission["excluded"], wanted),
     }
     result["comparison_id"] = hashlib.sha256(
         json.dumps(result, sort_keys=True, ensure_ascii=False, allow_nan=False).encode("utf-8")

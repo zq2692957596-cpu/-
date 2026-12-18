@@ -1,3 +1,50 @@
+/** 来源准入：单篇文献的可分析资格（后端 backend/eligibility.py 统一计算）。 */
+export interface Eligibility {
+  status: 'eligible' | 'title_unverified' | 'incomplete' | 'duplicate'
+  eligible: boolean
+  label: string
+  title_ok: boolean
+  title_detail: string
+  report_ok: boolean
+  report_has_fields: boolean
+  report_traceable: boolean
+  parsed_ok: boolean
+  parse_status: string
+  source: 'report' | 'parsed' | 'bibliographic' | ''
+  issues: string[]
+  reasons: string[]
+  next_actions: string[]
+  report_id?: string
+}
+
+/** 被分析结果排除的文献（待补全 / 题名待核验 / 重复 DOI / 已移除）。 */
+export interface ExcludedDoc {
+  doc_id: string
+  title: string
+  authors?: string[]
+  year?: number | null
+  doi?: string
+  author_year?: string
+  eligible?: boolean
+  status: string
+  label: string
+  issues: string[]
+  reasons: string[]
+  next_actions: string[]
+  /** 仅前端：文献库里找不到该 ID（已删除或不在当前库） */
+  missing?: boolean
+}
+
+/** 分析结果实际使用的范围（只含合格文献）与被排除的文献。 */
+export interface AnalysisScopeInfo {
+  doc_ids: string[]
+  requested?: string[]
+  excluded?: ExcludedDoc[]
+  limited?: boolean
+  /** 全库范围（未限定勾选）时实际使用的合格文献 id */
+  used_doc_ids?: string[]
+}
+
 export interface Document {
   id: string
   title: string
@@ -11,6 +58,11 @@ export interface Document {
   topic_id: string | null
   missing_fields: string[]
   starred?: boolean
+  pdf_name?: string
+  pdf_path?: string
+  parse_status?: string
+  ai_status?: string
+  eligibility?: Eligibility
 }
 
 export interface Topic {
@@ -37,6 +89,7 @@ export interface Gap {
   verification_note: string
   created_at?: string
   name?: string
+  summary?: string
   progress?: string
   unresolved?: string
   support_evidence?: { doc_id: string; title: string; quote: string; locator: string; page: number }[]
@@ -176,6 +229,9 @@ export interface Project {
   pinned: boolean
   /** 项目简介 */
   description: string
+  /** 侧栏项目图标名（默认 folder）与主题色（空串表示用默认色） */
+  icon: string
+  color: string
   created_at: string
 }
 

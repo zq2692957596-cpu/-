@@ -21,11 +21,25 @@ class Selection(BaseModel):
     ids: list[str] = Field(max_length=20)
 
 
+class Excerpt(BaseModel):
+    """研究素材里的一条精读摘录（用于去重与来源展示）。"""
+    key: str = Field(default="", max_length=64)
+    doc_id: str = Field(default="", max_length=100)
+    doc_title: str = Field(default="", max_length=500)
+    label: str = Field(default="", max_length=100)
+    page: Optional[int] = None
+    text: str = Field(default="", max_length=5000)
+
+
 class Entry(BaseModel):
     title: str = Field(min_length=1, max_length=250)
     body: str = Field(default="", max_length=50000)
     doc_ids: list[str] = Field(default_factory=list, max_length=100)
     item_ids: list[str] = Field(default_factory=list, max_length=100)
+    # 知识卡片的学习阶段：concept（基础概念）/ principle（工作原理）/ example（文献实例）
+    stage: str = Field(default="", max_length=20)
+    # 研究素材从精读报告选取的摘录；同一条摘录重复加入时按 key 去重
+    excerpts: list[Excerpt] = Field(default_factory=list, max_length=500)
 
 
 class MaterialExtractRequest(BaseModel):
@@ -127,7 +141,7 @@ def analyze(action: Literal["compare", "gaps", "organize"], selection: Selection
         raise HTTPException(422, "可用文献证据不足，请补充摘要或可解析的 PDF")
     task = {
         "compare": "对比所选文献的研究主题、材料、方法和结果，指出资料缺失之处。",
-        "gaps": "仅根据所选文献提出 0–5 条候选研究空白，说明适用范围及待核验问题。",
+        "gaps": "仅根据所选文献提出 0–5 条候选研究方向，说明适用范围与尚待验证的问题；证据不足时不输出。",
         "organize": "整理综述素材，保留来源标识，说明资料局限。",
     }[action]
     prompt = (f"{task}\n返回 JSON 对象，字段 items 是数组，每项包括 title、summary、"
@@ -158,18 +172,54 @@ def analyze(action: Literal["compare", "gaps", "organize"], selection: Selection
     return {"items": verified}
 
 
+def normalize_entry(data: Dict[str, Any]) -> Dict[str, Any]:
+    """兼容旧记录：缺少 stage / excerpts 等新字段时补默认值，不改动已有内容。"""
+    data = dict(data)
+    data.setdefault("stage", "")
+    data.setdefault("excerpts", [])
+    data.setdefault("doc_ids", [])
+    data.setdefault("item_ids", [])
+    data.setdefault("body", "")
+    data.setdefault("sources", [])
+    data["items"] = [normalize_entry(item) for item in data.get("items") or []]
+    return data
+
+
 def load_entry(db, kind, entry_id):
     row = db.execute("SELECT data FROM research_entries WHERE kind=? AND id=?", (kind, entry_id)).fetchone()
     if not row:
         raise HTTPException(404, "记录不存在")
-    return json.loads(row["data"])
+    return normalize_entry(json.loads(row["data"]))
 
 
 @router.get("/entries/{kind}")
 def list_entries(kind: Kind):
     with store.connect() as db:
-        return [json.loads(row["data"]) for row in db.execute(
+        return [normalize_entry(json.loads(row["data"])) for row in db.execute(
             "SELECT data FROM research_entries WHERE kind=? ORDER BY updated_at DESC, id", (kind,))]
+
+
+def clear_card_reference(db, card_id: str) -> list[str]:
+    """删除知识卡片后，同步移除专题汇编里对该卡片的引用；来源文献与其他条目保持不变。"""
+    key = f"card:{card_id}"
+    updated: list[str] = []
+    rows = db.execute("SELECT id, data FROM research_entries WHERE kind='package'").fetchall()
+    for row in rows:
+        data = normalize_entry(json.loads(row["data"]))
+        item_ids = data.get("item_ids") or []
+        items = data.get("items") or []
+        has_ref = key in item_ids or any(
+            item.get("kind") == "card" and item.get("id") == card_id for item in items)
+        if not has_ref:
+            continue
+        data["item_ids"] = [value for value in item_ids if value != key]
+        data["items"] = [item for item in items
+                         if not (item.get("kind") == "card" and item.get("id") == card_id)]
+        data["updated_at"] = store.now_iso()
+        db.execute("UPDATE research_entries SET data=?, updated_at=? WHERE id=?",
+                   (json.dumps(data, ensure_ascii=False), data["updated_at"], row["id"]))
+        updated.append(row["id"])
+    return updated
 
 
 def persist(kind, entry, entry_id=None):
@@ -188,8 +238,7 @@ def persist(kind, entry, entry_id=None):
             sources.append(source_reference(doc) if doc else old_sources[doc_id])
         items = []
         if kind == "package":
-            if not entry.item_ids:
-                raise HTTPException(400, "请至少选择一条素材或知识卡片")
+            # 允许先建空专题，再逐步添加内容；条目顺序与 item_ids 一致
             old_items = {f'{item["kind"]}:{item["id"]}': item for item in previous.get("items", [])}
             for key in dict.fromkeys(entry.item_ids):
                 item_kind, _, item_id = key.partition(":")
@@ -203,7 +252,12 @@ def persist(kind, entry, entry_id=None):
                         raise
                     item = old_items[key]
                 items.append(item)
-        data = {**entry.model_dump(), "title": title, "id": entry_id or uuid4().hex,
+        dumped = entry.model_dump()
+        # 旧客户端未提交 stage / excerpts 时沿用原值，避免编辑素材时丢掉摘录去重记录
+        for field in ("stage", "excerpts"):
+            if field not in entry.model_fields_set and previous:
+                dumped[field] = previous.get(field, "" if field == "stage" else [])
+        data = {**dumped, "title": title, "id": entry_id or uuid4().hex,
                 "kind": kind, "sources": sources, "items": items, "updated_at": store.now_iso()}
         db.execute("""INSERT INTO research_entries(id, kind, data, updated_at) VALUES(?,?,?,?)
                       ON CONFLICT(id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at""",
@@ -227,9 +281,11 @@ def edit_entry(kind: Kind, entry_id: str, entry: Entry,
 def delete_entry(kind: Kind, entry_id: str,
                  _user: Optional[Dict[str, Any]] = Depends(auth.require_login_if_enforced)):
     with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         if not db.execute("DELETE FROM research_entries WHERE id=? AND kind=?", (entry_id, kind)).rowcount:
             raise HTTPException(404, "记录不存在")
-    return {"deleted": True}
+        packages = clear_card_reference(db, entry_id) if kind == "card" else []
+    return {"deleted": True, "packages_updated": packages}
 
 
 def export_lines(entry):

@@ -3,10 +3,10 @@ import type { PointerEvent as ReactPointerEvent, WheelEvent as ReactWheelEvent }
 import { Download, Minus, Plus, RotateCcw } from 'lucide-react'
 import { api } from '../../services/api'
 
-/* ── 文献知识图谱：多文献关键词网络 ───────────────────────────────
-   移植自知识图谱独立应用的 Canvas 交互（筛选、选点、拖动、平移、
-   缩放、重置、共现开关、点击看各篇词频与来源），配色与字体全部沿用
-   全站 CSS 变量，随配色方案切换，不引入外部配色。 */
+/* ── 文献知识图谱：多文献主题关系网络 ───────────────────────────────
+   颜色 = 主题簇（概念），方形 = 文献，圆形 = 概念，圆点大小 = 覆盖的本批文献数；
+   共现或共享文献越多，布局越近、连线越粗。配色与字体全部沿用全站 CSS 变量，
+   节点详情标出同义归并的原文术语、词频、页码、关联依据与来源文献。 */
 
 export interface GraphPaper {
   doc_id: string
@@ -21,12 +21,19 @@ export interface GraphPaper {
   keywords: number
 }
 
+export interface GraphTermForm {
+  term: string
+  count: number
+}
+
 export interface GraphDetail {
   doc_id: string
   count: number
   top_in_paper: boolean
   pages: number[]
   source: string
+  /** 原文里实际出现过的中英文写法（同义归并依据） */
+  terms?: GraphTermForm[]
   items: { item_id: string | null; field: string; pages: number[]; refs: string[]; text: string }[]
 }
 
@@ -38,8 +45,12 @@ export interface GraphNode {
   doc_id?: string
   reports: string[]
   count: number
+  /** 关键词圆点半径：由覆盖的本批文献数决定 */
   size: number
+  coverage?: number
   series: number
+  cluster?: number
+  cluster_label?: string
   shared: boolean
   source?: string
   details?: GraphDetail[]
@@ -54,11 +65,20 @@ export interface GraphEdge {
   per_report?: { doc_id: string; blocks: number }[]
 }
 
+export interface GraphCluster {
+  id: number
+  label: string
+  terms: string[]
+  papers: string[]
+  count: number
+}
+
 export interface GraphData {
   version: string
   papers: GraphPaper[]
   nodes: GraphNode[]
   edges: GraphEdge[]
+  clusters?: GraphCluster[]
   top_keywords: { doc_id: string; keywords: { term: string; count: number }[] }[]
   settings: { top_n: number; min_cooccurrence: number; source_mode: string }
   notice: string
@@ -68,6 +88,7 @@ interface Positioned extends GraphNode { x: number; y: number }
 
 const SERIES_VARS = ['--series-1', '--series-2', '--series-3', '--series-4', '--series-5', '--series-6']
 const TAU = Math.PI * 2
+const PAPER_RADIUS = 24
 
 /** 读取全站 CSS 变量，保证图谱配色跟随配色方案切换。 */
 function usePalette() {
@@ -97,18 +118,34 @@ function readPalette() {
   }
 }
 
-/** 节点半径：文献为方块，关键词为圆点。 */
-function radiusOf(node: GraphNode) { return node.kind === 'paper' ? 27 : node.size + 1 }
+type Palette = ReturnType<typeof readPalette>
+
+/** 颜色只表达主题簇：文献统一用深色方形，概念按簇取色。 */
+function clusterColor(cluster: number, palette: Palette) {
+  const count = palette.series.length
+  return palette.series[((cluster % count) + count) % count]
+}
+
+function colorOfNode(node: GraphNode, palette: Palette) {
+  if (node.kind === 'paper') return palette.ink
+  return clusterColor(node.cluster ?? node.series ?? 0, palette)
+}
+
+/** 节点半径：文献为固定大小方块，概念圆点由后端按覆盖文献数给出。 */
+function radiusOf(node: GraphNode) {
+  return node.kind === 'paper' ? PAPER_RADIUS : Math.max(7, node.size)
+}
 
 /**
  * 确定性力导向布局：文献节点锚定在外圈，关键词节点围绕所属文献分布，
- * 再按真实边做斥力与吸引迭代。不产生任何隐含关系。
+ * 再按真实边做斥力与吸引迭代：共现文本单元越多、共享文献越多的概念彼此越近。
+ * 不产生任何隐含关系。
  */
 function layout(nodes: GraphNode[], edges: GraphEdge[]): Positioned[] {
   const visible: Positioned[] = nodes.map(node => ({ ...node, x: 0, y: 0 }))
   if (!visible.length) return visible
   const papers = visible.filter(node => node.kind === 'paper')
-  const outer = Math.max(180, papers.length * 47)
+  const outer = Math.max(190, papers.length * 52)
   const center = new Map<string, Positioned>()
   papers.forEach((paper, index) => {
     const angle = (TAU * index) / Math.max(1, papers.length) - Math.PI / 2
@@ -138,8 +175,9 @@ function layout(nodes: GraphNode[], edges: GraphEdge[]): Positioned[] {
   })
 
   const index = new Map(visible.map((node, position) => [node.id, position]))
+  const keywordList = visible.filter(node => node.kind === 'keyword')
   const count = visible.length
-  for (let step = 0; step < 140; step += 1) {
+  for (let step = 0; step < 170; step += 1) {
     const fx = new Float64Array(count)
     const fy = new Float64Array(count)
     for (let i = 0; i < count; i += 1) {
@@ -160,12 +198,35 @@ function layout(nodes: GraphNode[], edges: GraphEdge[]): Positioned[] {
       const a = visible[i], b = visible[j]
       const dx = b.x - a.x, dy = b.y - a.y
       const distance = Math.max(1, Math.hypot(dx, dy))
-      const ideal = edge.type === 'belongs' ? 125 : 100
-      const force = Math.max(-5, Math.min(6, (distance - ideal) * (edge.type === 'belongs' ? 0.018 : 0.008)))
+      let ideal = 122
+      let strength = 0.018
+      if (edge.type === 'cooccurrence') {
+        // 共现的文本单元越多：理想距离越近、拉力越强
+        ideal = Math.max(44, 130 - 12 * Math.sqrt(Math.max(1, edge.weight)))
+        strength = Math.max(0.007, Math.min(0.02, 0.006 + edge.weight * 0.00045))
+      }
+      const force = Math.max(-5, Math.min(6, (distance - ideal) * strength))
       fx[i] += force * dx / distance; fy[i] += force * dy / distance
       fx[j] -= force * dx / distance; fy[j] -= force * dy / distance
     })
-    const cooling = 1 - step / 180
+    // 共享文献越多（即便没有共现连线）概念之间也有额外拉力，布局更近
+    for (let i = 0; i < keywordList.length; i += 1) {
+      for (let j = i + 1; j < keywordList.length; j += 1) {
+        const a = keywordList[i], b = keywordList[j]
+        let shared = 0
+        a.reports.forEach(id => { if (b.reports.includes(id)) shared += 1 })
+        if (!shared) continue
+        const ia = index.get(a.id), ib = index.get(b.id)
+        if (ia === undefined || ib === undefined) continue
+        const dx = b.x - a.x, dy = b.y - a.y
+        const distance = Math.max(1, Math.hypot(dx, dy))
+        const ideal = 150 / (1 + 0.55 * shared)
+        const force = Math.max(-4, Math.min(4, (distance - ideal) * (0.0035 + 0.0022 * shared)))
+        fx[ia] += force * dx / distance; fy[ia] += force * dy / distance
+        fx[ib] -= force * dx / distance; fy[ib] -= force * dy / distance
+      }
+    }
+    const cooling = 1 - step / 200
     visible.forEach((node, position) => {
       if (node.kind === 'paper') return
       node.x += Math.max(-12, Math.min(12, fx[position] - node.x * 0.002)) * cooling
@@ -181,22 +242,28 @@ function escapeHtml(value: string) {
   ))
 }
 
-/** 导出离线 HTML：内联 SVG 图谱 + 关键词词频表，颜色沿用当前配色方案。 */
-function buildExportHtml(graph: GraphData, palette: ReturnType<typeof readPalette>) {
+function edgeWidth(edge: GraphEdge) {
+  return edge.type === 'belongs'
+    ? Math.min(2.0, 0.7 + Math.log1p(edge.weight) * 0.16)
+    : Math.min(3.4, 0.7 + Math.log1p(edge.weight) * 0.42)
+}
+
+/** 导出离线 HTML：内联 SVG 图谱 + 主题簇图例 + 关键词词频表，颜色沿用当前配色方案。 */
+function buildExportHtml(graph: GraphData, palette: Palette, title: string) {
   const nodes = layout(graph.nodes, graph.edges)
   const byId = new Map(nodes.map(node => [node.id, node]))
   const xs = nodes.map(node => node.x), ys = nodes.map(node => node.y)
   const minX = Math.min(...xs) - 90, maxX = Math.max(...xs) + 90
   const minY = Math.min(...ys) - 70, maxY = Math.max(...ys) + 70
   const width = Math.max(640, maxX - minX), height = Math.max(420, maxY - minY)
-  const colorOf = (node: GraphNode) => (node.shared ? palette.shared : palette.series[node.series % palette.series.length])
+  const colorOf = (node: GraphNode) => colorOfNode(node, palette)
   const edges = graph.edges.map(edge => {
     const a = byId.get(edge.source), b = byId.get(edge.target)
     if (!a || !b) return ''
-    const stroke = edge.type === 'belongs' ? colorOf(a) : palette.edge
+    const stroke = edge.type === 'belongs' ? palette.ink : colorOf(a)
     const dash = edge.type === 'cooccurrence' ? ' stroke-dasharray="4 4"' : ''
-    const widthValue = edge.type === 'belongs' ? 1.1 : 0.9
-    return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${stroke}" stroke-width="${widthValue}" opacity="0.45"${dash}/>`
+    const opacity = edge.type === 'belongs' ? 0.24 : 0.42
+    return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${stroke}" stroke-width="${edgeWidth(edge).toFixed(2)}" opacity="${opacity}"${dash}/>`
   }).join('')
   const marks = nodes.map(node => {
     const color = colorOf(node)
@@ -209,10 +276,9 @@ function buildExportHtml(graph: GraphData, palette: ReturnType<typeof readPalett
       : `<text x="${node.x}" y="${node.y + Math.max(5, r) + 12}" text-anchor="middle" fill="${palette.ink}" font-size="11">${escapeHtml(node.label)}</text>`
     return shape + label
   }).join('')
-  const legend = graph.papers.map(paper => {
-    const color = palette.series[graph.papers.indexOf(paper) % palette.series.length]
-    return `<span><i style="background:${color}"></i>${escapeHtml(paper.label)} ${escapeHtml(paper.title.slice(0, 28))}</span>`
-  }).join('')
+  const clusters = graph.clusters || []
+  const legend = clusters.map(cluster =>
+    `<span><i style="background:${clusterColor(cluster.id, palette)};border-radius:50%"></i>${escapeHtml(cluster.label)}（${cluster.terms.length} 个概念）</span>`).join('')
   const rows = graph.top_keywords.map(row => {
     const paper = graph.papers.find(item => item.doc_id === row.doc_id)
     const lookup = new Map<string, GraphDetail>()
@@ -221,13 +287,15 @@ function buildExportHtml(graph: GraphData, palette: ReturnType<typeof readPalett
     })
     return row.keywords.map(item => {
       const detail = lookup.get(`${item.term}|${row.doc_id}`)
-      return `<tr><td>${escapeHtml(paper?.label || row.doc_id)}</td><td>${escapeHtml(item.term)}</td><td>${item.count}</td><td>${escapeHtml(paper?.source_label || '')}</td><td>${(detail?.pages || []).join('、') || '—'}</td></tr>`
+      const node = graph.nodes.find(entry => entry.kind === 'keyword' && entry.label === item.term)
+      const forms = (detail?.terms || []).map(form => `${form.term}（${form.count}）`).join('、')
+      return `<tr><td>${escapeHtml(paper?.label || row.doc_id)}</td><td>${escapeHtml(item.term)}</td><td>${escapeHtml(node?.cluster_label || '—')}</td><td>${item.count}</td><td>${escapeHtml(forms || '—')}</td><td>${escapeHtml(paper?.source_label || '')}</td><td>${(detail?.pages || []).join('、') || '—'}</td></tr>`
     }).join('')
   }).join('')
 
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<title>多文献关键词知识图谱</title>
+<title>${escapeHtml(title)}</title>
 <style>
 body{margin:0;padding:24px;background:${palette.bg};color:${palette.ink};font:14px/1.6 ${palette.font}}
 h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:24px 0 8px}
@@ -235,15 +303,16 @@ p.note{color:${palette.edge};font-size:12px;margin:0 0 16px}
 svg{width:100%;height:auto;background:${palette.paper};border:1px solid ${palette.line};border-radius:12px}
 .legend{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px;font-size:12px;color:${palette.ink}}
 .legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}
+.legend .rule{color:${palette.edge}}
 table{width:100%;border-collapse:collapse;font-size:12.5px;background:${palette.paper}}
 th,td{border-bottom:1px solid ${palette.line};padding:6px 8px;text-align:left}
 </style></head><body>
-<h1>多文献关键词知识图谱</h1>
-<p class="note">${escapeHtml(graph.notice)} 节点大小按该词在单篇中的最高出现次数缩放；每个关键词最多保留 4 条较强共现边。</p>
+<h1>${escapeHtml(title)}</h1>
+<p class="note">${escapeHtml(graph.notice)} 图例：颜色 = 主题簇；方形 = 文献，圆形 = 概念；圆点大小 = 概念覆盖的本批文献数；共现或共享文献越多，布局越近、共现连线越粗；实线 = 文献归属，虚线 = 同一文本单元共现。</p>
 <svg viewBox="${minX} ${minY} ${width} ${height}">${edges}${marks}</svg>
-<div class="legend">${legend}<span><i style="background:${palette.shared};border-radius:50%"></i>共享关键词</span><span>实线：归属　虚线：共现</span></div>
+<div class="legend">${legend}<span><i style="background:${palette.ink}"></i>文献（方形）</span><span><i style="background:${palette.series[0]};border-radius:50%"></i>概念（圆形）</span><span class="rule">圆点越大 = 覆盖文献越多　共现越多连线越粗、距离越近　实线：归属　虚线：共现</span></div>
 <h2>关键词词频</h2>
-<table><thead><tr><th>文献</th><th>关键词</th><th>次数</th><th>统计来源</th><th>关联页码</th></tr></thead><tbody>${rows}</tbody></table>
+<table><thead><tr><th>文献</th><th>概念</th><th>主题簇</th><th>次数</th><th>原文术语</th><th>统计来源</th><th>关联页码</th></tr></thead><tbody>${rows}</tbody></table>
 </body></html>`
 }
 
@@ -254,14 +323,16 @@ function buildExportCsv(graph: GraphData) {
     node.details?.forEach(detail => lookup.set(`${node.label}|${detail.doc_id}`, detail))
   })
   const escape = (value: string) => `"${String(value ?? '').replace(/"/g, '""')}"`
-  const lines = [['文献', '关键词', '次数', '统计来源', '关联页码'].map(escape).join(',')]
+  const lines = [['文献', '概念', '主题簇', '次数', '原文术语', '统计来源', '关联页码'].map(escape).join(',')]
   graph.top_keywords.forEach(row => {
     const paper = paperById.get(row.doc_id)
     row.keywords.forEach(item => {
       const detail = lookup.get(`${item.term}|${row.doc_id}`)
+      const node = graph.nodes.find(entry => entry.kind === 'keyword' && entry.label === item.term)
+      const forms = (detail?.terms || []).map(form => `${form.term}（${form.count}）`).join('、')
       lines.push([
-        paper?.label || row.doc_id, item.term, String(item.count),
-        paper?.source_label || '', (detail?.pages || []).join('、'),
+        paper?.label || row.doc_id, item.term, node?.cluster_label || '', String(item.count),
+        forms, paper?.source_label || '', (detail?.pages || []).join('、'),
       ].map(escape).join(','))
     })
   })
@@ -313,6 +384,8 @@ export default function LiteratureGraphPanel({ docIds, title = '文献知识图�
     return () => { active = false }
   }, [requestKey])  // eslint-disable-line react-hooks/exhaustive-deps
 
+  const clusters = useMemo<GraphCluster[]>(() => graph?.clusters || [], [graph])
+
   const visibleNodes = useMemo(() => {
     if (!graph) return []
     return graph.nodes.filter(node => !activePaper || node.reports.includes(activePaper))
@@ -326,9 +399,7 @@ export default function LiteratureGraphPanel({ docIds, title = '文献知识图�
       && (showCooccurrence || edge.type !== 'cooccurrence'))
   }, [graph, visibleNodes, activePaper, showCooccurrence])
 
-  const colorOf = useCallback((node: GraphNode) => (
-    node.shared ? palette.shared : palette.series[node.series % palette.series.length]
-  ), [palette])
+  const colorOf = useCallback((node: GraphNode) => colorOfNode(node, palette), [palette])
 
   // 首次拿到数据或筛选变化时重排并重置视图
   useEffect(() => {
@@ -342,7 +413,7 @@ export default function LiteratureGraphPanel({ docIds, title = '文献知识图�
     const canvas = canvasRef.current
     const width = canvas?.clientWidth || 900
     const height = canvas?.clientHeight || 520
-    const scale = Math.max(0.16, Math.min(1.45, (width - 28) / Math.max(1, maxX - minX), (height - 92) / Math.max(1, maxY - minY)))
+    const scale = Math.max(0.16, Math.min(1.45, (width - 28) / Math.max(1, maxX - minX), (height - 28) / Math.max(1, maxY - minY)))
     viewRef.current = { scale, panX: -((minX + maxX) / 2) * scale, panY: -((minY + maxY) / 2) * scale }
     draw()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -368,6 +439,8 @@ export default function LiteratureGraphPanel({ docIds, title = '文献知识图�
       width / 2 + panX + node.x * scale, height / 2 + panY + node.y * scale,
     ]
     const focusId = hoverId || selectedId
+    const focusNode = focusId ? byId.get(focusId) || null : null
+    const focusCluster = focusNode && focusNode.kind === 'keyword' ? focusNode.cluster : undefined
     const linked = new Set<string>()
     if (focusId) {
       linked.add(focusId)
@@ -375,16 +448,27 @@ export default function LiteratureGraphPanel({ docIds, title = '文献知识图�
         if (edge.source === focusId) linked.add(edge.target)
         if (edge.target === focusId) linked.add(edge.source)
       })
+      // 同一主题簇的概念一并高亮，便于看清簇的范围
+      if (focusCluster !== undefined) {
+        nodes.forEach(node => {
+          if (node.kind === 'keyword' && node.cluster === focusCluster) linked.add(node.id)
+        })
+      }
     }
 
     visibleEdges.forEach(edge => {
       const a = byId.get(edge.source), b = byId.get(edge.target)
       if (!a || !b) return
       const [x, y] = point(a), [u, v] = point(b)
-      const highlighted = Boolean(focusId) && (edge.source === focusId || edge.target === focusId)
-      context.globalAlpha = focusId ? (highlighted ? 0.84 : 0.07) : (edge.type === 'belongs' ? 0.37 : 0.32)
-      context.strokeStyle = edge.type === 'belongs' ? colorOf(a) : palette.edge
-      context.lineWidth = highlighted ? 2.1 : Math.min(2.3, 0.6 + Math.log1p(edge.weight) * 0.24)
+      const direct = Boolean(focusId) && (edge.source === focusId || edge.target === focusId)
+      const sameClusterEdge = focusCluster !== undefined && edge.type === 'cooccurrence'
+        && a.kind === 'keyword' && b.kind === 'keyword' && a.cluster === focusCluster && b.cluster === focusCluster
+      const highlighted = direct || sameClusterEdge
+      const baseAlpha = edge.type === 'belongs' ? 0.24 : 0.34
+      context.globalAlpha = focusId ? (highlighted ? 0.86 : 0.06) : baseAlpha
+      context.strokeStyle = edge.type === 'belongs' ? palette.ink : colorOf(a)
+      const baseWidth = edgeWidth(edge)
+      context.lineWidth = highlighted ? Math.max(2.4, baseWidth + 0.6) : baseWidth
       context.setLineDash(edge.type === 'cooccurrence' ? [4, 4] : [])
       context.beginPath(); context.moveTo(x, y); context.lineTo(u, v); context.stroke()
     })
@@ -395,7 +479,7 @@ export default function LiteratureGraphPanel({ docIds, title = '文献知识图�
     sorted.forEach(node => {
       const [x, y] = point(node)
       const r = Math.max(5, radiusOf(node) * scale)
-      context.globalAlpha = focusId && !linked.has(node.id) ? 0.22 : 1
+      context.globalAlpha = focusId && !linked.has(node.id) ? 0.2 : 1
       context.fillStyle = colorOf(node)
       context.strokeStyle = node.id === focusId ? palette.ink : palette.paper
       context.lineWidth = node.id === focusId ? 2.8 : 1.5
@@ -404,35 +488,57 @@ export default function LiteratureGraphPanel({ docIds, title = '文献知识图�
       else context.arc(x, y, r, 0, TAU)
       context.fill(); context.stroke()
       if (node.kind === 'paper') {
-        context.font = `bold ${Math.max(11, Math.min(21, 15 * scale))}px ${palette.font}`
+        context.font = `bold ${Math.max(11, Math.min(20, 14 * scale))}px ${palette.font}`
         context.textAlign = 'center'; context.textBaseline = 'middle'
         context.fillStyle = palette.paper
         context.fillText(node.label, x, y)
       }
     })
 
-    // 关键词标签做贪心避让，保证密集图谱仍然可读
+    // 关键词标签避让：尝试下/右/左/上及四角多个候选位置，避开节点与已放置标签
     const placed: number[][] = []
+    const obstacles = nodes.map(node => {
+      const [nx, ny] = point(node)
+      const nr = Math.max(5, radiusOf(node) * scale)
+      return [nx - nr - 2, ny - nr - 2, nr * 2 + 4, nr * 2 + 4]
+    })
+    const overlaps = (box: number[], list: number[][]) => list.some(other =>
+      box[0] < other[0] + other[2] && box[0] + box[2] > other[0]
+      && box[1] < other[1] + other[3] && box[1] + box[3] > other[1])
     const labels = nodes.filter(node => node.kind === 'keyword')
-      .sort((a, b) => Number(b.id === focusId) - Number(a.id === focusId) || b.count - a.count)
+      .sort((a, b) => Number(b.id === focusId) - Number(a.id === focusId)
+        || (b.coverage ?? b.reports.length) - (a.coverage ?? a.reports.length)
+        || b.count - a.count)
     labels.forEach(node => {
       const [x, y] = point(node)
       const r = Math.max(5, radiusOf(node) * scale)
-      const size = Math.max(10, Math.min(17, 10 + r * 0.19))
+      const size = Math.max(10, Math.min(15, 9.5 + r * 0.17))
       context.font = `${node.id === focusId ? 'bold ' : ''}${size}px ${palette.font}`
       const w = context.measureText(node.label).width + 7
-      const box = [x - w / 2, y + r + 2, w, size + 4]
-      const collides = placed.some(other =>
-        box[0] < other[0] + other[2] && box[0] + box[2] > other[0]
-        && box[1] < other[1] + other[3] && box[1] + box[3] > other[1])
-      if (node.id !== focusId && collides) return
+      const h = size + 4
+      const gap = 3
+      const candidates = [
+        [x - w / 2, y + r + gap],
+        [x + r + gap, y - h / 2],
+        [x - r - gap - w, y - h / 2],
+        [x - w / 2, y - r - gap - h],
+        [x + r * 0.72 + gap, y + r * 0.72 + gap],
+        [x - r * 0.72 - gap - w, y + r * 0.72 + gap],
+        [x + r * 0.72 + gap, y - r * 0.72 - gap - h],
+        [x - r * 0.72 - gap - w, y - r * 0.72 - gap - h],
+      ]
+      const others = obstacles.filter((_, position) => nodes[position].id !== node.id)
+      const chosen = candidates.find(box =>
+        !overlaps(box, placed) && !overlaps(box, others))
+      if (!chosen && node.id !== focusId) return
+      const box = chosen || candidates[0]
       placed.push(box)
       context.globalAlpha = focusId && !linked.has(node.id) ? 0.25 : 0.94
       context.fillStyle = palette.paper
-      context.fillRect(box[0], box[1], box[2], box[3])
+      context.fillRect(box[0], box[1], w, h)
       context.fillStyle = palette.ink
       context.textAlign = 'center'; context.textBaseline = 'top'
-      context.fillText(node.label, x, box[1] + 2)
+      context.fillText(node.label, box[0] + w / 2, box[1] + 2)
     })
     context.globalAlpha = 1
   }, [visibleEdges, hoverId, selectedId, colorOf, palette])
@@ -539,6 +645,17 @@ export default function LiteratureGraphPanel({ docIds, title = '文献知识图�
 
   const selectedNode = graph?.nodes.find(node => node.id === selectedId) || null
   const paperById = new Map((graph?.papers || []).map(paper => [paper.doc_id, paper]))
+  const keywordNodes = (graph?.nodes || []).filter(node => node.kind === 'keyword')
+  const selectedCluster = selectedNode && selectedNode.kind === 'keyword' && selectedNode.cluster !== undefined
+    ? clusters.find(cluster => cluster.id === selectedNode.cluster) || null : null
+  const relatedEdges = selectedNode && selectedNode.kind === 'keyword'
+    ? visibleEdges.filter(edge => edge.type === 'cooccurrence'
+      && (edge.source === selectedNode.id || edge.target === selectedNode.id))
+    : []
+  const clusterPeers = selectedNode && selectedNode.kind === 'keyword'
+    ? keywordNodes.filter(node => node.id !== selectedNode.id && node.cluster === selectedNode.cluster)
+      .sort((a, b) => (b.coverage ?? b.reports.length) - (a.coverage ?? a.reports.length) || b.count - a.count)
+    : []
 
   return <div className="kg-panel">
     <div className="kg-toolbar">
@@ -586,7 +703,7 @@ export default function LiteratureGraphPanel({ docIds, title = '文献知识图�
       </button>
       <button type="button" className="kg-export" title="导出离线图谱页" aria-label="导出离线图谱页"
         disabled={!graph}
-        onClick={() => { if (graph) download('knowledge-graph.html', buildExportHtml(graph, palette), 'text/html') }}>
+        onClick={() => { if (graph) download('knowledge-graph.html', buildExportHtml(graph, palette, title), 'text/html') }}>
         <Download size={15} /> HTML
       </button>
     </div>
@@ -594,92 +711,156 @@ export default function LiteratureGraphPanel({ docIds, title = '文献知识图�
     {error && <p role="alert" className="kg-error">{error}</p>}
     {loading && <p role="status" className="muted small">正在统计关键词…</p>}
     {!loading && !error && !graph && <p className="muted small">请选择文献后生成知识图谱。</p>}
+    {(() => {
+      // 后端按来源准入规则只让合格文献进入图谱；这里说明被排除的文献
+      const excluded: any[] = Array.isArray((graph as any)?.scope?.excluded) ? (graph as any).scope.excluded : []
+      if (!graph || !excluded.length) return null
+      return <p role="status" className="small muted kg-excluded">
+        已自动排除 {excluded.length} 篇待补全、题名待核验或重复的文献（
+        {excluded.map((item: any) => item.title || item.doc_id).join('、')}），未带入图谱、词频与导出。
+      </p>
+    })()}
 
-    {graph && <div className="kg-workspace">
-      <div className="kg-stage" ref={stageRef}>
-        <canvas ref={canvasRef} aria-label="可交互的关键词图谱；也可使用上方节点选择器"
-          onPointerDown={onPointerDown} onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp} onPointerCancel={() => { dragRef.current = null }}
-          onPointerLeave={() => { setHoverId('') }}
-          onWheel={onWheel} />
-        <div className="kg-hint">拖动节点 · 拖动空白处平移 · 滚轮缩放 · 点击查看详情</div>
-        <div className="kg-legend">
-          {graph.papers.map((paper, index) => <span key={paper.doc_id}>
-            <i style={{ background: palette.series[index % palette.series.length] }} />{paper.label}
-          </span>)}
-          <span><i className="is-shared" style={{ background: palette.shared }} />共享关键词</span>
-          <span>实线：归属　虚线：共现</span>
+    {graph && <>
+      <div className="kg-workspace">
+        <div className="kg-stage" ref={stageRef}>
+          <canvas ref={canvasRef} aria-label="可交互的主题关系图谱；也可使用上方节点选择器"
+            onPointerDown={onPointerDown} onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp} onPointerCancel={() => { dragRef.current = null }}
+            onPointerLeave={() => { setHoverId('') }}
+            onWheel={onWheel} />
+          <div className="kg-hint">拖动节点 · 拖动空白处平移 · 滚轮缩放 · 点击高亮关联节点</div>
         </div>
-      </div>
 
-      <aside className="kg-aside" aria-live="polite">
-        {!selectedNode && <>
-          <p className="kg-eyebrow">{title}</p>
-          <h3>{graph.papers.length} 篇文献</h3>
-          <p className="small muted">
-            {graph.nodes.filter(node => node.kind === 'keyword').length} 个关键词 ·
-            {' '}{graph.edges.filter(edge => edge.type === 'cooccurrence').length} 条共现连线
-          </p>
-          <p className="small muted">不同颜色表示文献归属，深色表示在多篇文献中均出现的术语。点击节点可核查词频与页码。</p>
-          {graph.papers.map(paper => <div className="kg-record" key={paper.doc_id}>
-            <strong>{paper.label} · {paper.title}</strong>
-            <p className="small muted">{paper.source_label} · {paper.keywords} 个高频词</p>
-          </div>)}
-        </>}
-        {selectedNode && selectedNode.kind === 'paper' && <>
-          <p className="kg-eyebrow">文献节点</p>
-          <h3>{selectedNode.title}</h3>
-          <p className="small muted">{selectedNode.source}</p>
-          {(graph.top_keywords.find(row => row.doc_id === selectedNode.reports[0])?.keywords || [])
-            .map(item => <div className="kg-record" key={item.term}>
-              <strong>{item.term} · {item.count} 次</strong>
+        <aside className="kg-aside" aria-live="polite">
+          {!selectedNode && <>
+            <p className="kg-eyebrow">{title}</p>
+            <h3>{graph.papers.length} 篇文献</h3>
+            <p className="small muted">
+              {keywordNodes.length} 个概念 · {clusters.length} 个主题簇 ·
+              {' '}{graph.edges.filter(edge => edge.type === 'cooccurrence').length} 条共现连线
+            </p>
+            <p className="small muted">
+              颜色区分主题簇，方形为文献、圆点为概念；圆点大小表示该概念覆盖的本批文献数；
+              共现或共享文献越多，布局越近、连线越粗。点击节点可查看关联依据、原文术语与来源文献。
+            </p>
+            {clusters.length > 0 && <>
+              <p className="kg-subtitle">主题簇（颜色图例）</p>
+              {clusters.map(cluster => <p className="small kg-cluster-row" key={cluster.id}>
+                <i className="kg-dot" style={{ background: clusterColor(cluster.id, palette) }} />
+                <strong>{cluster.label}</strong>
+                <span className="muted"> · {cluster.terms.length} 个概念 · 覆盖 {cluster.papers.length} 篇：{cluster.terms.slice(0, 6).join('、')}{cluster.terms.length > 6 ? ' 等' : ''}</span>
+              </p>)}
+            </>}
+            <p className="kg-subtitle">本批文献与统计来源</p>
+            {graph.papers.map(paper => <div className="kg-record" key={paper.doc_id}>
+              <strong>{paper.label} · {paper.title}</strong>
+              <p className="small muted">{paper.source_label} · {paper.keywords} 个高频概念</p>
             </div>)}
-        </>}
-        {selectedNode && selectedNode.kind === 'keyword' && <>
-          <p className="kg-eyebrow">关键词节点</p>
-          <h3>{selectedNode.label}</h3>
-          <p className="small muted">
-            {selectedNode.reports.length} 篇文献出现 · 各来源合计 {selectedNode.count} 次
-          </p>
-          {(selectedNode.details || [])
-            .filter(detail => !activePaper || detail.doc_id === activePaper)
-            .map(detail => <div className="kg-record" key={detail.doc_id}>
-              <strong>
-                {paperById.get(detail.doc_id)?.label || detail.doc_id} · {detail.count} 次
-                {detail.top_in_paper ? '（本篇高频）' : ''}
-              </strong>
-              <p className="small muted">{paperById.get(detail.doc_id)?.title}</p>
-              <p className="small muted">{detail.source}</p>
-              <p className="small">{detail.pages.length ? `所在 PDF 页码：${detail.pages.join('、')}` : '暂无关联页码'}</p>
-              {detail.items.length > 0 && <>
-                <p className="kg-subtitle">匹配的科研条目（AI 提取，待复核）</p>
-                {detail.items.map((item, index) => <div className="kg-item" key={index}>
-                  <strong>{item.field}{item.item_id ? ` · I${item.item_id}` : ''}</strong>
-                  <p>{item.text}</p>
-                  {item.pages.length > 0 && <p className="small muted">关联页码：{item.pages.join('、')}</p>}
-                  {item.refs.length > 0 && <p className="small muted">证据：{item.refs.join('、')}</p>}
-                </div>)}
-              </>}
-            </div>)}
-          {visibleEdges.filter(edge => edge.type === 'cooccurrence'
-            && (edge.source === selectedNode.id || edge.target === selectedNode.id)).length > 0 && <>
-            <p className="kg-subtitle">共现关键词</p>
-            {visibleEdges.filter(edge => edge.type === 'cooccurrence'
-              && (edge.source === selectedNode.id || edge.target === selectedNode.id))
-              .map(edge => {
-                const other = graph.nodes.find(node =>
-                  node.id === (edge.source === selectedNode.id ? edge.target : edge.source))
-                return <p className="small muted" key={`${edge.source}-${edge.target}`}>
-                  {other?.label} · {edge.weight} 个文本单元
-                </p>
+          </>}
+          {selectedNode && selectedNode.kind === 'paper' && <>
+            <p className="kg-eyebrow">文献节点（方形）</p>
+            <h3>{selectedNode.title}</h3>
+            <p className="small muted">{selectedNode.source}</p>
+            <p className="kg-subtitle">本篇高频概念</p>
+            {(graph.top_keywords.find(row => row.doc_id === selectedNode.reports[0])?.keywords || [])
+              .map(item => {
+                const node = keywordNodes.find(entry => entry.label === item.term)
+                return <div className="kg-record" key={item.term}>
+                  <strong><i className="kg-dot" style={{ background: node ? colorOf(node) : palette.edge }} />{item.term} · {item.count} 次{node?.cluster_label ? ` · ${node.cluster_label} 簇` : ''}</strong>
+                </div>
               })}
           </>}
-        </>}
-      </aside>
-    </div>}
+          {selectedNode && selectedNode.kind === 'keyword' && <>
+            <p className="kg-eyebrow">
+              <i className="kg-dot" style={{ background: colorOf(selectedNode) }} />
+              概念节点 · {selectedNode.cluster_label || '主题簇'}
+            </p>
+            <h3>{selectedNode.label}</h3>
+            <p className="small muted">
+              覆盖本批 {selectedNode.coverage ?? selectedNode.reports.length} / {graph.papers.length} 篇文献 ·
+              各来源合计 {selectedNode.count} 次
+            </p>
+            {selectedCluster && <p className="small muted">
+              所属主题簇「{selectedCluster.label}」共 {selectedCluster.terms.length} 个概念：{selectedCluster.terms.join('、')}
+            </p>}
+            {selectedNode.kind === 'keyword' && <p className="kg-subtitle">覆盖文献与归属依据</p>}
+            {(selectedNode.details || [])
+              .filter(detail => !activePaper || detail.doc_id === activePaper)
+              .map(detail => <div className="kg-record" key={detail.doc_id}>
+                <strong>
+                  {paperById.get(detail.doc_id)?.label || detail.doc_id} · {detail.count} 次
+                  {detail.top_in_paper ? '（本篇高频）' : ''}
+                </strong>
+                <p className="small muted">{paperById.get(detail.doc_id)?.title}</p>
+                <p className="small muted">统计来源：{detail.source}</p>
+                <p className="small">{detail.pages.length ? `所在 PDF 页码：${detail.pages.join('、')}` : '暂无关联页码'}</p>
+                <p className="small kg-forms">
+                  原文术语：{(detail.terms && detail.terms.length)
+                    ? detail.terms.map(form => `${form.term}（${form.count}）`).join('、')
+                    : '无可回溯写法'}
+                </p>
+                {detail.items.length > 0 && <>
+                  <p className="kg-subtitle">匹配的科研条目（AI 提取，待复核）</p>
+                  {detail.items.map((item, index) => <div className="kg-item" key={index}>
+                    <strong>{item.field}{item.item_id ? ` · I${item.item_id}` : ''}</strong>
+                    <p>{item.text}</p>
+                    {item.pages.length > 0 && <p className="small muted">关联页码：{item.pages.join('、')}</p>}
+                    {item.refs.length > 0 && <p className="small muted">证据：{item.refs.join('、')}</p>}
+                  </div>)}
+                </>}
+              </div>)}
+            <p className="kg-subtitle">关联依据（同一文本单元内共现）</p>
+            {relatedEdges.length > 0
+              ? relatedEdges.map(edge => {
+                const otherId = edge.source === selectedNode.id ? edge.target : edge.source
+                const other = graph.nodes.find(node => node.id === otherId)
+                return <div className="kg-record" key={`${edge.source}-${edge.target}`}>
+                  <strong>
+                    <i className="kg-dot" style={{ background: other ? colorOf(other) : palette.edge }} />
+                    {other?.label || '关联概念'} · 共现 {edge.weight} 个文本单元
+                  </strong>
+                  {(edge.per_report || []).map(item => <p className="small muted" key={item.doc_id}>
+                    {paperById.get(item.doc_id)?.label || item.doc_id} · {paperById.get(item.doc_id)?.title || item.doc_id}：{item.blocks} 个文本单元
+                  </p>)}
+                </div>
+              })
+              : <p className="small muted">
+                暂无达到阈值的共现连线；上方「覆盖文献与归属依据」中的出现次数、页码与原文术语即该概念的来源依据。
+              </p>}
+            {clusterPeers.length > 0 && <>
+              <p className="kg-subtitle">同簇概念</p>
+              <p className="small muted">{clusterPeers.map(node => `${node.label}（${node.coverage ?? node.reports.length} 篇）`).join('、')}</p>
+            </>}
+          </>}
+        </aside>
+      </div>
+
+      <div className="kg-legend" aria-label="图谱图例">
+        <div className="kg-legend-group">
+          <span className="kg-legend-title">颜色 = 主题簇</span>
+          {clusters.map(cluster => <span className="kg-legend-item" key={cluster.id}
+            title={cluster.terms.join('、')}>
+            <i style={{ background: clusterColor(cluster.id, palette) }} />{cluster.label}（{cluster.terms.length} 个概念）
+          </span>)}
+        </div>
+        <div className="kg-legend-group">
+          <span className="kg-legend-title">形状</span>
+          <span className="kg-legend-item"><i className="is-paper" style={{ background: palette.ink }} />文献（方形）</span>
+          <span className="kg-legend-item"><i className="is-concept" style={{ background: palette.series[0] }} />概念（圆形）</span>
+          <span className="kg-legend-title">大小</span>
+          <span>圆点越大 = 概念覆盖的本批文献数越多（覆盖 1 篇最小，5 篇及以上封顶）</span>
+        </div>
+        <div className="kg-legend-group">
+          <span className="kg-legend-title">距离与线宽</span>
+          <span>共现的文本单元越多、共享文献越多，布局越近、连线越粗</span>
+          <span>实线 = 文献归属（线宽随出现次数）　虚线 = 同一文本单元共现（线宽随共现次数）</span>
+        </div>
+      </div>
+    </>}
 
     {graph && <p className="kg-notice">
-      {graph.notice} 节点大小按该词在单篇中的最高出现次数缩放；每个关键词最多保留 4 条较强共现边。
+      {graph.notice} 每个概念最多保留 4 条较强共现边；图谱只依据本地文本统计，不展示领域影响指标。
     </p>}
   </div>
 }

@@ -1,4 +1,4 @@
-"""离线测试：报告对比、单位统一、证据定位与人工核验。"""
+"""离线测试：报告对比、单位统一、原文证据自动定位与人工字段兼容。"""
 from __future__ import annotations
 
 import unittest
@@ -80,8 +80,8 @@ class CompareReportsTest(unittest.TestCase):
         response = self.client.post("/api/analysis/compare-reports", json={"doc_ids": ["a"]})
         self.assertEqual(response.status_code, 400)
 
-    def test_compare_reports_marks_bibliographic_and_unreported_without_internal_ids(self) -> None:
-        """只有题录的文献标「仅题录」，报告未写的维度标「未报告」，提示语不出现内部 id。"""
+    def test_compare_reports_excludes_bibliographic_only_and_marks_unreported(self) -> None:
+        """混合样本：两篇可分析 + 一篇仅题录，仅两篇进入矩阵；报告未写的维度标未报告。"""
         literature_report_service.save_report(
             "a", "hash", "deepseek-flash", {
                 "version": "fulltext-read-v1",
@@ -89,33 +89,62 @@ class CompareReportsTest(unittest.TestCase):
                 "evidence": [{"field": "results", "quote": "Washing decreased resistance.", "page": 1}],
                 "model": "deepseek-flash",
             })
+        literature_report_service.save_report(
+            "b", "hash", "deepseek-flash", {
+                "version": "fulltext-read-v1",
+                "fields": {"overview": "另一篇织物传感器研究"},
+                "evidence": [{"field": "overview", "quote": "Washing decreased resistance by 12 kPa.", "page": 1}],
+                "model": "deepseek-flash",
+            })
         store.save_paper(Document(
             id="internal-only-id", title="只有题录的文献", year=2024,
         ))
         response = self.client.post("/api/analysis/compare-reports", json={
-            "doc_ids": ["a", "internal-only-id"], "dimension": "research",
+            "doc_ids": ["a", "b", "internal-only-id"], "dimension": "research",
         })
         self.assertEqual(response.status_code, 200, response.text)
         payload = response.json()
+        self.assertEqual(payload["paper_count"], 2)
         papers = {paper["doc_id"]: paper for paper in payload["papers"]}
+        self.assertEqual(set(papers), {"a", "b"})
         self.assertEqual(papers["a"]["source"], "report")
-        self.assertEqual(papers["internal-only-id"]["source"], "bibliographic")
+        self.assertTrue(papers["a"]["traceable"])
 
         research = {row["doc_id"]: row for row in payload["comparison_matrix"]["research"]}
+        self.assertEqual(set(research), {"a", "b"})
         reported = {item["field"]: item for item in research["a"]["items"]}
         self.assertEqual(reported["overview"]["status"], "reported")
         self.assertEqual(reported["overview"]["content"], "织物传感器研究")
         # 报告里没有这个维度 -> 未报告
         self.assertEqual(reported["conclusion"]["status"], "not_reported")
         self.assertEqual(reported["conclusion"]["content"], "")
-        # 这篇完全没有精读报告 -> 仅题录
-        only_bib = {item["field"]: item for item in research["internal-only-id"]["items"]}
-        self.assertEqual(only_bib["overview"]["status"], "bibliographic")
-        self.assertEqual(only_bib["overview"]["content"], "")
+
+        # 仅题录文献不进入矩阵，单列为待补全，附原因与下一步操作
+        scope = payload["scope"]
+        self.assertEqual(scope["doc_ids"], ["a", "b"])
+        self.assertEqual(scope["requested"], ["a", "b", "internal-only-id"])
+        self.assertEqual([item["doc_id"] for item in scope["excluded"]], ["internal-only-id"])
+        excluded = scope["excluded"][0]
+        self.assertEqual(excluded["label"], "待补全")
+        self.assertIn("仅题录", " ".join(excluded["reasons"]))
+        self.assertTrue(excluded["next_actions"])
 
         warnings = " ".join(payload["quality_warnings"])
         self.assertNotIn("internal-only-id", warnings)
-        self.assertTrue(any("只比较题录信息" in warning for warning in payload["quality_warnings"]))
+        self.assertNotIn("只比较题录信息", warnings)
+
+    def test_compare_reports_blocks_when_eligible_documents_are_short(self) -> None:
+        """一篇合格 + 一篇仅题录：阻止生成，并提示还差 1 篇。"""
+        literature_report_service.save_report(
+            "a", "hash", "deepseek-flash",
+            self._report("Washing decreased resistance by 12 kPa."),
+        )
+        store.save_paper(Document(id="only-bib", title="只有题录的文献", year=2024))
+        response = self.client.post("/api/analysis/compare-reports", json={
+            "doc_ids": ["a", "only-bib"], "dimension": "research",
+        })
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("还差 1 篇", response.json()["detail"])
 
     def test_performance_normalization_whitelist_and_units(self) -> None:
         from backend.analysis import performance_service as p
@@ -168,6 +197,39 @@ class CompareReportsTest(unittest.TestCase):
         item = reviewed.json()["report"]["verification"]["items"][0]
         self.assertEqual(item["manual_status"], "confirmed")
         self.assertEqual(item["manual_note"], "已人工核对")
+
+
+class AutoLocationTest(unittest.TestCase):
+    def setUp(self) -> None:
+        folder = self.enterContext(TemporaryDirectory())
+        path = Path(folder)
+        self.enterContext(patch.object(store, "DATA_DIR", path))
+        self.enterContext(patch.object(store, "DB_PATH", path / "test.db"))
+        self.enterContext(patch.object(config, "DATA_DIR", path))
+        self.enterContext(patch.object(config, "DB_PATH", path / "analysis.db"))
+        store.init()
+
+    def test_autolocate_degrades_without_pdf_and_never_raises(self) -> None:
+        from backend.analysis import literature_evidence_verify_service as svc
+        report = {
+            "doc_id": "missing", "model": "m",
+            "evidence": [{"field": "results", "quote": "anything", "page": 1}],
+        }
+        out = svc.autolocate_report(report)
+        item = out["verification"]["items"][0]
+        self.assertEqual(item["auto_status"], "unavailable")
+        self.assertEqual(item["display_status"], "原文不可用")
+        self.assertFalse(out["verification"]["source_available"])
+        self.assertTrue(out["verification"]["automatic"])
+
+    def test_autolocate_reuses_existing_result(self) -> None:
+        from backend.analysis import literature_evidence_verify_service as svc
+        existing = {
+            "algorithm": svc.ALGORITHM, "checked_at": "t", "items": [{"quote": "x"}],
+        }
+        report = {"doc_id": "missing", "verification": existing}
+        out = svc.autolocate_report(report)
+        self.assertIs(out["verification"], existing)
 
 
 if __name__ == "__main__":

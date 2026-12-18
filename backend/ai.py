@@ -50,7 +50,7 @@ REVIEW_SYSTEM = (
     "材料未覆盖的内容必须写成“材料不足，待补充文献”。"
     "禁止编造文献、作者、年份、期刊、DOI、实验数据或结论。"
     "每个论断后面用 [n] 标注来源文献编号，编号只能取自给定材料。"
-    "不得输出置信度百分比，也不得声称已核验；核验由人工完成。"
+    "不得输出置信度百分比，也不得声称结论已被证实；候选方向须注明适用范围与不确定性。"
     "只输出 Markdown 正文，不要输出 JSON 或解释性开场白。"
 )
 
@@ -501,7 +501,7 @@ def build_review_prompt(question: str, topics: List[Dict[str, Any]], gaps: List[
             lines.append(f"- {topic.get('label', '')}（{topic.get('count', 0)} 篇；关键词：{keywords}）")
         lines.append("")
     if gaps:
-        lines.append("候选研究线索（尚未核验，只能作为待验证方向引用）：")
+        lines.append("候选研究方向（仅为待验证线索，不能作为已证实的结论引用）：")
         for gap in gaps[:10]:
             lines.append(f"- {gap.get('question', '')}（来源：{gap.get('source_title', '未标注')}）")
         lines.append("")
@@ -521,7 +521,7 @@ def build_review_prompt(question: str, topics: List[Dict[str, Any]], gaps: List[
         "写作要求：",
         "1. 按“研究背景与问题、主题分述、研究空白、结论与下一步、参考文献”五节组织；",
         "2. 每个科学论断后用 [n] 标注来源，不得出现材料之外的编号；",
-        "3. 研究空白一节只能复述上面的候选线索，并注明“候选，待人工核验”；",
+        "3. 研究空白一节只能复述上面的候选方向，并注明“候选，证据仍需进一步验证”；",
         "4. 材料不足的地方直接写明材料不足，不要补写；",
         "5. 参考文献一节按编号列出标题、年份、DOI。",
     ]

@@ -216,19 +216,32 @@ export function sessionIdFromPath(pathname: string): string {
   return match ? decodeURIComponent(match[1]) : ''
 }
 
-/** 取出归属某个项目的会话，置顶优先、其余按最后聊天时间倒序。 */
-export function sessionsOfProject(projectId: string, sessions = read()): ChatSession[] {
-  return sortSessions(sessions.filter(session => session.projectId === projectId))
+/**
+ * 是否有实质内容（按消息内容判断，不看标题）。
+ * 空白草稿：没有任何一条非空消息；标题叫「新对话」但只要发过消息就算真实对话，不能隐藏。
+ */
+export function hasContent(session: ChatSession): boolean {
+  return session.messages.some(message => Boolean(message.content && message.content.trim()))
+}
+
+/** 取出归属某个项目的会话：只列有内容的，空白草稿保留数据但不出现在列表。 */
+export function sessionsOfProject(projectId: string, sessions = read(), sort: ChatSort = 'updated'): ChatSession[] {
+  return sortSessionsBy(
+    sessions.filter(session => session.projectId === projectId && hasContent(session)), sort)
 }
 
 /** 「最近」列表的筛选口径：全部（不含归档）、置顶、归档。 */
 export type RecentFilter = 'all' | 'pinned' | 'archived'
 
 export function filterRecent(sessions: ChatSession[], filter: RecentFilter): ChatSession[] {
-  if (filter === 'pinned') return sortSessions(sessions.filter(session => session.pinned && !session.archived))
-  if (filter === 'archived') return sortSessions(sessions.filter(session => session.archived))
-  return sortSessions(sessions.filter(session => !session.archived))
+  const real = sessions.filter(session => hasContent(session))
+  if (filter === 'pinned') return sortSessions(real.filter(session => session.pinned && !session.archived))
+  if (filter === 'archived') return sortSessions(real.filter(session => session.archived))
+  return sortSessions(real.filter(session => !session.archived))
 }
+
+/** 侧栏会话排序口径：最近更新（最后聊天时间）或创建时间，均为新在前。 */
+export type ChatSort = 'updated' | 'created'
 
 /**
  * 最近列表排序：置顶优先，其余按最后聊天时间倒序。
@@ -237,6 +250,17 @@ export function sortSessions(sessions: ChatSession[]): ChatSession[] {
   return [...sessions].sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
     return (b.lastChatAt || b.createdAt).localeCompare(a.lastChatAt || a.createdAt)
+  })
+}
+
+/** 按指定字段排序会话（置顶优先）：updated 用最后聊天时间，created 用创建时间。 */
+export function sortSessionsBy(sessions: ChatSession[], sort: ChatSort): ChatSession[] {
+  return [...sessions].sort((a, b) => {
+    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
+    const key = (s: ChatSession) => sort === 'created'
+      ? (s.createdAt || '')
+      : (s.lastChatAt || s.createdAt || '')
+    return key(b).localeCompare(key(a))
   })
 }
 

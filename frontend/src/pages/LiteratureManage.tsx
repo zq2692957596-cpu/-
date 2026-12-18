@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import {
-  ArrowUpDown, BookOpenText, Download, FileText, Folder, FolderPlus, LayoutGrid, LayoutList,
+  ArrowDown, ArrowUp, BookOpenText, Download, FileText, Folder, FolderPlus, LayoutGrid, LayoutList,
   LibraryBig, ListFilter, Pencil, Plus, RotateCcw, Search, Sparkles, Star, StarOff, Trash2, Wand2, X,
 } from 'lucide-react'
 import { api } from '../services/api'
@@ -20,7 +20,9 @@ import {
   clearAnalysisReturn, mainScrollTop, readAnalysisReturn, restoreScrollWhenReady, saveAnalysisReturn,
 } from '../utils/analysisReturn'
 import { saveAnalysisScope } from '../utils/analysisScope'
-import type { LibraryFolder, Paper, PaperList, SmartRuleFields, TrashPaper } from '../types'
+import { InWorkflowContext, requestWorkflowSection } from '../utils/workflowNav'
+import { admitSelection, assessDoc } from '../utils/eligibility'
+import type { Document, LibraryFolder, Paper, PaperList, SmartRuleFields, TrashPaper } from '../types'
 
 /** 每页最多展示 10 篇文献，所有模块共用这一分页规则 */
 const PAGE_SIZE = 10
@@ -42,12 +44,27 @@ const MODULES: { key: ModuleKey; label: string; icon: typeof LibraryBig }[] = [
   { key: 'trash', label: '回收站', icon: Trash2 },
 ]
 
-const SORT_OPTIONS: [string, string][] = [
-  ['year_desc', '年份：新→旧'],
-  ['year_asc', '年份：旧→新'],
-  ['created_desc', '导入时间：新→旧'],
-  ['created_asc', '导入时间：旧→新'],
+/** Spec C：排序只有四个字段，方向单独用箭头切换。 */
+type SortField = 'created' | 'published' | 'read' | 'title'
+type SortDir = 'desc' | 'asc'
+
+const SORT_FIELDS: { value: SortField; label: string; defaultDir: SortDir }[] = [
+  { value: 'created', label: '导入时间', defaultDir: 'desc' },
+  { value: 'published', label: '发表时间', defaultDir: 'desc' },
+  { value: 'read', label: '最近阅读', defaultDir: 'desc' },
+  { value: 'title', label: '文献标题', defaultDir: 'asc' },
 ]
+
+/** 把字段+方向映射为后端 sort 参数。前三项默认最近在前，标题默认升序。 */
+const sortParam = (field: SortField, dir: SortDir): string => `${field}_${dir}`
+
+/** 方向箭头悬停提示，写清当前与点击后的含义。 */
+const directionHint = (field: SortField, dir: SortDir): string => {
+  const label = SORT_FIELDS.find(option => option.value === field)?.label || field
+  const near = field === 'title' ? (dir === 'asc' ? 'A→Z' : 'Z→A') : (dir === 'desc' ? '最近在前' : '最早在前')
+  const after = field === 'title' ? (dir === 'asc' ? 'Z→A' : 'A→Z') : (dir === 'desc' ? '最早在前' : '最近在前')
+  return `当前：${label}${near}，点击改为${after}`
+}
 
 const CATEGORIES: [string, string][] = [
   ['all', '全部状态'],
@@ -69,8 +86,33 @@ interface ModuleState {
   groupId: string
 }
 
+const SORT_PREF_KEY = 'k04-library-sort'
+
+/** 读取上次选择的排序（字段 + 方向）；非法值回落为导入时间倒序。 */
+const readSortPref = (): string => {
+  try {
+    const raw = localStorage.getItem(SORT_PREF_KEY)
+    const [field, dir] = (raw || '').split('_') as [SortField, SortDir]
+    if (SORT_FIELDS.some(option => option.value === field) && (dir === 'asc' || dir === 'desc')) {
+      return `${field}_${dir}`
+    }
+  } catch { /* ignore */ }
+  return 'created_desc'
+}
+
+const saveSortPref = (sort: string) => {
+  try { localStorage.setItem(SORT_PREF_KEY, sort) } catch { /* ignore */ }
+}
+
+const splitSort = (sort: string): { field: SortField; dir: SortDir } => {
+  const [field, dir] = sort.split('_') as [SortField, SortDir]
+  const validField = SORT_FIELDS.some(option => option.value === field) ? field : 'created'
+  const validDir = dir === 'asc' || dir === 'desc' ? dir : 'desc'
+  return { field: validField, dir: validDir }
+}
+
 const makeState = (): ModuleState => ({
-  page: 1, q: '', sort: 'year_desc', category: 'all',
+  page: 1, q: '', sort: readSortPref(), category: 'all',
   view: (localStorage.getItem('k04-library-view') === 'card' ? 'card' : 'list'),
   groupId: '',
 })
@@ -102,6 +144,7 @@ const metaLine = (paper: Paper) => [
 ].join(' · ')
 
 export default function LiteratureManage() {
+  const inWorkflow = useContext(InWorkflowContext)
   const [params] = useSearchParams()
   const location = useLocation()
   const [moduleKey, setModuleKey] = useState<ModuleKey>('library')
@@ -112,6 +155,8 @@ export default function LiteratureManage() {
     library: new Set(), groups: new Set(), favorites: new Set(), trash: new Set(),
   })
   const [items, setItems] = useState<Paper[]>([])
+  /** 全部库内文献的资格信息：勾选跨页时也能按可分析资格统计（仅列表用，不参与渲染） */
+  const [allDocs, setAllDocs] = useState<Document[]>([])
   const [total, setTotal] = useState(0)
   const [counts, setCounts] = useState<Record<string, number>>({})
   const [trash, setTrash] = useState<TrashPaper[]>([])
@@ -145,14 +190,18 @@ export default function LiteratureManage() {
   const state = states[moduleKey]
   const selected = selection[moduleKey]
 
-  /** 勾选即写入本次分析范围：解读、对比、研究空白三个模块共用这一批文献与顺序。 */
-  useEffect(() => { saveAnalysisScope([...selected]) }, [selected])
-
   const patch = (next: Partial<ModuleState>) => setStates(prev => ({
     ...prev, [moduleKey]: { ...prev[moduleKey], ...next },
   }))
 
-  const patchSelection = (next: Set<string>) => setSelection(prev => ({ ...prev, [moduleKey]: next }))
+  /**
+   * 改动勾选时同步写入本次分析范围：解读、对比、研究空白三个模块共用这一批文献与顺序。
+   * 只在用户改动勾选的操作里写，切换到其他文献模块或单页里其他环节的改动都不会清空它。
+   */
+  const patchSelection = (next: Set<string>, syncScope = true) => {
+    setSelection(prev => ({ ...prev, [moduleKey]: next }))
+    if (syncScope) saveAnalysisScope([...next])
+  }
 
   const loadFolders = useCallback(async () => {
     try {
@@ -175,7 +224,7 @@ export default function LiteratureManage() {
       }
       if (moduleKey === 'groups') {
         const [folderResult, summary] = await Promise.all([
-          state.groupId ? api.folderPapers('group', state.groupId) : Promise.resolve(null),
+          state.groupId ? api.folderPapers('group', state.groupId, state.sort) : Promise.resolve(null),
           api.papers({ page: 1, page_size: 1 }),
         ])
         setCounts(summary.counts)
@@ -198,6 +247,11 @@ export default function LiteratureManage() {
   }, [moduleKey, state.page, state.q, state.sort, state.category, state.groupId])
 
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    let alive = true
+    api.documents().then(list => { if (alive) setAllDocs(list) }).catch(() => { /* 资格统计失败时退回当前页数据 */ })
+    return () => { alive = false }
+  }, [items, moduleKey])
   useEffect(() => { void loadFolders() }, [loadFolders])
   useEffect(() => {
     api.aiStatus().then(status => setAiConfigured(status.configured)).catch(() => setAiConfigured(false))
@@ -208,7 +262,11 @@ export default function LiteratureManage() {
   }, [params])
   useEffect(() => {
     const docId = params.get('doc')
-    if (docId) void openDetail(docId)
+    if (!docId) return
+    // 单页里分析环节带入的 doc 参数表示「本批文献范围」，不是要打开文献详情抽屉；
+    // 只有直接进入我的文献（/papers/manage?doc=…）时才自动展开详情。
+    if (inWorkflow && location.pathname !== '/papers/manage') return
+    void openDetail(docId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params])
 
@@ -256,13 +314,20 @@ export default function LiteratureManage() {
     </>
   }
 
-  const paperTags = (paper: Paper) => <>
-    {paper.missing_fields.length > 0 && <span className="badge">待核验</span>}
+  const paperTags = (paper: Paper) => {
+    const info = assessDoc(paper)
+    const tip = info.eligible
+      ? '可进入文献对比、研究空白与主题图谱'
+      : [...info.reasons, ...(info.next_actions.length ? [`下一步：${info.next_actions.join('；')}`] : [])].join('；')
+    return <>
+    {paper.missing_fields.length > 0 &&
+      <span className="badge" title={`缺失字段：${paper.missing_fields.join('、')}，可补充题录信息`}>信息不完整</span>}
     <span className="badge">{pdfState(paper)}</span>
     <span className={`badge${paper.ai_status === '已完成' ? ' ok' : ''}`}>{paper.ai_status}</span>
+    <span className={`badge${info.eligible ? ' ok' : ''} eligibility-badge`} data-status={info.status} title={tip}>{info.label}</span>
     {[...(paper.folders?.groups || []), ...(paper.folders?.collections || [])].map(item =>
       <span className="kw" key={item.id}>{item.name}</span>)}
-  </>
+  </>}
 
   const visible: Paper[] = moduleKey === 'trash' ? trash : items
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
@@ -271,10 +336,18 @@ export default function LiteratureManage() {
   const toggleSelect = (id: string) => patchSelection(new Set(
     [...selected].filter(item => item !== id).concat(selected.has(id) ? [] : [id])))
   const activeGroup = groups.find(folder => folder.id === state.groupId)
-  const sortLabel = SORT_OPTIONS.find(([value]) => value === state.sort)?.[1] || '排序'
-  const cycleSort = () => {
-    const index = SORT_OPTIONS.findIndex(([value]) => value === state.sort)
-    const next = SORT_OPTIONS[(index + 1) % SORT_OPTIONS.length][0]
+  const { field: sortField, dir: sortDir } = splitSort(state.sort)
+  /** 切换排序字段：使用该字段的默认方向（标题升序，其余最近/最新在前）。 */
+  const changeSortField = (field: SortField) => {
+    const defaultDir = SORT_FIELDS.find(option => option.value === field)?.defaultDir || 'desc'
+    const next = sortParam(field, defaultDir)
+    saveSortPref(next)
+    patch({ sort: next, page: 1 })
+  }
+  /** 反转当前方向。 */
+  const toggleSortDir = () => {
+    const next = sortParam(sortField, sortDir === 'desc' ? 'asc' : 'desc')
+    saveSortPref(next)
     patch({ sort: next, page: 1 })
   }
 
@@ -298,6 +371,8 @@ export default function LiteratureManage() {
   useEffect(() => {
     if (restoredRef.current) return
     restoredRef.current = true
+    // 单页模式里本页始终挂载，勾选与筛选状态本就在，不需要用旧快照覆盖或改滚动位置
+    if (inWorkflow) return
     const snapshot = readAnalysisReturn()
     if (!snapshot || snapshot.source !== 'manage') return
     const filters = snapshot.filters || {}
@@ -563,10 +638,27 @@ export default function LiteratureManage() {
     } finally { setBusy('') }
   }
 
+  // 对比 / 研究空白只把「可分析」文献带入：待补全、题名待核验、重复 DOI 的文献先排除并写明还差几篇
+  const admitted = admitSelection(allDocs.length ? allDocs : items, [...selected], 2, allDocs.length > 0)
+  const eligibleCount = admitted.eligibleIds.length
+  const excludedCount = admitted.excluded.length
+  const tooMany = selected.size > 10
+  const compareTip = selected.size === 0
+    ? '勾选 2 至 10 篇可分析文献后生成对比'
+    : tooMany
+      ? '一次最多对比 10 篇，请先减少勾选'
+      : admitted.shortage > 0
+        ? `已选 ${selected.size} 篇，其中可分析 ${eligibleCount} 篇，还差 ${admitted.shortage} 篇（待补全或题名待核验的文献不能进入对比）`
+        : '勾选 2 至 10 篇可分析文献后生成对比'
+  const gapsTip = selected.size === 0
+    ? '勾选至少 2 篇可分析文献后自动提取研究空白'
+    : admitted.shortage > 0
+      ? `已选 ${selected.size} 篇，其中可分析 ${eligibleCount} 篇，还差 ${admitted.shortage} 篇（待补全或题名待核验的文献不能进入研究空白）`
+      : '勾选至少 2 篇可分析文献后自动提取研究空白'
+
   const batchIcons = <div className="row-actions">
     {iconButton('清除选择', <X size={15} />, () => patchSelection(new Set()), '', selected.size === 0)}
     {iconButton(showMeta ? '精简视图' : '题录视图', <BookOpenText size={15} />, () => setShowMeta(value => !value))}
-    {iconButton(`排序：${sortLabel}`, <ArrowUpDown size={15} />, cycleSort)}
     {iconButton('智能分组', <Wand2 size={15} />, () => setSmartDraft({ name: '', rule: emptySmartRule() }))}
     <AnalysisActionButton action="interpret"
       docIds={selected.size >= 1 && selected.size <= 10 ? [...selected] : []}
@@ -574,12 +666,14 @@ export default function LiteratureManage() {
       disabledTip={selected.size > 10 ? '一次最多解读 10 篇，请先减少勾选' : '勾选 1 至 10 篇文献后可逐篇解读'}
       onBeforeNavigate={saveSnapshot} />
     <AnalysisActionButton action="compare"
-      docIds={selected.size >= 2 && selected.size <= 10 ? [...selected] : []}
-      disabledTip="勾选 2 至 10 篇文献后生成对比"
+      docIds={!tooMany && admitted.shortage === 0 ? admitted.eligibleIds : []}
+      disabled={tooMany || admitted.shortage > 0}
+      disabledTip={compareTip}
       onBeforeNavigate={saveSnapshot} />
     <AnalysisActionButton action="gaps"
-      docIds={selected.size >= 2 ? [...selected] : []}
-      disabledTip="勾选 2 篇以上文献后自动提取研究空白"
+      docIds={admitted.shortage === 0 ? admitted.eligibleIds : []}
+      disabled={admitted.shortage > 0}
+      disabledTip={gapsTip}
       onBeforeNavigate={saveSnapshot} />
     {iconButton('收藏所选', <Star size={15} fill="none" />, () => void setStars([...selected], true), '', selected.size === 0 || busy === 'star')}
     {iconButton('取消收藏', <StarOff size={15} />, () => void setStars([...selected], false), '', selected.size === 0 || busy === 'star')}
@@ -683,7 +777,11 @@ export default function LiteratureManage() {
     <div className="row" style={{ marginBottom: 6 }}>
       <h1 style={{ margin: 0 }}>我的文献</h1>
       <span className="spacer" />
-      <Link className="badge" to="/papers">文献导入</Link>
+      <Link className="badge" to="/papers" onClick={event => {
+        if (!inWorkflow) return
+        event.preventDefault()
+        requestWorkflowSection('import')
+      }}>文献导入</Link>
     </div>
 
     {message && <div className="panel" style={{ marginBottom: 10 }}>{message}</div>}
@@ -728,7 +826,8 @@ export default function LiteratureManage() {
         </div>
         <div className="batchbar">
           <label className="small"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> 全选当前页</label>
-          <span className="small muted">已选 {selected.size} 篇</span>
+          <span className="small muted">已选 {selected.size} 篇
+            {selected.size > 0 && excludedCount > 0 ? `（其中可分析 ${eligibleCount} 篇）` : ''}</span>
           {batchIcons}
         </div>
         {confirmDelete.length > 0 && <div className="confirm-bar">
@@ -747,29 +846,40 @@ export default function LiteratureManage() {
       </section>
     </div> : <section>
       <div className="library-filterbar">
-        <span className="small muted filterbar-label"><ListFilter size={14} /> 筛选</span>
-        {moduleKey !== 'trash' && <>
-          <span className="filter-search"><Search size={14} aria-hidden />
-            <input aria-label="库内搜索标题、作者、DOI、关键词" placeholder="库内搜索标题、作者、DOI、关键词"
-              value={state.q}
-              onChange={event => patch({ q: event.target.value, page: 1 })} />
-          </span>
-          <select aria-label="处理状态" value={state.category}
-            onChange={event => patch({ category: event.target.value, page: 1 })}>
-            {CATEGORIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-          <select aria-label="排序方式" value={state.sort}
-            onChange={event => patch({ sort: event.target.value, page: 1 })}>
-            {SORT_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </>}
-        <span className="spacer" />
-        <span className="small muted">共 {total} 篇</span>
+        <div className="filterbar-left">
+          <span className="small muted filterbar-label"><ListFilter size={14} /> 筛选</span>
+          {moduleKey !== 'trash' && <>
+            <span className="filter-search"><Search size={14} aria-hidden />
+              <input aria-label="库内搜索标题、作者、DOI、关键词" placeholder="库内搜索标题、作者、DOI、关键词"
+                value={state.q}
+                onChange={event => patch({ q: event.target.value, page: 1 })} />
+            </span>
+            <select aria-label="处理状态" value={state.category}
+              onChange={event => patch({ category: event.target.value, page: 1 })}>
+              {CATEGORIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </>}
+        </div>
+        <div className="filterbar-right">
+          <span className="small muted">共 {total} 篇</span>
+          {moduleKey !== 'trash' && <span className="sort-controls">
+            <select aria-label="排序字段" value={sortField}
+              onChange={event => changeSortField(event.target.value as SortField)}>
+              {SORT_FIELDS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+            <button type="button" className="icon-btn sort-direction"
+              aria-label={directionHint(sortField, sortDir)} title={directionHint(sortField, sortDir)}
+              onClick={toggleSortDir}>
+              {sortDir === 'desc' ? <ArrowDown size={15} /> : <ArrowUp size={15} />}
+            </button>
+          </span>}
+        </div>
       </div>
 
       <div className="batchbar">
         <label className="small"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> 全选当前页</label>
-        <span className="small muted">已选 {selected.size} 篇</span>
+        <span className="small muted">已选 {selected.size} 篇
+          {selected.size > 0 && moduleKey !== 'trash' && excludedCount > 0 ? `（其中可分析 ${eligibleCount} 篇）` : ''}</span>
         {moduleKey === 'trash' ? <>
           {iconButton('恢复所选', <RotateCcw size={15} />, () => void restoreSelected([...selected]), '', selected.size === 0 || busy === 'restore')}
           {iconButton('彻底删除所选', <Trash2 size={15} />, () => void purgeSelected([...selected]), 'danger', selected.size === 0 || busy === 'purge')}

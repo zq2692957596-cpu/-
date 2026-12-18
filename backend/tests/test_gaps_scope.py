@@ -40,12 +40,15 @@ class GapScopeTest(unittest.TestCase):
                 connection.execute(f"DELETE FROM {table}")
         papers.ensure_dir()
         self.client = TestClient(app_module.app)
-        store.save_documents([
+        for doc in (
             Document(id="d1", title="导电纱线水洗耐久性", year=2024,
+                     parse_status="成功", pdf_path="pdfs/demo.pdf",
                      abstract="现有织物应变传感器的水洗耐久性存在局限，尚未解决电阻漂移问题。"),
             Document(id="d2", title="柔性基底规模化制备", year=2025,
+                     parse_status="成功", pdf_path="pdfs/demo.pdf",
                      abstract="柔性基底的规模化制备仍是挑战，未来工作需要关注标准化测试。"),
-        ])
+        ):
+            store.save_paper(doc)
 
     def test_selected_scope_only_returns_selected_sources(self) -> None:
         response = self.client.post("/api/gaps/analyze", json={"doc_ids": ["d1", "d2"]})

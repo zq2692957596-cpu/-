@@ -80,6 +80,21 @@ def _document(doc_id: str):
     return document
 
 
+def _ensure_evidence(report: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """报告生成/读取后自动定位原文证据；非阻塞、可复用，定位失败不影响报告。"""
+    if not report:
+        return report
+    if (report.get("verification") or {}).get("items"):
+        return report
+    doc_id = str(report.get("doc_id") or report.get("document_id") or "")
+    located = literature_evidence_verify_service.autolocate_report(report)
+    if located.get("verification", {}).get("items") and doc_id:
+        return literature_report_service.save_report(
+            doc_id, str(located.get("file_hash") or ""), str(located.get("model") or ""), located
+        )
+    return located
+
+
 def _parse_document(doc_id: str) -> Dict[str, Any]:
     document = _document(doc_id)
     path = papers.pdf_abs_path(document)
@@ -131,6 +146,7 @@ def interpret(request: InterpretRequest,
     file_id = str(parsed_record["file_hash"])
     cached = literature_report_service.get_cached_report(request.doc_id, file_id)
     if cached and not request.refresh:
+        cached = _ensure_evidence(cached)
         return {"cached": True, "report": cached, "task_id": cached.get("task_id", "")}
 
     result_path = Path(parsed_record["result_path"])
@@ -158,6 +174,8 @@ def interpret(request: InterpretRequest,
     task_id = literature_task_service.job_id(request.doc_id, file_id, report.get("model", ""))
     report["task_id"] = task_id
     report["doc_id"] = request.doc_id
+    # 报告生成后自动定位原文证据；定位失败由 autolocate_report 内部降级，不阻塞报告
+    literature_evidence_verify_service.autolocate_report(report)
     stored = literature_report_service.save_report(request.doc_id, file_id,
                                                    report.get("model", ""), report)
     literature_task_service.save_task(task_id, {
@@ -185,6 +203,7 @@ def get_report(doc_id: str) -> Dict[str, Any]:
     report = literature_report_service.get_cached_report(doc_id)
     if not report:
         raise HTTPException(404, "该文献还没有 AI 精读报告")
+    report = _ensure_evidence(report)
     return {"report": report}
 
 

@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
-  Check, ChevronDown, Filter, Folder, Lightbulb, MoreHorizontal, Pin, PinOff, Plus, Settings2, Trash2, X,
+  Beaker, BookOpen, Brush, Check, ChevronDown, Filter, Folder, FlaskConical,
+  GraduationCap, Leaf, Lightbulb, MoreHorizontal, Pin, PinOff, Plus, Search,
+  Settings2, SlidersHorizontal, Sparkles, SquarePen, Trash2, X,
 } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { MenuButton } from './ActionMenu'
 import type { MenuItem } from './ActionMenu'
@@ -10,6 +13,8 @@ import { api } from '../../services/api'
 import { useProjects } from '../../hooks/useProjects'
 import { projectDisplayName } from '../../utils/projects'
 import { createSession, moveSessionToProject, sessionsOfProject, useSessions } from '../../utils/chatSessions'
+import type { ChatSort } from '../../utils/chatSessions'
+import { readSidebarPrefs, saveSidebarPrefs } from '../../utils/sidebarPrefs'
 import type { Project } from '../../types'
 
 /**
@@ -32,6 +37,26 @@ const MEMORY_OPTIONS: { value: Project['memory_mode']; label: string; descriptio
   },
 ]
 
+/** 项目可选图标：与后端 PROJECT_ICONS 白名单一致。 */
+const PROJECT_ICON_OPTIONS: { value: string; label: string; icon: LucideIcon }[] = [
+  { value: 'folder', label: '文件夹', icon: Folder },
+  { value: 'book', label: '书本', icon: BookOpen },
+  { value: 'graduation', label: '毕业帽', icon: GraduationCap },
+  { value: 'flask', label: '烧瓶', icon: FlaskConical },
+  { value: 'brush', label: '画笔', icon: Brush },
+  { value: 'beaker', label: '试管', icon: Beaker },
+  { value: 'sparkles', label: '星芒', icon: Sparkles },
+  { value: 'leaf', label: '叶子', icon: Leaf },
+]
+
+/** 项目可选颜色：空串表示使用默认主题色。 */
+const PROJECT_COLOR_OPTIONS = [
+  '', '#6366f1', '#8b5cf6', '#ec4899', '#ef4444', '#f59e0b', '#10b981', '#0ea5e9',
+]
+
+const iconOf = (value: string): LucideIcon =>
+  PROJECT_ICON_OPTIONS.find(option => option.value === value)?.icon ?? Folder
+
 type ProjectFilter = 'all' | 'pinned'
 
 export default function ProjectSection({ notify, currentSessionId }: {
@@ -42,14 +67,19 @@ export default function ProjectSection({ notify, currentSessionId }: {
   const { projects, refresh } = useProjects()
   const sessions = useSessions()
   const navigate = useNavigate()
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(() => readSidebarPrefs().showProjects)
   const [openProjects, setOpenProjects] = useState<string[]>([])
   const [filter, setFilter] = useState<ProjectFilter>('all')
+  const [chatSort, setChatSort] = useState<ChatSort>(() => readSidebarPrefs().chatSort)
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [mode, setMode] = useState<Project['memory_mode']>('default')
   const [memoryOpen, setMemoryOpen] = useState(false)
+  const [icon, setIcon] = useState('folder')
+  const [color, setColor] = useState('')
+  const [iconPickerOpen, setIconPickerOpen] = useState(false)
+  const [iconQuery, setIconQuery] = useState('')
   const [editing, setEditing] = useState<Project | null>(null)
   const [editName, setEditName] = useState('')
   const [editDescription, setEditDescription] = useState('')
@@ -57,21 +87,51 @@ export default function ProjectSection({ notify, currentSessionId }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
+  // 显示板块设置来自「最近」的列表设置，收到变更后同步显隐与排序偏好
+  useEffect(() => {
+    const sync = () => {
+      const next = readSidebarPrefs()
+      setExpanded(next.showProjects)
+      setChatSort(next.chatSort)
+    }
+    window.addEventListener('k04-sidebar-prefs', sync)
+    const onStorage = (event: StorageEvent) => { if (event.key === 'k04-sidebar-prefs') sync() }
+    window.addEventListener('storage', onStorage)
+    return () => {
+      window.removeEventListener('k04-sidebar-prefs', sync)
+      window.removeEventListener('storage', onStorage)
+    }
+  }, [])
+
   const visibleProjects = useMemo(
     () => (filter === 'pinned' ? projects.filter(project => project.pinned) : projects),
     [filter, projects],
   )
+
+  const toggleExpanded = () => setExpanded(value => {
+    saveSidebarPrefs({ showProjects: !value })
+    return !value
+  })
+
+  const changeChatSort = (sort: ChatSort) => {
+    setChatSort(sort)
+    saveSidebarPrefs({ chatSort: sort })
+  }
+
+  const collapseAll = () => setOpenProjects([])
 
   const toggleProject = (id: string) => {
     setOpenProjects(list => list.includes(id) ? list.filter(item => item !== id) : [...list, id])
   }
 
   const openCreate = () => {
-    setCreating(true); setName(''); setDescription(''); setMode('default'); setError('')
+    setCreating(true); setName(''); setDescription(''); setMode('default')
+    setIcon('folder'); setColor(''); setIconPickerOpen(false); setIconQuery(''); setError('')
   }
 
   const closeDialog = () => {
-    setCreating(false); setName(''); setDescription(''); setMode('default'); setMemoryOpen(false); setError('')
+    setCreating(false); setName(''); setDescription(''); setMode('default')
+    setIcon('folder'); setColor(''); setIconPickerOpen(false); setIconQuery(''); setMemoryOpen(false); setError('')
   }
 
   const submitCreate = async () => {
@@ -79,7 +139,7 @@ export default function ProjectSection({ notify, currentSessionId }: {
     if (!trimmed) return
     setBusy(true); setError('')
     try {
-      const project = await api.createProject(trimmed, mode, description.trim())
+      const project = await api.createProject(trimmed, mode, description.trim(), icon, color)
       await refresh()
       setOpenProjects(list => [...list, project.id])
       closeDialog()
@@ -135,9 +195,9 @@ export default function ProjectSection({ notify, currentSessionId }: {
     } finally { setBusy(false) }
   }
 
-  /** 项目内新建对话：新建后直接归入该项目并打开。 */
+  /** 项目内新建对话：建空白草稿并打开输入区，列表按消息内容显示。 */
   const newChat = (projectId: string) => {
-    const session = createSession(projectId)
+    const session = createSession(projectId, '')
     navigate(`/chat/${session.id}`)
   }
 
@@ -164,20 +224,45 @@ export default function ProjectSection({ notify, currentSessionId }: {
     <div className="projects">
       <div className="projects-head">
         <button type="button" className="projects-toggle" aria-expanded={expanded}
-          aria-label="项目" title="项目"
-          onClick={() => setExpanded(value => !value)}>
+          aria-label="项目" title="项目" onClick={toggleExpanded}>
           <span className="label">项目</span>
           <ChevronDown size={15} className={expanded ? 'expanded' : ''} />
         </button>
         <div className="projects-head-actions">
-          <MenuButton items={filterItems} placement="below" label="项目筛选"
+          <MenuButton placement="below" label="项目列表设置"
             renderTrigger={({ open, toggle }) => <button type="button" className="icon-btn projects-filter"
-              data-tip="筛选项目" aria-label="筛选项目" title="筛选项目" aria-expanded={open}
+              data-tip="列表设置" aria-label="项目列表设置" title="列表设置" aria-expanded={open}
               onClick={toggle}>
-              <Filter size={15} />
-            </button>} />
-          <button type="button" className="icon-btn projects-add" data-tip="新建项目"
-            aria-label="新建项目" title="新建项目" onClick={openCreate}>
+              <SlidersHorizontal size={15} />
+            </button>}
+            children={<div className="sidebar-settings-panel">
+              <p className="action-menu-group">聊天排序方式</p>
+              <button type="button" data-menu-item className="action-menu-item"
+                onClick={() => changeChatSort('updated')}>
+                <span className="action-menu-icon">{chatSort === 'updated' ? <Check size={15} /> : null}</span>
+                <span className="action-menu-label">最近更新</span>
+              </button>
+              <button type="button" data-menu-item className="action-menu-item"
+                onClick={() => changeChatSort('created')}>
+                <span className="action-menu-icon">{chatSort === 'created' ? <Check size={15} /> : null}</span>
+                <span className="action-menu-label">创建时间</span>
+              </button>
+              <div className="action-menu-sep" role="separator" />
+              <button type="button" data-menu-item className="action-menu-item"
+                onClick={() => { collapseAll(); }}>
+                <span className="action-menu-icon"><ChevronDown size={15} /></span>
+                <span className="action-menu-label">折叠所有项目</span>
+              </button>
+              <div className="action-menu-sep" role="separator" />
+              <p className="action-menu-group">筛选项目</p>
+              {filterItems.map(item => <button type="button" data-menu-item className="action-menu-item"
+                key={item.key} onClick={item.onSelect}>
+                <span className="action-menu-icon">{item.icon}</span>
+                <span className="action-menu-label">{item.label}</span>
+              </button>)}
+            </div>} />
+          <button type="button" className="icon-btn projects-add" data-tip="创建项目"
+            aria-label="创建项目" title="创建项目" onClick={openCreate}>
             <Plus size={15} />
           </button>
         </div>
@@ -190,17 +275,26 @@ export default function ProjectSection({ notify, currentSessionId }: {
           </p>
           : visibleProjects.map(project => {
             const open = openProjects.includes(project.id)
-            const projectSessions = sessionsOfProject(project.id, sessions)
+            const projectSessions = sessionsOfProject(project.id, sessions, chatSort)
+            const ProjectIcon = iconOf(project.icon)
             return <div key={project.id} className={`project-item${open ? ' is-open' : ''}`}>
               <div className="project-row-wrap">
                 <button type="button" className="project-row" aria-expanded={open}
                   onClick={() => toggleProject(project.id)}
                   title={project.name}>
                   {project.pinned && <Pin size={12} className="project-pin" aria-label="已置顶" />}
-                  <Folder size={13} aria-hidden />
+                  <span className="project-icon" style={project.color ? { color: project.color } : undefined}>
+                    <ProjectIcon size={13} aria-hidden />
+                  </span>
                   <span className="label">{projectDisplayName(project, projects)}</span>
                   {project.memory_mode === 'project_only' && <span className="kw">独立记忆</span>}
                   <ChevronDown size={13} className={open ? 'expanded' : ''} />
+                </button>
+                <button type="button" className="icon-btn project-new-chat-icon"
+                  data-tip="在此项目新建对话" aria-label={`在「${project.name}」中新建对话`}
+                  title="在此项目新建对话"
+                  onClick={event => { event.stopPropagation(); newChat(project.id) }}>
+                  <SquarePen size={13} />
                 </button>
                 <MenuButton items={menuItems(project)} label={`${project.name} 的更多操作`}
                   renderTrigger={({ open, toggle }) => <button type="button" className="icon-btn project-more"
@@ -219,10 +313,6 @@ export default function ProjectSection({ notify, currentSessionId }: {
                     onOpen={item => navigate(`/chat/${item.id}`)}
                     notify={notify}
                     refreshProjects={() => { void refresh() }} />)}
-                <button type="button" className="project-new-chat"
-                  onClick={() => newChat(project.id)}>
-                  <Plus size={13} aria-hidden />新建对话
-                </button>
               </div>}
             </div>
           })}
@@ -241,11 +331,47 @@ export default function ProjectSection({ notify, currentSessionId }: {
 
         <label className="field">
           <span>项目名称</span>
-          <span className="project-name-input">
-            <Folder size={16} aria-hidden />
+          <span className="project-name-combo">
+            <button type="button" className="project-icon-button" aria-label="选择图标与颜色"
+              data-tip="选择图标与颜色" title="选择图标与颜色"
+              aria-expanded={iconPickerOpen}
+              style={color ? { color } : undefined}
+              onClick={() => setIconPickerOpen(value => !value)}>
+              {(() => { const Chosen = iconOf(icon); return <Chosen size={18} aria-hidden /> })()}
+            </button>
             <input value={name} placeholder="哥本哈根之旅" maxLength={60}
               onChange={event => setName(event.target.value)}
               onKeyDown={event => { if (event.key === 'Enter') void submitCreate() }} />
+            {iconPickerOpen && <div className="project-icon-popover">
+              <div className="project-icon-search">
+                <Search size={14} aria-hidden />
+                <input value={iconQuery} placeholder="搜索图标" aria-label="搜索图标"
+                  onChange={event => setIconQuery(event.target.value)} />
+              </div>
+              <p className="project-picker-label">选择颜色</p>
+              <div className="project-color-row">
+                {PROJECT_COLOR_OPTIONS.map((option, index) => <button type="button" key={index}
+                  className={`project-color-swatch${color === option ? ' active' : ''}`}
+                  aria-label={option ? `颜色 ${option}` : '默认颜色'} title={option || '默认颜色'}
+                  style={{ background: option || 'var(--paper)', borderColor: option || 'var(--line)' }}
+                  onClick={() => setColor(option)} />)}
+              </div>
+              <p className="project-picker-label">选择图标</p>
+              <div className="project-icon-grid">
+                {PROJECT_ICON_OPTIONS
+                  .filter(option => !iconQuery.trim() || option.label.includes(iconQuery.trim()))
+                  .map(option => {
+                    const OptionIcon = option.icon
+                    return <button type="button" key={option.value}
+                      className={`project-icon-option${icon === option.value ? ' active' : ''}`}
+                      title={option.label} aria-label={option.label}
+                      style={color ? { color } : undefined}
+                      onClick={() => { setIcon(option.value); setIconPickerOpen(false) }}>
+                      <OptionIcon size={18} aria-hidden />
+                    </button>
+                  })}
+              </div>
+            </div>}
           </span>
         </label>
 

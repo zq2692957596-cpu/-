@@ -65,11 +65,11 @@ export default function Review() {
       </div>
       <p className="muted small">
         {aiReady
-          ? `已接入 ${aiStatus?.provider}（模型 ${aiStatus?.model_high ? `${aiStatus.model_high}，默认 ${aiStatus.model}` : aiStatus?.model}）。初稿中的每条论断都带 [n] 编号，需人工核验后才能使用。`
+          ? `已接入 ${aiStatus?.provider}（模型 ${aiStatus?.model_high ? `${aiStatus.model_high}，默认 ${aiStatus.model}` : aiStatus?.model}）。初稿中的每条论断都带 [n] 编号，AI 结果仅供科研参考，正式引用请以原始文献为准。`
           : `请先配置 DeepSeek：缺少 ${aiStatus?.missing.join('、') || 'DEEPSEEK_API_KEY'}。请在仓库根目录 .env 填写后重启后端；文献聚类、素材包等本地功能不受影响。`}
       </p>
       {error && <div className="panel notice">{error}</div>}
-      {source && <p className="chart-note">生成来源：{source}，内容未经核实。</p>}
+      {source && <p className="chart-note">生成来源：{source}。AI 分析结果仅供科研参考，正式引用时请以原始文献为准。</p>}
       <textarea style={{ minHeight: 520, fontFamily: 'monospace' }} value={markdown} onChange={e => setMarkdown(e.target.value)}
         placeholder="尚未生成。请先导入文献并运行主题聚类，再生成综述。" />
     </div>
@@ -84,7 +84,7 @@ export default function Review() {
       <div className="panel" style={{ marginTop: 16 }}>
         <h3>引用映射</h3>
         {citations.length ? <>
-          <p className="small muted">正文中的 [n] 对应下列文献，核验时按编号回查原文。</p>
+          <p className="small muted">正文中的 [n] 对应下列文献，可按编号回查原文。</p>
           {citations.map(citation => <div className="doc-line" key={citation.index}>
             <span className="doc-year">[{citation.index}]</span>
             <span className="doc-title">{citation.title}
@@ -98,7 +98,7 @@ export default function Review() {
       </div>
       <div className="panel" style={{ marginTop: 16 }}>
         <h3>生成方式</h3>
-        <p className="small muted">素材包是本地规则整理的原文材料，不含生成文本；综述初稿由大模型按给定文献写作，可能出现遗漏或错误，引用与结论都必须人工比对原文。</p>
+        <p className="small muted">素材包是本地规则整理的原文材料，不含生成文本；综述初稿由大模型按给定文献写作，可能出现遗漏或错误，正式引用请以原始文献为准。</p>
         <p className="small muted">当前定位到大纲第 {outline + 1} 节。</p>
       </div>
     </aside>

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   AlertTriangle, ArrowLeft, BookOpen, CheckCircle2, Download, FileText, FileWarning,
   Loader2, Play, RotateCcw,
@@ -12,7 +12,8 @@ import { SourceScope } from '../components/analysis/SourceScope'
 import { useLibraryDocuments } from './ResearchWorkspace'
 import type { Paper } from '../types'
 import { mainScrollTop, readAnalysisReturn, restoreScrollWhenReady, saveAnalysisReturn } from '../utils/analysisReturn'
-import { initialScope, saveAnalysisScope } from '../utils/analysisScope'
+import { useAnalysisScope } from '../utils/analysisScope'
+import { InWorkflowContext, requestWorkflowSection } from '../utils/workflowNav'
 
 /**
  * 文献解读页（支持一批多篇）。
@@ -102,10 +103,9 @@ const INTERPRET_SUGGESTIONS: ChatSuggestion[] = [
 ]
 
 export default function InterpretWorkspace() {
-  const [params] = useSearchParams()
+  const inWorkflow = useContext(InWorkflowContext)
   const navigate = useNavigate()
-  const { docs, issue } = useLibraryDocuments()
-  const docKey = params.getAll('doc').join(',')
+  const { docs, issue, loaded: docsReady, reload } = useLibraryDocuments()
 
   const [items, setItems] = useState<InterpretItem[]>([])
   const [activeId, setActiveId] = useState('')
@@ -119,23 +119,12 @@ export default function InterpretWorkspace() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
-  /** 本次分析范围：URL 参数优先，其次「文献导入 / 我的文献」勾选的同一批文献 */
-  const [docIds, setDocIds] = useState<string[]>(() => initialScope(params.getAll('doc'), 10))
-  /** 来源列表：有选择时默认收起，只显示「已选 N 篇」，可展开调整 */
-  const [sourceOpen, setSourceOpen] = useState(
-    () => initialScope(params.getAll('doc'), 10).length === 0)
+  /** 本次分析范围：与文献对比、研究空白分析共用同一批文献与顺序 */
+  const [docIds, setDocIds] = useAnalysisScope()
+  /** 来源区默认展示本次选中的文献与状态，点「调整文献」才展开候选列表 */
+  const [sourceOpen, setSourceOpen] = useState(false)
   /** 上一次解读实际用到的文献：结果始终标明自己的来源篇数 */
   const [lastRunIds, setLastRunIds] = useState<string[]>([])
-
-  // 入口带进来的文献变化时跟着切换
-  useEffect(() => {
-    if (!docKey) return
-    const next = [...new Set(docKey.split(','))].filter(Boolean).slice(0, 10)
-    if (next.join(',') !== docIds.join(',')) setDocIds(next)
-  }, [docKey])
-
-  // 调整选择后写回本次分析范围：切换到别的分析模块时带的是这一批
-  useEffect(() => { saveAnalysisScope(docIds) }, [docIds])
 
   /** 本批文献的稳定标识：离开再回来时用它找到上次记下的阅读位置 */
   const batchKey = docIds.join(',')
@@ -159,22 +148,25 @@ export default function InterpretWorkspace() {
   const detailScroll = useRef(0)
   const chatThread = useChatThread(docIds)
   const switchTab = (next: 'detail' | 'chat') => {
-    const main = document.querySelector('.main')
-    if (next === 'chat') {
-      // 只在离开解读详情时记录位置，切回来时不要用问答面板的位置覆盖它
-      detailScroll.current = main ? main.scrollTop : 0
-    } else {
-      // 切回解读详情时先把位置放回去，再交给下面的 effect 兜底
-      if (main) main.scrollTop = detailScroll.current
+    // 单页模式各区块共用同一个滚动容器，切换面板不能改动整页滚动位置
+    if (!inWorkflow) {
+      const main = document.querySelector('.main')
+      if (next === 'chat') {
+        // 只在离开解读详情时记录位置，切回来时不要用问答面板的位置覆盖它
+        detailScroll.current = main ? main.scrollTop : 0
+      } else {
+        // 切回解读详情时先把位置放回去，再交给下面的 effect 兜底
+        if (main) main.scrollTop = detailScroll.current
+      }
     }
     setRightTab(next)
   }
   // 切回解读详情后回到原来的阅读位置
   useLayoutEffect(() => {
-    if (rightTab !== 'detail') return
+    if (inWorkflow || rightTab !== 'detail') return
     const main = document.querySelector('.main')
     if (main) main.scrollTop = detailScroll.current
-  }, [rightTab])
+  }, [rightTab, inWorkflow])
 
   /** 用 ref 读最新一批，批次执行不依赖列表是否已渲染。 */
   const itemsRef = useRef<InterpretItem[]>([])
@@ -235,10 +227,10 @@ export default function InterpretWorkspace() {
    */
   const pendingScroll = useRef(0)
   useEffect(() => {
-    if (loading || !items.length || !pendingScroll.current) return
+    if (inWorkflow || loading || !items.length || !pendingScroll.current) return
     restoreScrollWhenReady(pendingScroll.current)
     pendingScroll.current = 0
-  }, [loading, items.length])
+  }, [loading, items.length, inWorkflow])
 
   /** 解读单篇：缺全文与解析失败单独标记，其余交给接口；已有结果直接复用。 */
   const interpretOne = useCallback(async (id: string, opts: { refresh?: boolean } = {}) => {
@@ -338,6 +330,11 @@ export default function InterpretWorkspace() {
 
   const startCompare = () => {
     if (comparePicked.length < COMPARE_MIN) return
+    // 单页模式：把所选文献写入共享范围并滚动定位到「文献对比」区块，不重新加载页面
+    if (inWorkflow) {
+      setDocIds(comparePicked)
+      if (requestWorkflowSection('compare')) return
+    }
     const params = new URLSearchParams(comparePicked.map(id => ['doc', id]))
     // 返回时回到本页，并恢复离开前的阅读位置
     const back = new URLSearchParams(docIds.map(id => ['doc', id]))
@@ -353,24 +350,29 @@ export default function InterpretWorkspace() {
     navigate(`/analysis/compare?${params.toString()}`)
   }
 
-  // 从对比页返回本页时恢复上次的阅读位置
+  // 从对比页返回本页时恢复上次的阅读位置（单页模式下面板状态与位置本来就保留）
   useEffect(() => {
+    if (inWorkflow) return
     const top = readInterpretScroll(batchKey)
     if (!top) return
     pendingScroll.current = top
     restoreScrollWhenReady(top)
-  }, [batchKey])
+  }, [batchKey, inWorkflow])
 
   // 离开本页时记下阅读位置，返回后接着读。
   // 只在还没有记录时补写：跳去对比页时已经按跳转那一刻的位置存过，
   // 卸载时容器可能已被新页面重置，再写会把正确的位置覆盖掉。
-  useEffect(() => () => {
-    if (!readInterpretScroll(batchKey)) {
-      saveInterpretScroll(batchKey, lastScroll.current || mainScrollTop())
+  useEffect(() => {
+    if (inWorkflow) return
+    return () => {
+      if (!readInterpretScroll(batchKey)) {
+        saveInterpretScroll(batchKey, lastScroll.current || mainScrollTop())
+      }
     }
-  }, [batchKey])
+  }, [batchKey, inWorkflow])
 
   const backToSource = () => {
+    if (inWorkflow) { requestWorkflowSection('manage'); return }
     const snapshot = readAnalysisReturn()
     navigate(snapshot?.path || '/papers/manage')
   }
@@ -385,7 +387,7 @@ export default function InterpretWorkspace() {
       <div>
         <h1>文献解读</h1>
         <p className="muted">
-          一批多篇逐篇解读，每篇结果独立。AI 归纳与原文引用均须人工核验。
+          一批多篇逐篇解读，每篇结果独立。AI 分析结果仅供科研参考，正式引用请以原始文献为准。
         </p>
       </div>
       <button type="button" className="icon-btn" data-tip="返回来源页" aria-label="返回来源页"
@@ -415,6 +417,7 @@ export default function InterpretWorkspace() {
 
     <SourceScope docs={docs} ids={docIds} setIds={setDocIds} limit={10}
       open={sourceOpen} onToggle={setSourceOpen}
+      onDocsChanged={reload} docsLoaded={docsReady}
       actions={<>
         <button className="primary" disabled={running || !items.length}
           onClick={() => void runBatch(items.map(item => item.id))}>
@@ -558,8 +561,8 @@ export default function InterpretWorkspace() {
               </ul>
                 : <p className="muted">这次解读没有提取到原文证据。</p>}
             {active.status === 'summary'
-              ? <p className="small muted">摘要解读只能依据摘要文本，不能替代全文核验。</p>
-              : <p className="small muted">以上归纳与摘录由 AI 生成，须人工核验后再引用。</p>}
+              ? <p className="small muted">摘要解读只能依据摘要文本，未提供全文证据定位。</p>
+              : <p className="small muted">以上归纳与摘录由 AI 生成，正式引用时请以原始文献为准。</p>}
           </>}
 
           {active.status === 'idle' && <p className="muted">这篇还没有开始解读。</p>}
@@ -567,8 +570,8 @@ export default function InterpretWorkspace() {
 
           <div className="row interpret-detail-actions">
             <Link className="icon-btn" to={`/analysis/pdf?doc=${encodeURIComponent(active.id)}`}
-              data-tip="查看全文解析、证据复核与知识图谱" aria-label="查看全文解析、证据复核与知识图谱"
-              title="查看全文解析、证据复核与知识图谱">
+              data-tip="查看全文解析、原文证据与知识图谱" aria-label="查看全文解析、原文证据与知识图谱"
+              title="查看全文解析、原文证据与知识图谱">
               <BookOpen size={15} />
             </Link>
             {active.status === 'idle' && <button type="button" className="icon-btn"

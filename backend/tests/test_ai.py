@@ -184,7 +184,7 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual(refs[-1]["index"], 20)
         self.assertEqual(len(refs[0]["abstract"]), 700)
 
-    def test_prompt_keeps_citation_markers_and_verification_wording(self) -> None:
+    def test_prompt_keeps_citation_markers_and_candidate_wording(self) -> None:
         prompt = ai.build_review_prompt(
             "研究问题",
             [{"label": "主题 A", "count": 3, "keywords": ["传感", "电阻"]}],
@@ -192,7 +192,8 @@ class ReferenceTest(unittest.TestCase):
             [{"index": 1, "title": "T1", "year": 2024, "journal": "J", "doi": "10.1/x", "abstract": "摘要"}],
         )
         self.assertIn("[1]", prompt)
-        self.assertIn("候选，待人工核验", prompt)
+        self.assertIn("候选，证据仍需进一步验证", prompt)
+        self.assertNotIn("待人工核验", prompt)
         self.assertIn("不得出现材料之外的编号", prompt)
 
 

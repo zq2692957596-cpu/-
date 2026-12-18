@@ -177,7 +177,7 @@ export default function DataBoard() {
         <div className="metric"><span className="metric-label">已完成 AI 分析</span><strong>{totals?.documents_analyzed ?? 0}</strong><span className="small muted">来源可能是全文或摘要</span></div>
         <div className="metric"><span className="metric-label">回收站</span><strong>{totals?.documents_trashed ?? 0}</strong><span className="small muted">保留 30 天</span></div>
         <div className="metric"><span className="metric-label">已收藏</span><strong>{totals?.documents_starred ?? 0}</strong><span className="small muted">星标标记的文献</span></div>
-        <div className="metric"><span className="metric-label">研究空白线索</span><strong>{totals?.gaps ?? 0}</strong><span className="small muted">待核验 {totals?.gaps_pending ?? 0}</span></div>
+        <div className="metric"><span className="metric-label">研究空白线索</span><strong>{totals?.gaps ?? 0}</strong><span className="small muted">候选研究方向</span></div>
         <div className="metric"><span className="metric-label">分组 / 收藏夹</span><strong>{totals?.groups ?? 0} / {totals?.collections ?? 0}</strong><span className="small muted">用于组织文献</span></div>
       </div>
     </section>

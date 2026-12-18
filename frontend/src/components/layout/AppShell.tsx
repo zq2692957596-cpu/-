@@ -1,37 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
-import { Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { workflow } from './navigation'
+import { Outlet, useLocation } from 'react-router-dom'
 import LibrarySearch from './LibrarySearch'
 import Sidebar from './Sidebar'
 import TopBar from './TopBar'
 import { api } from '../../services/api'
 import { useData } from '../../hooks/useData'
+import { isWorkflowPath } from '../../utils/workflowNav'
 
 export default function AppShell() {
   const [collapsed, setCollapsed] = useState(() => typeof window !== 'undefined' && window.innerWidth < 760)
   const [librarySearchOpen, setLibrarySearchOpen] = useState(false)
   const { pathname } = useLocation()
-  const navigate = useNavigate()
   const main = useRef<HTMLElement>(null)
-  const armed = useRef(false)
-  const wheelAdvanced = useRef(false)
-  const touchAdvanced = useRef(false)
-  const idleTimer = useRef<number | null>(null)
-  const touchStartY = useRef<number | null>(null)
-  const navigating = useRef(false)
 
-  // 侧栏直接跳转、浏览器前进后退都从顶部开始，并重置换页手势状态
+  // 进入非工作流页面（首页、科研知识库、数据看板等）从顶部开始。
+  // 主工作流单页内部各区块的定位由 WorkflowPage 处理，这里不重置滚动。
   useEffect(() => {
+    if (isWorkflowPath(pathname)) return
     main.current?.scrollTo(0, 0)
     window.scrollTo(0, 0)
-    armed.current = false
-    wheelAdvanced.current = false
-    touchAdvanced.current = false
-    navigating.current = false
-    if (idleTimer.current !== null) {
-      window.clearTimeout(idleTimer.current)
-      idleTimer.current = null
-    }
   }, [pathname])
 
   // 页面活跃时长：仅在标签页可见时累计，每 30 秒上报一次
@@ -69,105 +56,6 @@ export default function AppShell() {
       flush()
     }
   }, [])
-
-  // 连续浏览：先滚到底，下一次独立手势继续向下才进下一页；一次手势最多一页
-  useEffect(() => {
-    const atBottom = () => {
-      const el = main.current
-      if (!el) return false
-      const innerScroll = el.scrollHeight > el.clientHeight + 2
-        && getComputedStyle(el).overflowY !== 'visible'
-      const top = innerScroll ? el.scrollTop : window.scrollY
-      const max = innerScroll
-        ? el.scrollHeight - el.clientHeight
-        : document.documentElement.scrollHeight - window.innerHeight
-      // 内容不足一屏时页面已经到底，下一次向下滚动即可进入下一页
-      if (max <= 2) return true
-      return top >= max - 4
-    }
-    const goNext = () => {
-      // HashRouter 下当前页写在 hash 里，pathname 恒为 "/"。
-      // 文献解读/文献对比/研究空白等页面会带 ?doc=xxx 查询串，须剥离后按纯路径匹配 workflow，
-      // 否则带参页面滚到底无法自动翻页。
-      const raw = window.location.hash.replace(/^#/, '') || '/'
-      const currentPath = raw.split('?')[0].split('#')[0] || '/'
-      const index = workflow.findIndex(page => page.path === currentPath)
-      const next = index >= 0 ? workflow[index + 1] : null
-      if (!next || navigating.current) return
-      navigating.current = true
-      navigate(next.path)
-    }
-    const inControl = (target: EventTarget | null) =>
-      target instanceof Element && Boolean(target.closest(
-        'button, a, input, textarea, select, [role="button"], [role="menu"], [contenteditable="true"], [data-no-page-advance]'
-      ))
-
-    const finishWheelGesture = () => {
-      idleTimer.current = null
-      wheelAdvanced.current = false
-      armed.current = atBottom()
-    }
-    const onWheel = (event: WheelEvent) => {
-      if (inControl(event.target)) { armed.current = false; return }
-      if (idleTimer.current !== null) window.clearTimeout(idleTimer.current)
-      idleTimer.current = window.setTimeout(finishWheelGesture, 240)
-      if (event.deltaY <= 0) {
-        if (event.deltaY < 0) armed.current = false
-        return
-      }
-      if (wheelAdvanced.current) { event.preventDefault(); return }
-      if (!atBottom()) { armed.current = false; return }
-      if (armed.current) {
-        event.preventDefault()
-        wheelAdvanced.current = true
-        goNext()
-      }
-    }
-    const onTouchStart = (event: TouchEvent) => {
-      if (inControl(event.target)) { touchStartY.current = null; return }
-      touchStartY.current = event.touches[0]?.clientY ?? null
-      touchAdvanced.current = false
-      if (idleTimer.current !== null) {
-        window.clearTimeout(idleTimer.current)
-        idleTimer.current = null
-      }
-    }
-    const onTouchMove = (event: TouchEvent) => {
-      const start = touchStartY.current
-      const current = event.touches[0]?.clientY
-      if (start === null || current === undefined) return
-      const delta = start - current
-      if (delta < 12) return
-      if (delta < -12) { armed.current = false; return }
-      if (touchAdvanced.current) { event.preventDefault(); return }
-      if (!atBottom()) { armed.current = false; return }
-      if (armed.current) {
-        event.preventDefault()
-        touchAdvanced.current = true
-        armed.current = false
-        goNext()
-      }
-    }
-    const onTouchEnd = () => {
-      if (touchStartY.current === null) return
-      const advanced = touchAdvanced.current
-      touchStartY.current = null
-      touchAdvanced.current = false
-      armed.current = !advanced && atBottom()
-    }
-
-    window.addEventListener('wheel', onWheel, { passive: false })
-    window.addEventListener('touchstart', onTouchStart, { passive: true })
-    window.addEventListener('touchmove', onTouchMove, { passive: false })
-    window.addEventListener('touchend', onTouchEnd, { passive: true })
-    return () => {
-      window.removeEventListener('wheel', onWheel)
-      window.removeEventListener('touchstart', onTouchStart)
-      window.removeEventListener('touchmove', onTouchMove)
-      window.removeEventListener('touchend', onTouchEnd)
-      if (idleTimer.current !== null) window.clearTimeout(idleTimer.current)
-    }
-  }, [navigate])
 
   const { error } = useData()
   useEffect(() => {

@@ -16,16 +16,20 @@ export default function Help() {
         <p className="small">关键词来自用户关键词与摘要提取；共现矩阵基于同一篇文献内关键词共同出现次数；二维坐标由 MDS 依据距离矩阵计算，初始化后停止运动。</p>
       </div>
       <div className="panel">
-        <h3>研究空白</h3>
-        <p className="small">从摘要中匹配 limitation、challenge、future work、research gap 及中文“尚未/局限”等表达，保留原始证据句、来源文献与 DOI。所有结果均为候选线索，需人工核验。</p>
+        <h3>研究空白线索</h3>
+        <p className="small">从摘要中匹配 limitation、challenge、future work、research gap 及中文“尚未/局限”等表达，保留原始证据句、来源文献与 DOI。所有结果均为候选研究方向，不是已证实结论；证据不足时可返回 0 条。</p>
       </div>
       <div className="panel">
         <h3>发表趋势</h3>
         <p className="small">按实际导入文献的发表年份统计，缺失年份记为 0，不生成虚构增长趋势。</p>
       </div>
       <div className="panel">
-        <h3>引用核验</h3>
-        <p className="small">当前仅预留接口，未实际调用 DOI 或 Crossref 服务；所有引用显示“待核验”，不会显示虚假核验成功。</p>
+        <h3>原文证据定位</h3>
+        <p className="small">报告生成后自动把摘录与解析文本做本地匹配，标注页码、来源文献与定位状态（已定位原文 / 可能匹配 / 未定位原文 / 原文不可用）。定位只反映文本匹配，不代表结论正确。</p>
+      </div>
+      <div className="panel">
+        <h3>引用管理</h3>
+        <p className="small">只区分 DOI 已提供与缺失，不声称来源已通过外部核验；系统未调用 DOI / Crossref 服务，正式引用请以原始文献为准。</p>
       </div>
     </div>
   </div>

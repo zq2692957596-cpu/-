@@ -15,7 +15,8 @@ from backend.schemas import Document
 
 def _doc(doc_id: str, title: str, keywords=None) -> Document:
     return Document(id=doc_id, title=title, abstract=f"{title} 的摘要，描述柔性传感器。",
-                    year=2025, keywords=keywords or ["纺织", "传感器"], methods="解析方法", results="解析结果")
+                    year=2025, keywords=keywords or ["纺织", "传感器"], methods="解析方法", results="解析结果",
+                    parse_status="成功", pdf_path="pdfs/demo.pdf")
 
 
 class CompareTestBase(unittest.TestCase):
@@ -38,8 +39,9 @@ class CompareTestBase(unittest.TestCase):
     def setUp(self) -> None:
         with store.connect() as connection:
             connection.execute("DELETE FROM documents")
-        store.save_documents([_doc("d1", "柔性应变传感器"), _doc("d2", "水洗耐久织物传感器"),
-                              _doc("d3", "智能纺织涂层")])
+        for doc in (_doc("d1", "柔性应变传感器"), _doc("d2", "水洗耐久织物传感器"),
+                    _doc("d3", "智能纺织涂层")):
+            store.save_paper(doc)
         papers.ensure_dir()
         self.client = TestClient(app_module.app)
 

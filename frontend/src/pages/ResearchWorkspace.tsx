@@ -1,29 +1,39 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import {
-  ArrowLeft, BookmarkPlus, Check, ChevronDown, ChevronUp, ClipboardCopy, Download, ExternalLink,
-  FileJson, FileText, HelpCircle, Share2, ShieldCheck, X,
+  ArrowLeft, BookmarkPlus, ChevronDown, ChevronUp, ClipboardCopy, Download, ExternalLink,
+  FileJson, FileText,
 } from 'lucide-react'
 import { api } from '../services/api'
 import { AnalysisActionButton } from '../components/AnalysisActionButton'
 import LiteratureGraph from '../components/analysis/LiteratureGraph'
 import { SourceScope } from '../components/analysis/SourceScope'
 import { readAnalysisReturn } from '../utils/analysisReturn'
-import { initialScope, saveAnalysisScope } from '../utils/analysisScope'
+import { useAnalysisScope } from '../utils/analysisScope'
+import { InWorkflowContext, requestWorkflowSection } from '../utils/workflowNav'
 import { readCompareResult, saveCompareResult } from '../utils/analysisResults'
+import { admitSelection, exclusionSummary, isEligible } from '../utils/eligibility'
 import type { Document, Paper } from '../types'
 import type { PdfPage } from '../types/workspace'
 
 export function useLibraryDocuments() {
-  const [docs, setDocs] = useState<(Document & { pdf_name: string })[]>([])
+  const [docs, setDocs] = useState<Document[]>([])
   const [issue, setIssue] = useState('')
+  const [loaded, setLoaded] = useState(false)
+  const [revision, setRevision] = useState(0)
   useEffect(() => {
     let active = true
-    api.documents().then(result => { if (active) setDocs(result) })
-      .catch(error => { if (active) setIssue(error.message) })
+    api.documents().then(result => {
+      if (!active) return
+      setDocs(result)
+      setIssue('')
+    }).catch(error => { if (active) setIssue(error.message) })
+      .finally(() => { if (active) setLoaded(true) })
     return () => { active = false }
-  }, [])
-  return { docs, issue }
+  }, [revision])
+  /** 修正题名、补传 PDF 等操作后重新拉取文献库与最新资格 */
+  const reload = useCallback(() => setRevision(value => value + 1), [])
+  return { docs, issue, loaded, reload }
 }
 
 /* ── 文献解读 / 文献对比 共用的展示件 ─────────────────────────
@@ -65,7 +75,7 @@ function EvidenceTable({ items, onPage }: { items: any[]; onPage: (page: number)
 }
 
 type PdfTab = 'synthesis' | 'materials' | 'performance' | 'mechanism' | 'outlook'
-  | 'evidence' | 'download' | 'review' | 'fulltext' | 'topics' | 'graph'
+  | 'evidence' | 'download' | 'fulltext' | 'topics' | 'graph'
 
 /** 文献下拉里的占位项：选它就跳到文献导入页新增文献 */
 const IMPORT_OPTION = '__import__'
@@ -78,7 +88,6 @@ const PDF_TABS: { key: PdfTab; label: string }[] = [
   { key: 'outlook', label: '研究局限与展望' },
   { key: 'evidence', label: '原文证据' },
   { key: 'download', label: '报告下载' },
-  { key: 'review', label: '证据复核' },
   { key: 'fulltext', label: '全文解析' },
   { key: 'topics', label: '主题分析' },
   { key: 'graph', label: '知识图谱' },
@@ -86,7 +95,8 @@ const PDF_TABS: { key: PdfTab; label: string }[] = [
 
 function reportMarkdown(report: any): string {
   if (!report) return ''
-  const lines = ['# 单篇文献科研分析报告', '', '注意：AI 提取与归纳尚需人工核验。', '',
+  const lines = ['# 单篇文献科研分析报告', '',
+    'AI 分析结果仅供科研参考，正式引用时请以原始文献为准。', '',
     `文献：${report.file_name || ''}`, '']
   for (const [key, label] of Object.entries(FIELD_LABELS)) {
     lines.push(`## ${label}`, '', String(report.fields?.[key] || '未提及'), '')
@@ -304,35 +314,22 @@ export function PdfAnalysis() {
 
   function gotoPage(value: number) { setPage(value); setTab('fulltext') }
 
-  async function verifyEvidence() {
-    const reportId = report?.report_id
-    if (!reportId) { setError('请先完成 AI 精读'); return }
-    setReportBusy(true)
-    setError('')
-    try {
-      const data = await api.verifyEvidence(reportId)
-      setReport(data.report)
-      setFeedback('证据核验已更新')
-    } catch (error) { setError((error as Error).message) }
-    finally { setReportBusy(false) }
-  }
-
-  async function reviewEvidence(index: number, status: string) {
-    const reportId = report?.report_id
-    if (!reportId) return
-    try {
-      const data = await api.reviewEvidence(reportId, index, status)
-      setReport(data.report)
-    } catch (error) { setError((error as Error).message) }
-  }
-
+  /** 原文证据的自动定位提示：只反映文本匹配情况，不代表结论正确。 */
   const verification: any[] = report?.verification?.items || []
   const statusLabel = report ? '已完成' : reportBusy ? '分析中' : '未开始'
+  function evidenceStatus(item: any): string {
+    if (item?.display_status) return item.display_status
+    if (item?.source_available === false || report?.verification?.source_available === false) return '原文不可用'
+    const map: Record<string, string> = {
+      exact: '已定位原文', normalized: '已定位原文', similar: '可能匹配', not_found: '未定位原文',
+    }
+    return map[item?.auto_status] || '未定位原文'
+  }
 
   return <section className="research-page">
     <div>
       <h1>文献解读</h1>
-      <p className="muted">科研报告 · 性能数据 · 原文证据 · AI 生成与归纳均须人工核验</p>
+      <p className="muted">科研报告 · 性能数据 · 原文证据 · AI 分析结果仅供科研参考</p>
     </div>
 
     <div className="panel research-stack">
@@ -431,7 +428,7 @@ export function PdfAnalysis() {
       <h3>性能数据原文摘录</h3>
       <EvidenceTable items={evidence.filter((item: any) => item.field === 'results')}
         onPage={gotoPage} />
-      <p className="muted small">仅等价展示原文数值；实验条件不同的数据不直接排名，须人工核验。</p>
+      <p className="muted small">仅等价展示原文数值；实验条件不同的数据不直接排名，请以原始文献为准。</p>
     </div>}
 
     {report && tab === 'mechanism' && <div className="panel research-stack">
@@ -445,18 +442,38 @@ export function PdfAnalysis() {
 
     {report && tab === 'evidence' && <div className="panel research-stack">
       <h2>原文证据</h2>
+      <p className="muted small">
+        生成报告后已自动定位原文位置；下列状态只表示文本匹配情况，不代表科研结论已被验证。
+      </p>
       {evidence.length > 0 ? <>
         <label>选择原文摘录
           <select value={evidencePick} onChange={event => setEvidencePick(Number(event.target.value))}>
             {evidence.map((item: any, index: number) =>
-              <option key={index} value={index}>{fieldLabel(item.field || '')} · 第 {item.page} 页 · 摘录 {index + 1}</option>)}
+              <option key={index} value={index}>
+                {fieldLabel(item.field || '')} · 第 {item.page || '—'} 页 · 摘录 {index + 1}
+                {verification[index] ? ` · ${evidenceStatus(verification[index])}` : ''}
+              </option>)}
           </select>
         </label>
         {evidence[evidencePick] && <blockquote>
-          <p>第 {evidence[evidencePick].page} 页：{evidence[evidencePick].quote}</p>
-          <button onClick={() => gotoPage(Number(evidence[evidencePick].page) || 1)}>查看本页原文解析</button>
-          <a href={`${api.paperPdfUrl(encodeURIComponent(selected))}#page=${evidence[evidencePick].page}`}
-            target="_blank" rel="noreferrer">打开 PDF 原文</a>
+          <p className="small">
+            <span className="badge">{verification[evidencePick] ? evidenceStatus(verification[evidencePick]) : '未定位原文'}</span>
+            {' '}来源：{currentDoc?.title || report.file_name || '来源文献'}
+            {currentDoc?.doi ? ` · DOI ${currentDoc.doi}` : ''}
+          </p>
+          <p>第 {evidence[evidencePick].page || '—'} 页：{evidence[evidencePick].quote}</p>
+          <div className="row">
+            {Number(evidence[evidencePick].page) > 0 &&
+              <button onClick={() => gotoPage(Number(evidence[evidencePick].page))}>查看本页原文解析</button>}
+            <a href={`${api.paperPdfUrl(encodeURIComponent(selected))}#page=${evidence[evidencePick].page || 1}`}
+              target="_blank" rel="noreferrer">打开 PDF 原文</a>
+          </div>
+          {verification[evidencePick] &&
+            <details className="small muted">
+              <summary>定位详情</summary>
+              匹配方式：{verification[evidencePick].auto_status || '—'} ·
+              相似度 {verification[evidencePick].score ?? '—'}（仅为技术参考）
+            </details>}
         </blockquote>}
       </> : <p className="muted">报告未提取到原文证据。</p>}
       <h3>全文检索</h3>
@@ -484,27 +501,6 @@ export function PdfAnalysis() {
         <button disabled={!report} onClick={() => void saveReportAsMaterial()}>存为综述素材</button>
       </div>
       <p className="muted small">导出内容可能受版权或保密约束，请仅作授权范围内的科研使用。</p>
-    </div>}
-
-    {report && tab === 'review' && <div className="panel research-stack">
-      <h2>原文证据核验中心</h2>
-      <div className="row"><button disabled={reportBusy} onClick={() => void verifyEvidence()}>
-        {reportBusy ? '核验中…' : '一键自动核验（免费）'}
-      </button></div>
-      {verification.length > 0 ? <>
-        <p className="muted small">文本定位不代表科研结论正确；高亮仅为候选位置，须人工确认。</p>
-        {verification.map((item: any, index: number) => <article className="panel" key={index}>
-          <p><span className="badge">{item.auto_status}</span> · 相似度 {item.score} · 第 {item.page} 页</p>
-          <blockquote>{item.quote}</blockquote>
-          <p className="small muted">人工复核：{item.manual_status || 'pending'}{item.manual_note ? ` · ${item.manual_note}` : ''}</p>
-          <div className="row">
-            <button onClick={() => void reviewEvidence(index, 'confirmed')}>确认</button>
-            <button onClick={() => void reviewEvidence(index, 'rejected')}>驳回</button>
-            <button onClick={() => void reviewEvidence(index, 'uncertain')}>暂不确定</button>
-            <button onClick={() => gotoPage(Number(item.page) || 1)}>查看原文</button>
-          </div>
-        </article>)}
-      </> : <p className="muted">尚未核验，请点击「一键自动核验」。</p>}
     </div>}
 
     {tab === 'fulltext' && <>
@@ -588,15 +584,13 @@ const COMPARE_MAX = 10
 const CELL_PREVIEW = 140
 
 export function LiteratureAnalysis() {
-  const { docs, issue } = useLibraryDocuments()
-  const [params] = useSearchParams()
+  const { docs, issue, loaded: docsReady, reload } = useLibraryDocuments()
+  const inWorkflow = useContext(InWorkflowContext)
   const navigate = useNavigate()
-  /** 入口带进来的文献：页面上再次点别的入口时也跟着切换 */
-  const docKey = params.getAll('doc').join(',')
-  /** 本次分析范围：URL 参数优先，其次「文献导入 / 我的文献」勾选的同一批文献 */
-  const [ids, setIds] = useState<string[]>(() => initialScope(params.getAll('doc'), COMPARE_MAX))
-  /** 来源列表：有选择时默认收起，只显示「已选 N 篇」，可展开调整 */
-  const [pickerOpen, setPickerOpen] = useState(() => initialScope(params.getAll('doc'), COMPARE_MAX).length === 0)
+  /** 本次分析范围：与文献解读、研究空白分析共用同一批文献与顺序 */
+  const [ids, setIds] = useAnalysisScope()
+  /** 来源列表：默认只展示已选文献与数量，点「调整文献」才展开候选列表 */
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [comparison, setComparison] = useState<any>(() => readCompareResult()?.result ?? null)
   const [tab, setTab] = useState<CompareTab>('content')
   const [error, setError] = useState('')
@@ -604,22 +598,25 @@ export function LiteratureAnalysis() {
   const [status, setStatus] = useState('')
   /** 已展开长说明的单元格 */
   const [expanded, setExpanded] = useState<string[]>([])
-  const [graphOpen, setGraphOpen] = useState(false)
-  const [verifying, setVerifying] = useState(false)
 
-  // 调整选择后写回本次分析范围：切换到别的分析模块时带的是这一批
-  useEffect(() => { saveAnalysisScope(ids) }, [ids])
+  /** 来源准入：只有题名可识别且可追溯到原文的文献才能进入对比 */
+  const selection = useMemo(() => admitSelection(docs, ids, COMPARE_MIN), [docs, ids])
+  const usableIds = docsReady ? selection.eligibleIds : ids
+  const shortage = docsReady ? selection.shortage : Math.max(0, COMPARE_MIN - ids.length)
 
-  // 入口带进来的文献变化时跟着切换
-  useEffect(() => {
-    if (!docKey) return
-    const next = [...new Set(docKey.split(','))].filter(Boolean).slice(0, COMPARE_MAX)
-    if (next.join(',') !== ids.join(',')) setIds(next)
-  }, [docKey])
-
-  const papers: any[] = comparison?.papers || []
+  const papers: any[] = useMemo(() => comparison?.papers || [], [comparison])
   const paperMap = useMemo(
     () => new Map<string, any>(papers.map(paper => [paper.doc_id, paper])), [papers])
+  /** 旧批次回显校验：结果里的文献现在仍合格才带入矩阵、图谱与导出 */
+  const validIds = useMemo(
+    () => new Set(docs.filter(doc => isEligible(doc)).map(doc => doc.id)), [docs])
+  const visiblePapers = useMemo(
+    () => (docsReady ? papers.filter(paper => validIds.has(paper.doc_id)) : papers),
+    [papers, docsReady, validIds])
+  const stalePapers = useMemo(
+    () => (docsReady ? papers.filter(paper => !validIds.has(paper.doc_id)) : []),
+    [papers, docsReady, validIds])
+  const visibleIds = visiblePapers.map(paper => paper.doc_id)
 
   /** 论文标题：只展示题录信息，不出现内部 id */
   function paperTitle(docId: string): string {
@@ -629,9 +626,9 @@ export function LiteratureAnalysis() {
   function paperLabel(docId: string): string {
     return paperMap.get(docId)?.label || ''
   }
-  /** 这篇是不是只有题录（没有 AI 精读报告） */
+  /** 旧结果里标为「仅题录」的列（新结果不再包含仅题录文献，保留兼容旧存档） */
   function isBibliographic(docId: string): boolean {
-    return !paperMap.get(docId)?.has_report
+    return paperMap.get(docId)?.source === 'bibliographic'
   }
   function matrixItem(docId: string, field: string): any {
     const rows = comparison?.comparison_matrix?.[TAB_GROUP[tab]] || []
@@ -663,9 +660,14 @@ export function LiteratureAnalysis() {
     return fieldLabel(field)
   }
 
-  async function analyze(docList?: string[]) {
-    const target = docList && docList.length ? docList : ids
-    if (target.length < COMPARE_MIN) { setError('请至少选择 2 篇文献再生成对比'); return }
+  async function analyze() {
+    const target = usableIds
+    if (target.length < COMPARE_MIN) {
+      setError(docsReady
+        ? `可分析文献不足：${exclusionSummary(selection.excluded) || `还差 ${shortage} 篇`}。请调整来源文献后再生成对比。`
+        : '请至少选择 2 篇文献再生成对比')
+      return
+    }
     if (target.length > COMPARE_MAX) { setError('一次最多对比 10 篇文献，请先减少勾选'); return }
     setBusy(true)
     setError('')
@@ -674,37 +676,20 @@ export function LiteratureAnalysis() {
     try {
       const result = await api.compareReports(target, 'research')
       setComparison(result)
-      // 结果连同它自己的来源文献存档：切换页面再回来仍能查到
-      saveCompareResult(result.papers.map((paper: any) => paper.doc_id), result)
-      // 生成后收起来源列表，首屏直接显示对比表
+      // 结果连同它自己的来源文献存档：只记实际进入对比的合格文献
+      saveCompareResult(result.scope?.doc_ids || result.papers.map((paper: any) => paper.doc_id), result)
+      // 生成后收起候选列表，首屏直接显示对比表
       setPickerOpen(false)
-      setStatus(`已生成 ${result.paper_count} 篇文献的对比结果。`)
+      const excluded = result.scope?.excluded || []
+      const base = `已生成 ${result.paper_count} 篇文献的对比结果。`
+      setStatus(excluded.length
+        ? `${base}另有 ${exclusionSummary(excluded)}，未带入对比矩阵与导出。`
+        : base)
     } catch (error) {
       setError((error as Error).message)
     } finally {
       setBusy(false)
     }
-  }
-
-  async function verifyEvidence() {
-    const reportId = comparison?.papers?.find((paper: any) => paper.report_id)?.report_id || ''
-    if (!reportId) { setError('请先在文献解读中完成至少一篇 AI 精读'); return }
-    setVerifying(true)
-    setError('')
-    try {
-      const data = await api.verifyEvidence(reportId)
-      setComparison((current: any) => ({ ...current, verification: data.report.verification }))
-    } catch (error) { setError((error as Error).message) }
-    finally { setVerifying(false) }
-  }
-
-  async function reviewEvidence(index: number, reviewStatus: string) {
-    const reportId = comparison?.papers?.find((paper: any) => paper.report_id)?.report_id || ''
-    if (!reportId) return
-    try {
-      const data = await api.reviewEvidence(reportId, index, reviewStatus)
-      setComparison((current: any) => ({ ...current, verification: data.report.verification }))
-    } catch (error) { setError((error as Error).message) }
   }
 
   function download(name: string, text: string, type: string) {
@@ -718,13 +703,13 @@ export function LiteratureAnalysis() {
 
   function csvEscape(value: any) { return `"${String(value ?? '').replace(/"/g, '""')}"` }
 
-  /** 当前页签的表格内容：复制与导出都用它 */
+  /** 当前页签的表格内容：复制与导出都用它（只含仍合格的文献列） */
   function currentTable(): { header: string[]; rows: string[][] } {
-    const header = ['比较维度', ...papers.map((paper: any) =>
+    const header = ['比较维度', ...visiblePapers.map((paper: any) =>
       `${paperLabel(paper.doc_id) ? `${paperLabel(paper.doc_id)} ` : ''}${paper.title}`)]
     const rows = activeFields.map((field: string) => [
       fieldLabelOf(field),
-      ...papers.map((paper: any) => {
+      ...visiblePapers.map((paper: any) => {
         if (isBibliographic(paper.doc_id)) return '仅题录'
         if (tab === 'evidence') {
           const quotes = evidenceItems(paper.doc_id, field)
@@ -738,6 +723,31 @@ export function LiteratureAnalysis() {
       }),
     ])
     return { header, rows }
+  }
+
+  /** 完整对比结果：旧结果里有失效文献时先剔除，再导出 */
+  function exportPayload(): any {
+    if (!comparison) return null
+    if (!stalePapers.length) return comparison
+    const keep = new Set(visibleIds)
+    const matrix: Record<string, any[]> = {}
+    for (const [name, rows] of Object.entries<any[]>(comparison.comparison_matrix || {})) {
+      matrix[name] = (rows || []).filter((row: any) => keep.has(row.doc_id))
+    }
+    return {
+      ...comparison,
+      paper_count: visiblePapers.length,
+      papers: visiblePapers,
+      comparison_matrix: matrix,
+      scope: {
+        ...(comparison.scope || {}),
+        doc_ids: visibleIds,
+        excluded: stalePapers.map((paper: any) => ({
+          doc_id: paper.doc_id, title: paper.title, label: '已失效',
+          reasons: ['旧结果中的文献已失效或转为待补全'], next_actions: ['调整来源文献后重新生成对比'],
+        })),
+      },
+    }
   }
 
   function downloadCurrentCsv() {
@@ -775,13 +785,14 @@ export function LiteratureAnalysis() {
   }
 
   async function saveComparisonAsMaterial() {
-    if (!comparison) return
+    if (!comparison || visiblePapers.length < COMPARE_MIN) return
     const table = currentTable()
     const lines: string[] = ['# 文献对比', '', table.header.join(' | ')]
     for (const row of table.rows) lines.push(row.join(' | '))
     try {
       await api.knowledgeToMaterial({
-        title: `文献对比 · ${papers.length} 篇`, body: lines.join('\n'), doc_ids: ids, item_ids: [],
+        title: `文献对比 · ${visiblePapers.length} 篇`, body: lines.join('\n'),
+        doc_ids: visibleIds, item_ids: [],
       })
       setStatus('对比结果已存为综述素材')
     } catch (error) { setError((error as Error).message) }
@@ -846,133 +857,138 @@ export function LiteratureAnalysis() {
   }
 
   const performanceRows = (comparison?.comparison_matrix?.performance || [])
+    .filter((row: any) => visibleIds.includes(row.doc_id))
     .flatMap((row: any) => row.items || [])
   const allEvidence = (comparison?.comparison_matrix?.evidence || [])
+    .filter((row: any) => visibleIds.includes(row.doc_id))
     .flatMap((row: any) => row.items || [])
   const conditionWarnings = (comparison?.quality_warnings || []) as string[]
-  const verification: any[] = comparison?.verification?.items || []
-  /** 结果的来源与当前选择一致：说明这份结果就是现在这批文献生成的 */
-  const sameScope = papers.map((paper: any) => paper.doc_id).join(',') === ids.join(',')
+  const hasVisibleResult = Boolean(comparison) && visiblePapers.length >= COMPARE_MIN
+  /** 结果的来源与当前选择一致：说明这份结果就是现在这批可分析文献生成的 */
+  const sameScope = stalePapers.length === 0 && visibleIds.join(',') === usableIds.join(',')
 
   return <section className="research-page compare-page">
     <div className="compare-head">
       <div>
         <h1>文献对比</h1>
-        <p className="muted">行是比较维度，列是论文；只依据题录与已完成的精读结果，全部结论须人工核验。</p>
+        <p className="muted">行是比较维度，列是论文；只依据已完成的精读与解析结果，请以原始文献为准。</p>
       </div>
       <button type="button" className="icon-btn" data-tip="返回来源页" aria-label="返回来源页"
-        title="返回来源页" onClick={() => navigate(readAnalysisReturn()?.path || '/papers/manage')}>
+        title="返回来源页" onClick={() => {
+          if (inWorkflow) { requestWorkflowSection('manage'); return }
+          navigate(readAnalysisReturn()?.path || '/papers/manage')
+        }}>
         <ArrowLeft size={15} />
       </button>
     </div>
 
     <SourceScope docs={docs} ids={ids} setIds={setIds} limit={COMPARE_MAX}
-      open={pickerOpen} onToggle={setPickerOpen}
+      open={pickerOpen} onToggle={setPickerOpen} minimum={COMPARE_MIN} title="确认本批文献"
+      onDocsChanged={reload} docsLoaded={docsReady}
       actions={<>
-        <button className="primary" disabled={busy || ids.length < COMPARE_MIN} onClick={() => void analyze()}>
+        <button className="primary" disabled={busy || shortage > 0} onClick={() => void analyze()}
+          title={shortage > 0 ? `还差 ${shortage} 篇可分析文献` : undefined}>
           {busy ? '对比中…' : comparison ? '更新对比' : '开始对比'}
         </button>
-        <AnalysisActionButton action="gaps" docIds={ids} variant="compact" />
+        <AnalysisActionButton action="gaps" docIds={usableIds} variant="compact"
+          disabled={docsReady && usableIds.length < 2}
+          disabledTip={`研究空白分析至少需要 2 篇可分析文献，还差 ${Math.max(0, 2 - usableIds.length)} 篇`} />
       </>} />
 
     {(error || issue) && <p role="alert">{error || issue}</p>}
     {status && <p role="status">{status}</p>}
 
-    {comparison && <>
+    {comparison && stalePapers.length > 0 && <p role="alert" className="small compare-stale">
+      上次对比结果中有 {stalePapers.length} 篇文献已失效或转为待补全（
+      {stalePapers.map((paper: any) => `${paperLabel(paper.doc_id) ? `${paperLabel(paper.doc_id)} ` : ''}${paper.title || paper.doc_id}`).join('、')}
+      ），已从对比矩阵、关键词图谱、导出与复制中移除；请调整来源文献后点「更新对比」重新生成。
+    </p>}
+
+    {comparison && visiblePapers.length < COMPARE_MIN && <div className="empty">
+      上次对比结果中可继续使用的文献不足 2 篇；请调整来源文献后重新生成对比。
+    </div>}
+
+    {hasVisibleResult && <>
       <p className="small muted compare-stats">
-        {sameScope ? '本次对比基于' : '上次对比结果基于'} {comparison.paper_count} 篇文献 ·
+        {sameScope ? '本次对比基于' : '上次对比结果基于'} {visiblePapers.length} 篇文献 ·
         性能记录 {performanceRows.length} 条 ·
         单位换算 {comparison.normalization?.converted_count || 0} 处 ·
         原文引用 {allEvidence.length} 条 · 质量提示 {conditionWarnings.length} 条
       </p>
       {!sameScope && <p className="small muted">
-        当前选择 {ids.length} 篇与结果来源不同，点「更新对比」按现在的选择重新生成；下方仍是上次结果的 {comparison.paper_count} 篇。
+        当前选择的可分析文献为 {usableIds.length} 篇，与结果来源不同，点「更新对比」按现在的选择重新生成；下方仍是上次结果的 {visiblePapers.length} 篇。
       </p>}
 
-      <div className="row compare-tools">
-        <Tabs tabs={COMPARE_TABS} value={tab} onChange={setTab} />
-        <span className="spacer" />
-        <button type="button" className="icon-btn" data-tip="导出当前表格 CSV" aria-label="导出当前表格 CSV"
-          title="导出当前表格 CSV" onClick={downloadCurrentCsv}>
-          <Download size={15} />
-        </button>
-        <button type="button" className="icon-btn" data-tip="复制当前对比表" aria-label="复制当前对比表"
-          title="复制当前对比表" onClick={() => void copyCurrentTable()}>
-          <ClipboardCopy size={15} />
-        </button>
-        <button type="button" className="icon-btn" data-tip="导出完整对比 JSON" aria-label="导出完整对比 JSON"
-          title="导出完整对比 JSON"
-          onClick={() => download(`literature_comparison_${comparison.comparison_id?.slice(0, 12) || 'result'}.json`,
-            JSON.stringify(comparison, null, 2), 'application/json')}>
-          <FileJson size={15} />
-        </button>
-        <button type="button" className="icon-btn" data-tip="多文献关键词图谱" aria-label="多文献关键词图谱"
-          title="多文献关键词图谱" aria-pressed={graphOpen} onClick={() => setGraphOpen(open => !open)}>
-          <Share2 size={15} />
-        </button>
-        <button type="button" className="icon-btn" data-tip="存为综述素材" aria-label="存为综述素材"
-          title="存为综述素材" onClick={() => void saveComparisonAsMaterial()}>
-          <BookmarkPlus size={15} />
-        </button>
-      </div>
-
-      <div className="table-scroll compare-table-wrap">
-        <table className="compare-table">
-          <thead><tr>
-            <th scope="col">比较维度</th>
-            {papers.map((paper: any) => <th scope="col" key={paper.doc_id}>
-              {paperLabel(paper.doc_id) && <span className="compare-col-label">{paperLabel(paper.doc_id)}</span>}
-              <span className="compare-col-title" title={paper.title}>{paper.title}</span>
-              {isBibliographic(paper.doc_id) && <span className="compare-flag is-bibliographic">仅题录</span>}
-            </th>)}
-          </tr></thead>
-          <tbody>{activeFields.map((field: string) => <tr key={field}>
-            <th scope="row">{fieldLabelOf(field)}</th>
-            {papers.map((paper: any) => <td key={paper.doc_id}>
-              {tab === 'evidence' ? renderEvidenceCell(paper, field) : renderTextCell(paper, field)}
-            </td>)}
-          </tr>)}</tbody>
-        </table>
-      </div>
-
-      {conditionWarnings.length > 0 && <ul className="compare-warnings">
-        {conditionWarnings.map((warning, index) => <li key={index}>{warning}</li>)}
-      </ul>}
-
-      {tab === 'evidence' && <div className="panel research-stack">
-        <h2>原文证据核验</h2>
-        <div className="row">
-          <button type="button" className="icon-btn" data-tip="核验原文证据" aria-label="核验原文证据"
-            title="核验原文证据" disabled={verifying || !comparison?.papers?.some((paper: any) => paper.report_id)}
-            onClick={() => void verifyEvidence()}>
-            <ShieldCheck size={15} />
-          </button>
-          <span className="small muted">自动核验只定位原文位置，不代表结论正确。</span>
+      <section className="compare-section" aria-labelledby="compare-graph-title">
+        <div className="compare-section-head">
+          <h2 id="compare-graph-title">主题关系图谱</h2>
+          <p className="small muted">
+            与下方对比矩阵使用同一批已确认的 {visibleIds.length} 篇文献：统计各篇 PDF 原文、精读条目与题录摘要中的高频概念，
+            默认显示中文概念名并合并中英文同义词，过滤无主题意义的泛词，保留化学式与规范缩写，原文术语列在节点详情中。
+            颜色区分主题簇，方形为文献、圆点为概念；共现或共享文献越多，布局越近、连线越粗；圆点大小表示概念覆盖的本批文献数。
+            只读本地文本，不调用大模型；词频与共现只反映文本出现情况，不代表因果或已验证结论。
+          </p>
         </div>
-        {verification.map((item: any, index: number) => <article className="panel" key={index}>
-          <p><span className="badge">{item.auto_status}</span> · 相似度 {item.score} · 第 {item.page} 页</p>
-          <blockquote>{item.quote}</blockquote>
-          <p className="small muted">人工复核：{item.manual_status || 'pending'}</p>
-          <div className="row">
-            <button type="button" className="icon-btn" data-tip="人工确认" aria-label="人工确认" title="人工确认"
-              onClick={() => void reviewEvidence(index, 'confirmed')}><Check size={15} /></button>
-            <button type="button" className="icon-btn" data-tip="驳回" aria-label="驳回" title="驳回"
-              onClick={() => void reviewEvidence(index, 'rejected')}><X size={15} /></button>
-            <button type="button" className="icon-btn" data-tip="暂不确定" aria-label="暂不确定" title="暂不确定"
-              onClick={() => void reviewEvidence(index, 'uncertain')}><HelpCircle size={15} /></button>
-          </div>
-        </article>)}
-      </div>}
+        <LiteratureGraph docIds={visibleIds} title="主题关系图谱" />
+      </section>
 
-      {graphOpen && <div className="panel research-stack">
-        <h2>多文献关键词图谱</h2>
-        <p className="muted small">
-          统计所选 {ids.length} 篇文献 PDF 原文与精读条目中的高频术语，深色节点表示在多篇文献中共同出现，
-          虚线表示两个词在同一句或同一段中共现。只读本地文本，不调用大模型；
-          词频与共现只反映文本出现情况，不代表因果或已验证结论。
-        </p>
-        <LiteratureGraph docIds={ids} title="多文献关键词图谱" />
-      </div>}
+      <section className="compare-section" aria-labelledby="compare-matrix-title">
+        <div className="compare-section-head">
+          <h2 id="compare-matrix-title">详细对比矩阵</h2>
+          <p className="small muted">按维度对照这 {visiblePapers.length} 篇文献的精读结果与原文证据；请以原始文献为准。</p>
+        </div>
+
+        <div className="row compare-tools">
+          <Tabs tabs={COMPARE_TABS} value={tab} onChange={setTab} />
+          <span className="spacer" />
+          <button type="button" className="icon-btn" data-tip="导出当前表格 CSV" aria-label="导出当前表格 CSV"
+            title="导出当前表格 CSV" onClick={downloadCurrentCsv}>
+            <Download size={15} />
+          </button>
+          <button type="button" className="icon-btn" data-tip="复制当前对比表" aria-label="复制当前对比表"
+            title="复制当前对比表" onClick={() => void copyCurrentTable()}>
+            <ClipboardCopy size={15} />
+          </button>
+          <button type="button" className="icon-btn" data-tip="导出完整对比 JSON" aria-label="导出完整对比 JSON"
+            title="导出完整对比 JSON"
+            onClick={() => download(`literature_comparison_${comparison.comparison_id?.slice(0, 12) || 'result'}.json`,
+              JSON.stringify(exportPayload(), null, 2), 'application/json')}>
+            <FileJson size={15} />
+          </button>
+          <button type="button" className="icon-btn" data-tip="存为综述素材" aria-label="存为综述素材"
+            title="存为综述素材" onClick={() => void saveComparisonAsMaterial()}>
+            <BookmarkPlus size={15} />
+          </button>
+        </div>
+
+        <div className="table-scroll compare-table-wrap">
+          <table className="compare-table">
+            <thead><tr>
+              <th scope="col">比较维度</th>
+              {visiblePapers.map((paper: any) => <th scope="col" key={paper.doc_id}>
+                {paperLabel(paper.doc_id) && <span className="compare-col-label">{paperLabel(paper.doc_id)}</span>}
+                <span className="compare-col-title" title={paper.title}>{paper.title}</span>
+                {isBibliographic(paper.doc_id) && <span className="compare-flag is-bibliographic">仅题录</span>}
+                {!paper.has_report && <span className="compare-flag is-bibliographic">仅解析·未精读</span>}
+              </th>)}
+            </tr></thead>
+            <tbody>{activeFields.map((field: string) => <tr key={field}>
+              <th scope="row">{fieldLabelOf(field)}</th>
+              {visiblePapers.map((paper: any) => <td key={paper.doc_id}>
+                {tab === 'evidence' ? renderEvidenceCell(paper, field) : renderTextCell(paper, field)}
+              </td>)}
+            </tr>)}</tbody>
+          </table>
+        </div>
+
+        {conditionWarnings.length > 0 && <ul className="compare-warnings">
+          {conditionWarnings.map((warning, index) => <li key={index}>{warning}</li>)}
+        </ul>}
+
+        {tab === 'evidence' && <p className="small muted">
+          上方摘录来自各篇精读报告，页码与「打开原文」可直接回查 PDF；文本定位只反映匹配情况，不代表结论正确。
+        </p>}
+      </section>
     </>}
   </section>
 }

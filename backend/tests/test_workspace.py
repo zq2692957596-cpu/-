@@ -48,7 +48,11 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(deleted.status_code, 200)
         self.assertEqual(self.client.get(f"{self.base}/entries/card").json(), [])
         stored = self.client.get(f"{self.base}/entries/package").json()[0]
-        self.assertEqual(stored["items"][1]["body"], "记录文献局限")
+        # 删除卡片后：专题里同步移除该卡片引用，素材条目与来源文献保留
+        self.assertEqual(stored["item_ids"], [f'material:{material["id"]}'])
+        self.assertEqual([item["kind"] for item in stored["items"]], ["material"])
+        self.assertEqual(stored["items"][0]["body"], "PDF 第 1 页：实验依据")
+        self.assertIsNotNone(store.get_document("b"))
 
         for kind, entry_id in (("material", material["id"]), ("package", package["id"])):
             md = self.client.get(f"{self.base}/export/{kind}/{entry_id}/md")

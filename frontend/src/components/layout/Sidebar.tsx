@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { MouseEvent as ReactMouseEvent } from 'react'
 import { ChevronDown, LogOut, PanelLeftClose, Search } from 'lucide-react'
-import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { accountMenu, dashboard, groups, home, HomeIcon, topLinks } from './navigation'
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { accountMenu, groups, home, HomeIcon, topLinks } from './navigation'
 import ProjectSection from './ProjectSection'
 import RecentSection from './RecentSection'
 import { clearCurrentUser, displayNameOf, initialsOf, useCurrentUser } from '../../utils/currentUser'
 import { sessionIdFromPath } from '../../utils/chatSessions'
+import {
+  isAnalysisSection, isWorkflowPath, requestWorkflowSection, useActiveWorkflowSection, workflowHref,
+} from '../../utils/workflowNav'
+import type { WorkflowSectionKey } from '../../utils/workflowNav'
 
 export default function Sidebar({ collapsed, expand, collapse, onSearch }: {
   collapsed: boolean
@@ -15,7 +20,12 @@ export default function Sidebar({ collapsed, expand, collapse, onSearch }: {
 }) {
   const { pathname } = useLocation()
   const navigate = useNavigate()
-  const current = groups.find(group => group.pages.some(page => page.path === pathname))?.label
+  const activeSection = useActiveWorkflowSection()
+  const onWorkflow = isWorkflowPath(pathname)
+  // 主工作流单页里按当前滚动到的区块高亮；其他页面沿用按路由匹配分组
+  const current = onWorkflow
+    ? (isAnalysisSection(activeSection) ? '文献分析' : undefined)
+    : groups.find(group => group.pages.some(page => page.path === pathname))?.label
   const [opened, setOpened] = useState<string[]>(() => current ? [current] : [])
   const [accountOpen, setAccountOpen] = useState(false)
   const [notice, setNotice] = useState('')
@@ -55,66 +65,93 @@ export default function Sidebar({ collapsed, expand, collapse, onSearch }: {
     }
   }, [accountOpen])
 
+  /**
+   * 主工作流区块入口：已在工作流单页时只定位并高亮对应区块，不重新加载页面，
+   * 已选文献、分析结果与项目选择都保留；不在工作流时正常跳到单页并带上当前这批文献。
+   */
+  const goSection = (event: ReactMouseEvent<HTMLAnchorElement>, section: WorkflowSectionKey) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    if (requestWorkflowSection(section)) return
+    // 同一标签页里分析范围已存在 sessionStorage，跳转单页后直接沿用，不在地址里重复带 doc 参数
+    navigate(workflowHref(section))
+  }
+
   return <aside className="sidebar">
-    <div className="brand">
-      <div className="brand-row">
-        <span className="brand-name">Light</span>
-        {!collapsed && <>
-          <button type="button" className="icon-btn brand-toggle"
-            data-tip="搜索库内文献" aria-label="搜索库内文献" title="搜索库内文献"
-            onClick={onSearch}><Search size={15} /></button>
-          <button type="button" className="icon-btn brand-toggle"
-            data-tip="收起侧栏" aria-label="收起侧栏" title="收起侧栏"
-            onClick={collapse}><PanelLeftClose size={15} /></button>
-        </>}
-      </div>
-      <span className="brand-tagline">Illuminate the Unknown.</span>
-    </div>
-    <nav aria-label="研究空间">
-      <NavLink to={home.path} end title={home.label} aria-label={home.label} className="workspace-menu">
-        <HomeIcon size={17} /><span className="label">{home.label}</span>
-      </NavLink>
-      {topLinks.map(page => <NavLink key={page.path} to={page.path} end
-        title={page.label} aria-label={page.label} className="workspace-menu">
-        <page.icon size={17} /><span className="label">{page.label}</span>
-      </NavLink>)}
-      {groups.map(group => {
-        const visible = !collapsed && opened.includes(group.label)
-        return <div key={group.label}>
-          <button className={`workspace-menu${current === group.label ? ' in-section' : ''}`}
-            title={group.label} aria-label={group.label} aria-expanded={visible}
-            onClick={() => {
-              if (collapsed) expand()
-              setOpened(list => visible ? list.filter(label => label !== group.label)
-                : [...new Set([...list, group.label])])
-            }}>
-            <group.icon size={17} /><span className="label">{group.label}</span>
-            {!collapsed && <ChevronDown size={15} className={visible ? 'expanded' : ''} />}
-          </button>
-          {visible && <div className="nav-sub">
-            {group.pages.map(page => {
-              const PageIcon = page.icon
-              return <NavLink key={page.path} to={page.path} end className="sub">
-                {PageIcon && <PageIcon size={14} />}{page.label}
-              </NavLink>
-            })}
-          </div>}
+    {/* 顶部常驻：品牌、主导航；小高度窗口下不随中间列表滚动 */}
+    <div className="sidebar-top">
+      <div className="brand">
+        <div className="brand-row">
+          <span className="brand-name">Light</span>
+          {!collapsed && <>
+            <button type="button" className="icon-btn brand-toggle"
+              data-tip="搜索库内文献" aria-label="搜索库内文献" title="搜索库内文献"
+              onClick={onSearch}><Search size={15} /></button>
+            <button type="button" className="icon-btn brand-toggle"
+              data-tip="收起侧栏" aria-label="收起侧栏" title="收起侧栏"
+              onClick={collapse}><PanelLeftClose size={15} /></button>
+          </>}
         </div>
-      })}
-      {/* 数据看板：个人附属功能，在侧栏可见，「项目」「最近」紧随其后 */}
-      <NavLink to={dashboard.path} end title={dashboard.label} aria-label={dashboard.label}
-        className="workspace-menu">
-        <dashboard.icon size={17} /><span className="label">{dashboard.label}</span>
-      </NavLink>
-    </nav>
+        <span className="brand-tagline">Illuminate the Unknown.</span>
+      </div>
+      <nav aria-label="研究空间">
+        <NavLink to={home.path} end title={home.label} aria-label={home.label} className="workspace-menu">
+          <HomeIcon size={17} /><span className="label">{home.label}</span>
+        </NavLink>
+        {topLinks.map(page => {
+          const active = onWorkflow && activeSection === page.section
+          return <Link key={page.path} to={workflowHref(page.section)}
+            onClick={event => goSection(event, page.section)}
+            title={page.label} aria-label={page.label} aria-current={active ? 'location' : undefined}
+            className={`workspace-menu${active ? ' active' : ''}`}>
+            <page.icon size={17} /><span className="label">{page.label}</span>
+          </Link>
+        })}
+        {groups.map(group => {
+          const visible = !collapsed && opened.includes(group.label)
+          const inSection = current === group.label
+          return <div key={group.label}>
+            <button className={`workspace-menu${inSection ? ' in-section' : ''}`}
+              title={group.label} aria-label={group.label} aria-expanded={visible}
+              onClick={() => {
+                if (collapsed) expand()
+                setOpened(list => visible ? list.filter(label => label !== group.label)
+                  : [...new Set([...list, group.label])])
+              }}>
+              <group.icon size={17} /><span className="label">{group.label}</span>
+              {!collapsed && <ChevronDown size={15} className={visible ? 'expanded' : ''} />}
+            </button>
+            {visible && <div className="nav-sub">
+              {group.pages.map(page => {
+                const PageIcon = page.icon
+                const section = page.section
+                if (section) {
+                  const active = onWorkflow && activeSection === section
+                  return <Link key={page.path} to={workflowHref(section)}
+                    onClick={event => goSection(event, section)}
+                    aria-current={active ? 'location' : undefined}
+                    className={`sub${active ? ' active' : ''}`}>
+                    {PageIcon && <PageIcon size={14} />}{page.label}
+                  </Link>
+                }
+                return <NavLink key={page.path} to={page.path} end className="sub">
+                  {PageIcon && <PageIcon size={14} />}{page.label}
+                </NavLink>
+              })}
+            </div>}
+          </div>
+        })}
+      </nav>
+    </div>
 
-    {/* 项目与最近：两块可折叠区块，共享同一份对话记录 */}
-    <ProjectSection notify={notify} currentSessionId={currentSessionId} />
-    <RecentSection notify={notify} currentSessionId={currentSessionId} />
+    {/* 中间独立滚动：项目与最近两块可折叠区块，共享同一份对话记录 */}
+    <div className="sidebar-scroll">
+      <ProjectSection notify={notify} currentSessionId={currentSessionId} />
+      <RecentSection notify={notify} currentSessionId={currentSessionId} />
+      {notice && <p className="sidebar-notice" role="status">{notice}</p>}
+    </div>
 
-    {notice && <p className="sidebar-notice" role="status">{notice}</p>}
-
-    {/* 个人账号入口固定在侧栏底部：收起态是头像 + 姓名 + 会员标识的平铺一行，点击向上弹出菜单 */}
+    {/* 底部常驻：个人账号入口，收起态是头像 + 姓名 + 会员标识，点击向上弹出菜单 */}
     <div className="account-menu" ref={accountRef}>
       {accountOpen && <div className="account-popup" role="menu">
         <div className="account-head">

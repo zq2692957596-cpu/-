@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import {
@@ -21,6 +21,8 @@ import {
   clearAnalysisReturn, mainScrollTop, readAnalysisReturn, restoreScrollWhenReady, saveAnalysisReturn,
 } from '../utils/analysisReturn'
 import { saveAnalysisScope } from '../utils/analysisScope'
+import { InWorkflowContext, requestWorkflowSection } from '../utils/workflowNav'
+import { admitSelection, assessDoc } from '../utils/eligibility'
 import type { AiStatus, LibraryFolder, Paper, PaperSearchResponse, PaperSearchResult } from '../types'
 
 /** 检索字段：可用字段真正按该字段查询，不可用字段置灰并写明原因。 */
@@ -127,6 +129,7 @@ const metaLine = (authors: string[], year: number | null, journal: string, doi: 
     journal || '期刊未知', doi || '无 DOI'].join(' · ')
 
 export default function LiteratureImport() {
+  const inWorkflow = useContext(InWorkflowContext)
   const [params] = useSearchParams()
   const location = useLocation()
   const [queryType, setQueryType] = useState('natural')
@@ -600,9 +603,38 @@ export default function LiteratureImport() {
   const selectedRows = rows.filter(row => selected.has(row.key))
   const selectedDocs = selectedRows.filter(row => row.kind === 'doc') as Extract<ListRow, { kind: 'doc' }>[]
   const selectedDocIds = selectedDocs.map(row => row.paper.id)
+  // 对比 / 研究空白只带入「可分析」文献：待补全、题名待核验、重复 DOI 先排除并写明还差几篇
+  const admitted = admitSelection(library, selectedDocIds, 2)
+  const eligibleCount = admitted.eligibleIds.length
+  const excludedCount = admitted.excluded.length
+  const tooManyCompare = selectedDocIds.length > 10
+  const compareTip = selectedDocIds.length === 0
+    ? '勾选 2 至 10 篇可分析文献后生成对比'
+    : tooManyCompare
+      ? '一次最多对比 10 篇，请先减少勾选'
+      : admitted.shortage > 0
+        ? `已选 ${selectedDocIds.length} 篇，其中可分析 ${eligibleCount} 篇，还差 ${admitted.shortage} 篇（待补全或题名待核验的文献不能进入对比）`
+        : '勾选 2 至 10 篇可分析文献后生成对比'
+  const gapsTip = selectedDocIds.length === 0
+    ? '勾选至少 2 篇可分析文献后自动提取研究空白'
+    : admitted.shortage > 0
+      ? `已选 ${selectedDocIds.length} 篇，其中可分析 ${eligibleCount} 篇，还差 ${admitted.shortage} 篇（待补全或题名待核验的文献不能进入研究空白）`
+      : '勾选至少 2 篇可分析文献后自动提取研究空白'
 
-  /** 勾选即写入本次分析范围：解读、对比、研究空白三个模块共用这一批文献与顺序。 */
-  useEffect(() => { saveAnalysisScope(selectedDocIds) }, [selectedDocIds])
+  /**
+   * 勾选即写入本次分析范围：解读、对比、研究空白三个模块共用这一批文献与顺序。
+   * 只在用户改动勾选后写入（跳过挂载时的初始值），避免单页里其他环节的已选文献被空选择覆盖。
+   */
+  const selectedKey = selectedDocIds.join(',')
+  const syncedKey = useRef<string | null>(null)
+  useEffect(() => {
+    // 挂载时的初始值不写入（含严格模式下重复执行的挂载 effect）
+    if (syncedKey.current === null) { syncedKey.current = selectedKey; return }
+    if (syncedKey.current === selectedKey) return
+    syncedKey.current = selectedKey
+    saveAnalysisScope(selectedDocIds)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedKey])
 
   /** 进入解读 / 对比前记下勾选、筛选与滚动位置，返回本页时恢复。 */
   const saveSnapshot = useCallback(() => {
@@ -621,6 +653,8 @@ export default function LiteratureImport() {
   useEffect(() => {
     if (restoredRef.current) return
     restoredRef.current = true
+    // 单页模式里本页始终挂载，勾选与筛选状态本就在，不需要用旧快照覆盖或改滚动位置
+    if (inWorkflow) return
     const snapshot = readAnalysisReturn()
     if (!snapshot || snapshot.source !== 'import') return
     const filters = snapshot.filters || {}
@@ -769,10 +803,15 @@ export default function LiteratureImport() {
       </>
     }
     const paper = row.paper
+    const info = assessDoc(paper)
+    const tip = info.eligible
+      ? '可进入文献对比、研究空白与主题图谱'
+      : [...info.reasons, ...(info.next_actions.length ? [`下一步：${info.next_actions.join('；')}`] : [])].join('；')
     return <>
       {row.marker && <span className={`badge${row.marker === '重复' ? '' : ' ok'}`}>{row.marker}</span>}
       <span className="badge">{pdfLabel(paper)}</span>
       <span className={`badge${aiLabel(paper) === '已分析' ? ' ok' : ''}`}>{aiLabel(paper)}</span>
+      <span className={`badge${info.eligible ? ' ok' : ''} eligibility-badge`} data-status={info.status} title={tip}>{info.label}</span>
     </>
   }
 
@@ -797,7 +836,11 @@ export default function LiteratureImport() {
     <div className="row" style={{ marginBottom: 6 }}>
       <h1 style={{ margin: 0 }}>文献导入</h1>
       <span className="spacer" />
-      <Link className="badge" to="/papers/manage">我的文献</Link>
+      <Link className="badge" to="/papers/manage" onClick={event => {
+        if (!inWorkflow) return
+        event.preventDefault()
+        requestWorkflowSection('manage')
+      }}>我的文献</Link>
     </div>
 
     {/* 检索卡片：第一行放字段、关键词与年份，第二行放工具与检索按钮；整张卡片可接收拖拽的 PDF */}
@@ -1042,7 +1085,8 @@ export default function LiteratureImport() {
 
       <div className="batchbar">
         <label className="small"><input type="checkbox" checked={allSelected} onChange={toggleAll} /> 全选当前页</label>
-        <span className="small muted">已选 {selected.size} 篇</span>
+        <span className="small muted">已选 {selected.size} 篇
+          {selectedDocIds.length > 0 && excludedCount > 0 ? `（其中库内可分析 ${eligibleCount} 篇）` : ''}</span>
         <div className="row-actions">
           {iconButton('清除选择', <X size={15} />, () => setSelected(new Set()), '', selected.size === 0)}
           {iconButton(showMeta ? '精简视图' : '题录视图', <BookOpenText size={15} />, () => setShowMeta(value => !value))}
@@ -1056,12 +1100,14 @@ export default function LiteratureImport() {
               : '勾选 1 至 10 篇文献后可逐篇解读'}
             onBeforeNavigate={saveSnapshot} />
           <AnalysisActionButton action="compare"
-            docIds={selectedDocIds.length >= 2 && selectedDocIds.length <= 10 ? selectedDocIds : []}
-            disabledTip="勾选 2 至 10 篇文献后生成对比"
+            docIds={!tooManyCompare && admitted.shortage === 0 ? admitted.eligibleIds : []}
+            disabled={tooManyCompare || admitted.shortage > 0}
+            disabledTip={compareTip}
             onBeforeNavigate={saveSnapshot} />
           <AnalysisActionButton action="gaps"
-            docIds={selectedDocIds.length >= 2 ? selectedDocIds : []}
-            disabledTip="勾选 2 篇以上文献后自动提取研究空白"
+            docIds={admitted.shortage === 0 ? admitted.eligibleIds : []}
+            disabled={admitted.shortage > 0}
+            disabledTip={gapsTip}
             onBeforeNavigate={saveSnapshot} />
           {iconButton('收藏所选', <Star size={15} fill="none" />, () => void setStars(selectedDocIds, true), '', !selectedDocIds.length || busy === 'star')}
           {iconButton('取消收藏', <StarOff size={15} />, () => void setStars(selectedDocIds, false), '', !selectedDocIds.length || busy === 'star')}

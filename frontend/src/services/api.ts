@@ -1,4 +1,4 @@
-import type { AnalysisAction, Entry, EntryInput, EntryKind, Finding, PdfPage } from '../types/workspace'
+import type { AnalysisAction, Entry, EntryInput, EntryKind, Finding, MaterialExcerpt, PdfPage } from '../types/workspace'
 import type { AiChatResult, AiInterpretResult, AiModel, AiReviewResult, AiStatus, AnalyticsSummary, Document, FeedRefreshResult, FeedResponse, FeedTakeawayResult, FolderListResponse, Gap, GraphLink, GraphNode, LibraryFolder, Paper, PaperList, PaperSearchResponse, PaperSearchResult, Project, SmartRuleFields, Topic, TrashResponse, TrendSeries } from '../types'
 
 // 开发模式仍请求独立的 5174 后端；单端口打包后走同源 5187，避免写死端口
@@ -60,7 +60,7 @@ export const api = {
     request<Entry>(`${workspace}/entries/${kind}${id ? '/' + encodeURIComponent(id) : ''}`,
       write(id ? 'PUT' : 'POST', entry)),
   deleteEntry: (kind: EntryKind, id: string) =>
-    request<{ deleted: boolean }>(`${workspace}/entries/${kind}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+    request<{ deleted: boolean; packages_updated?: string[] }>(`${workspace}/entries/${kind}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   exportEntry: (kind: EntryKind, id: string, format: 'md' | 'docx') =>
     `${BASE}${workspace}/export/${kind}/${encodeURIComponent(id)}/${format}`,
   extractMaterials: (ids: string[], title = '') =>
@@ -77,16 +77,21 @@ export const api = {
   }>('/api/knowledge/overview'),
   knowledgeResults: (docId = '') =>
     request<{ entries: Entry[]; reports: any[] }>(`/api/knowledge/results${docId ? `?doc_id=${encodeURIComponent(docId)}` : ''}`),
-  knowledgeSync: () => request<{ created: number; entry: Entry }>(
+  knowledgeSync: () => request<{ created: number; entry: Entry; added: number; skipped: number; duplicated: boolean }>(
     '/api/knowledge/sync', { method: 'POST' }),
   knowledgeToMaterial: (entry: EntryInput) =>
     request<Entry>('/api/knowledge/to-material', write('POST', entry)),
   knowledgeToCard: (entry: EntryInput) =>
     request<Entry>('/api/knowledge/to-card', write('POST', entry)),
+  knowledgeExcerpts: (docId = '') =>
+    request<{ items: MaterialExcerpt[] }>(`/api/knowledge/excerpts${docId ? `?doc_id=${encodeURIComponent(docId)}` : ''}`),
+  knowledgeMaterialFromExcerpts: (payload: { keys: string[]; title?: string; target_id?: string }) =>
+    request<{ entry: Entry; added: number; skipped: number; duplicated: boolean; created: boolean }>(
+      '/api/knowledge/materials/excerpts', write('POST', payload)),
 
   health: () => request<any>('/api/health'),
   mode: () => request<{ mode: string }>('/api/mode'),
-  documents: () => request<(Document & { pdf_name: string })[]>("/api/documents"),
+  documents: () => request<Document[]>('/api/documents'),
   topics: () => request<Topic[]>('/api/analysis/topics'),
   gaps: () => request<Gap[]>('/api/gaps'),
   graph: () => request<{ nodes: GraphNode[]; links: GraphLink[] }>('/api/graph'),
@@ -140,7 +145,7 @@ export const api = {
     if (params.q) query.set('q', params.q)
     if (params.starred) query.set('starred', '1')
     query.set('category', params.category || 'all')
-    query.set('sort', params.sort || 'year_desc')
+    query.set('sort', params.sort || 'created_desc')
     query.set('page', String(params.page || 1))
     query.set('page_size', String(params.page_size || 20))
     return request<PaperList>(`/api/papers?${query.toString()}`)
@@ -200,12 +205,13 @@ export const api = {
   folders: (kind: 'group' | 'collection') => request<FolderListResponse>(`/api/library/folders?kind=${kind}`),
   // ---- 项目 ----
   projects: () => request<{ items: Project[] }>('/api/projects'),
-  createProject: (name: string, memoryMode: 'default' | 'project_only' = 'default', description = '') =>
+  createProject: (name: string, memoryMode: 'default' | 'project_only' = 'default', description = '',
+    icon = 'folder', color = '') =>
     request<Project>('/api/projects', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, memory_mode: memoryMode, description }),
+      body: JSON.stringify({ name, memory_mode: memoryMode, description, icon, color }),
     }),
-  updateProject: (id: string, patch: { name?: string; description?: string; pinned?: boolean }) =>
+  updateProject: (id: string, patch: { name?: string; description?: string; pinned?: boolean; icon?: string; color?: string }) =>
     request<Project>(`/api/projects/${id}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
@@ -222,7 +228,7 @@ export const api = {
       body: JSON.stringify({ name, rule: rule || {} }),
     }),
   deleteFolder: (kind: 'group' | 'collection', id: string) => request<any>(`/api/library/folders/${kind}/${id}`, { method: 'DELETE' }),
-  folderPapers: (kind: 'group' | 'collection', id: string) => request<{ items: Paper[]; total: number }>(`/api/library/folders/${kind}/${id}/papers`),
+  folderPapers: (kind: 'group' | 'collection', id: string, sort = 'created_desc') => request<{ items: Paper[]; total: number }>(`/api/library/folders/${kind}/${id}/papers?sort=${encodeURIComponent(sort)}`),
   addFolderPapers: (kind: 'group' | 'collection', id: string, ids: string[]) => request<any>(`/api/library/folders/${kind}/${id}/papers`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ids }),

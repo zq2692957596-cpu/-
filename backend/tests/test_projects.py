@@ -133,3 +133,36 @@ class ProjectUpdateTest(ProjectTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProjectIconColorTest(ProjectTestBase):
+    def test_create_with_icon_and_color(self) -> None:
+        response = self.client.post("/api/projects", json={
+            "name": "图谱项目", "icon": "flask", "color": "#6366f1",
+        })
+        self.assertEqual(response.status_code, 200)
+        project = response.json()
+        self.assertEqual(project["icon"], "flask")
+        self.assertEqual(project["color"], "#6366f1")
+
+    def test_defaults_are_folder_and_no_color(self) -> None:
+        project = self.client.post("/api/projects", json={"name": "默认图标"}).json()
+        self.assertEqual(project["icon"], "folder")
+        self.assertEqual(project["color"], "")
+
+    def test_invalid_icon_color_fall_back(self) -> None:
+        project = self.client.post("/api/projects", json={
+            "name": "非法值", "icon": "does-not-exist", "color": "not-a-color",
+        }).json()
+        self.assertEqual(project["icon"], "folder")
+        self.assertEqual(project["color"], "")
+
+    def test_icon_color_persist_after_update_and_list(self) -> None:
+        project = self.client.post("/api/projects", json={"name": "持久化"}).json()
+        self.client.patch(f"/api/projects/{project['id']}", json={
+            "icon": "book", "color": "#10b981",
+        })
+        listed = self.client.get("/api/projects").json()["items"]
+        target = next(item for item in listed if item["id"] == project["id"])
+        self.assertEqual(target["icon"], "book")
+        self.assertEqual(target["color"], "#10b981")

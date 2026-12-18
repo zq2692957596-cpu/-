@@ -37,6 +37,7 @@ class Document(BaseModel):
     results: str = ""
     created_at: str = ""
     updated_at: str = ""
+    last_read_at: str = ""
     deleted_at: str = ""
     source_url: str = ""
     analysis_basis: str = ""
@@ -87,6 +88,7 @@ class GapCandidate(BaseModel):
 
     # V2.0 研究空白候选卡：不覆盖原有 question/status 字段
     name: str = ""
+    summary: str = ""
     progress: str = ""
     unresolved: str = ""
     support_evidence: List[Dict[str, Any]] = Field(default_factory=list)

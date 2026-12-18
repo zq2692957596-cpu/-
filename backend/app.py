@@ -1,6 +1,8 @@
 """K04 Textile Research AI 后端 API。运行：uvicorn backend.app:app --port 5174"""
 from __future__ import annotations
 
+import functools
+import locale
 import math
 import os
 import tempfile
@@ -14,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import ai, algorithms, auth, compare, feed, knowledge, literature, papers, store
+from . import ai, algorithms, auth, compare, eligibility, feed, knowledge, literature, papers, store
 from .analysis import literature_comparison_service as analysis_comparison
 from .analysis import literature_report_service as analysis_reports
 from .analysis.router import router as analysis_router
@@ -184,17 +186,21 @@ class FolderPaperRequest(BaseModel):
 
 
 class ProjectRequest(BaseModel):
-    """新建项目：名称与记忆模式。"""
+    """新建项目：名称、记忆模式、简介与图标/颜色。"""
     name: str = ""
     memory_mode: str = "default"
     description: str = ""
+    icon: str = "folder"
+    color: str = ""
 
 
 class ProjectUpdateRequest(BaseModel):
-    """项目设置：名称、简介与置顶状态，未提供的字段保持原值。"""
+    """项目设置：名称、简介、置顶状态与图标/颜色，未提供的字段保持原值。"""
     name: Optional[str] = None
     description: Optional[str] = None
     pinned: Optional[bool] = None
+    icon: Optional[str] = None
+    color: Optional[str] = None
 
 
 class TrashRequest(BaseModel):
@@ -247,7 +253,8 @@ def _wants_library_context(message: str, history: List[Dict[str, str]]) -> bool:
 def _paper_payload(document: Document) -> Dict[str, Any]:
     payload = document.model_dump()
     payload["label"] = document.label
-    return payload
+    # 来源准入资格：前端选文献、分析按钮与结果回显共用同一份判定
+    return eligibility.annotate(payload, document)
 
 
 def _folder_kind(kind: str) -> str:
@@ -452,6 +459,21 @@ def _category_of(document: Document) -> Dict[str, bool]:
     }
 
 
+def _init_title_collator():
+    """中文标题按拼音、英文按字母排序；locale 不可用时回退到简单小写比较。"""
+    for name in ("zh_CN.UTF-8", "zh_CN.GBK", "Chinese_China.936", "zh_CN"):
+        try:
+            locale.setlocale(locale.LC_COLLATE, name)
+            return functools.cmp_to_key(
+                lambda a, b: locale.strcoll(a.casefold(), b.casefold()))
+        except locale.Error:
+            continue
+    return functools.cmp_to_key(lambda a, b: (a.casefold() > b.casefold()) - (a.casefold() < b.casefold()))
+
+
+_TITLE_KEY = _init_title_collator()
+
+
 def _filter_papers(documents: List[Document], q: str, category: str) -> List[Document]:
     keyword = (q or "").strip().lower()
 
@@ -572,8 +594,55 @@ def import_papers(request: PaperImportRequest) -> Dict[str, Any]:
     }
 
 
+def _sort_documents(documents: List[Document], sort: str) -> List[Document]:
+    """Spec C 排序：缺失值恒末尾，同值用稳定排序保留原导入顺序。"""
+    items = list(documents)
+
+    def _split(field: str):
+        present = [item for item in items if (getattr(item, field, "") or "").strip()]
+        missing = [item for item in items if not (getattr(item, field, "") or "").strip()]
+        return present, missing
+
+    def _time_sort(field: str, descending: bool) -> List[Document]:
+        present, missing = _split(field)
+        present.sort(key=lambda item: (getattr(item, field, "") or "").strip(), reverse=descending)
+        missing.sort(key=lambda item: item.seq or 0)
+        return present + missing
+
+    if sort == "created_desc":
+        return _time_sort("created_at", True)
+    if sort == "created_asc":
+        return _time_sort("created_at", False)
+    if sort == "published_desc":
+        return _time_sort("published_at", True)
+    if sort == "published_asc":
+        return _time_sort("published_at", False)
+    if sort == "read_desc":
+        return _time_sort("last_read_at", True)
+    if sort == "read_asc":
+        return _time_sort("last_read_at", False)
+    if sort == "year_desc":
+        present = [item for item in items if item.year is not None]
+        missing = [item for item in items if item.year is None]
+        return sorted(present, key=lambda item: item.year or 0, reverse=True) + sorted(
+            missing, key=lambda item: item.seq or 0)
+    if sort == "year_asc":
+        present = [item for item in items if item.year is not None]
+        missing = [item for item in items if item.year is None]
+        return sorted(present, key=lambda item: item.year or 0) + sorted(
+            missing, key=lambda item: item.seq or 0)
+    if sort in ("title_asc", "title_desc"):
+        present = [item for item in items if (item.title or "").strip()]
+        missing = [item for item in items if not (item.title or "").strip()]
+        present.sort(key=lambda item: _TITLE_KEY((item.title or "").strip()), reverse=sort == "title_desc")
+        missing.sort(key=lambda item: item.seq or 0)
+        return present + missing
+    # 默认（含未知值）按导入时间倒序
+    return _time_sort("created_at", True)
+
+
 @app.get("/api/papers")
-def list_papers(q: str = "", category: str = "all", sort: str = "year_desc",
+def list_papers(q: str = "", category: str = "all", sort: str = "created_desc",
                 page: int = 1, page_size: int = 20, starred: int = 0) -> Dict[str, Any]:
     """文献库列表：支持搜索、分类筛选、只看收藏、排序与分页。"""
     if category not in PAPER_CATEGORIES:
@@ -586,14 +655,7 @@ def list_papers(q: str = "", category: str = "all", sort: str = "year_desc",
     filtered = _filter_papers(documents, q, category)
     if starred:
         filtered = [document for document in filtered if document.starred]
-    if sort == "year_asc":
-        filtered.sort(key=lambda item: (item.year is None, item.year or 0))
-    elif sort == "created_desc":
-        filtered.sort(key=lambda item: item.created_at or "", reverse=True)
-    elif sort == "created_asc":
-        filtered.sort(key=lambda item: item.created_at or "")
-    else:
-        filtered.sort(key=lambda item: (item.year is None, -(item.year or 0)))
+    filtered = _sort_documents(filtered, sort)
 
     page = max(1, page)
     page_size = max(1, min(page_size, 100))
@@ -620,6 +682,9 @@ def get_paper(paper_id: str) -> Dict[str, Any]:
     document = store.get_document(paper_id)
     if not document:
         raise HTTPException(status_code=404, detail="文献不存在")
+    # 打开论文正文即视为阅读，更新最近阅读时间（不改变导入/解析/编辑时间）
+    store.touch_last_read(paper_id)
+    document = store.get_document(paper_id)
     return _with_folders(document, store.membership_map())
 
 
@@ -739,17 +804,20 @@ def list_projects() -> Dict[str, Any]:
 @app.post("/api/projects")
 def create_project(request: ProjectRequest) -> Dict[str, Any]:
     try:
-        return store.create_project(request.name, request.memory_mode, request.description)
+        return store.create_project(
+            request.name, request.memory_mode, request.description,
+            icon=request.icon, color=request.color)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.patch("/api/projects/{project_id}")
 def update_project(project_id: str, request: ProjectUpdateRequest) -> Dict[str, Any]:
-    """项目设置：改名、改简介、置顶或取消置顶。"""
+    """项目设置：改名、改简介、置顶或取消置顶、改图标/颜色。"""
     try:
         project = store.update_project(
-            project_id, name=request.name, description=request.description, pinned=request.pinned)
+            project_id, name=request.name, description=request.description,
+            pinned=request.pinned, icon=request.icon, color=request.color)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not project:
@@ -816,11 +884,13 @@ def delete_library_folder(kind: str, folder_id: str) -> Dict[str, Any]:
 
 
 @app.get("/api/library/folders/{kind}/{folder_id}/papers")
-def list_folder_papers(kind: str, folder_id: str) -> Dict[str, Any]:
+def list_folder_papers(kind: str, folder_id: str, sort: str = "created_desc") -> Dict[str, Any]:
     _folder_kind(kind)
     ids = set(store.list_folder_doc_ids(kind, folder_id))
     memberships = store.membership_map()
-    items = [_with_folders(doc, memberships) for doc in store.list_documents() if doc.id in ids]
+    # 收藏/分组沿用同一套排序规则（缺失值末尾、稳定排序）
+    matched = _sort_documents([doc for doc in store.list_documents() if doc.id in ids], sort)
+    items = [_with_folders(doc, memberships) for doc in matched]
     return {"items": items, "total": len(items)}
 
 
@@ -957,8 +1027,8 @@ def feed_takeaway(topic: str = "all", key: str = "") -> Dict[str, Any]:
 
 
 @app.get("/api/documents")
-def documents() -> List[Document]:
-    return store.list_documents()
+def documents() -> List[Dict[str, Any]]:
+    return [_paper_payload(document) for document in store.list_documents()]
 
 
 @app.post("/api/demo/load")
@@ -982,12 +1052,25 @@ def _selected_documents(doc_ids: List[str]) -> List[Any]:
     return docs
 
 
+def _admit_selected(doc_ids: List[str], *, minimum: int, kind: str) -> Dict[str, Any]:
+    """按来源准入规则筛选勾选文献：题名可识别且可追溯的分析内容；不足时提示还差几篇。"""
+    docs = _selected_documents(doc_ids)
+    outcome = eligibility.admit(docs, minimum=minimum)
+    if outcome["shortage"]:
+        raise HTTPException(status_code=400, detail=eligibility.shortage_message(
+            kind, minimum, len(docs), len(outcome["admitted"]), outcome["excluded"]))
+    return {**outcome, "requested_ids": [doc.id for doc in docs]}
+
+
 @app.post("/api/analysis/compare-selected")
 def compare_selected(request: SelectedDocsRequest, nr_topics: int = 4,
                      _user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, Any]:
     """按勾选文献分组并生成比较；AI 失败仍返回真实分组与状态。"""
-    docs = _selected_documents(request.doc_ids)
+    admitted = _admit_selected(request.doc_ids, minimum=2, kind="compare")
+    docs = admitted["admitted"]
     payload = compare.compare([doc.model_dump() for doc in docs], nr_topics)
+    payload["scope"] = eligibility.scope_payload(
+        docs, admitted["excluded"], admitted["requested_ids"])
     try:
         payload["comparison"] = analysis_comparison.build_comparison(
             [doc.id for doc in docs], "research"
@@ -1002,8 +1085,11 @@ def compare_selected(request: SelectedDocsRequest, nr_topics: int = 4,
 def cluster(request: ClusterRequest,
             _user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, Any]:
     """传 doc_ids 时只聚类勾选文献；不传时保持全库入口。"""
+    excluded: List[Dict[str, Any]] = []
     if request.doc_ids:
-        docs = _selected_documents(request.doc_ids)
+        admitted = _admit_selected(request.doc_ids, minimum=1, kind="graph")
+        docs = admitted["admitted"]
+        excluded = admitted["excluded"]
     else:
         docs = store.list_documents()
     if not docs:
@@ -1024,7 +1110,7 @@ def cluster(request: ClusterRequest,
         "task_id": task_id,
         "status": "成功",
         "topics": store.list_topics(),
-        "scope": {"doc_ids": scope_ids, "limited": bool(scope_ids)},
+        "scope": {"doc_ids": scope_ids, "limited": bool(scope_ids), "excluded": excluded},
     }
 
 
@@ -1035,7 +1121,9 @@ def topics() -> List[Any]:
 
 @app.post("/api/review/package")
 def review_package(_user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, str]:
-    docs = [doc.model_dump() for doc in store.list_documents()]
+    # 综述导出只带入合格文献；待补全的旧记录不进入导出结果
+    eligible_docs, _excluded = eligibility.eligible_documents(store.list_documents())
+    docs = [doc.model_dump() for doc in eligible_docs]
     topics = [topic.model_dump() for topic in store.list_topics()]
     gaps = [gap.model_dump() for gap in store.list_gaps()]
     markdown = algorithms.build_package(docs, topics, gaps)
@@ -1045,16 +1133,26 @@ def review_package(_user: Optional[Dict[str, Any]] = Depends(require_login_if_en
 @app.post("/api/gaps/analyze")
 def analyze_gaps(request: Optional[SelectedDocsRequest] = None,
                  _user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, Any]:
-    """融合聚类与 AI 精读结果；传 doc_ids 只扫描勾选文献，至少 2 篇。"""
-    docs = store.list_documents()
-    if not docs:
+    """融合聚类与 AI 精读结果；传 doc_ids 只扫描勾选文献，至少 2 篇可分析文献。"""
+    all_docs = store.list_documents()
+    if not all_docs:
         raise HTTPException(status_code=400, detail="请先导入文献")
     selected_ids: List[str] = []
+    requested_ids: List[str] = []
     if request and request.doc_ids:
-        docs = _selected_documents(request.doc_ids)
+        admitted = _admit_selected(request.doc_ids, minimum=2, kind="gaps")
+        docs = admitted["admitted"]
+        excluded = admitted["excluded"]
+        requested_ids = admitted["requested_ids"]
         selected_ids = [doc.id for doc in docs]
-    if len(docs) < 2:
-        raise HTTPException(status_code=400, detail="研究空白分析至少需要 2 篇文献")
+    else:
+        admitted = eligibility.admit(all_docs, minimum=2)
+        docs = admitted["admitted"]
+        excluded = admitted["excluded"]
+        requested_ids = [doc.id for doc in all_docs]
+        if admitted["shortage"]:
+            raise HTTPException(status_code=400, detail=eligibility.shortage_message(
+                "gaps", 2, len(all_docs), len(docs), excluded))
 
     payloads = [doc.model_dump() for doc in docs]
     topics = algorithms.cluster_abstracts(payloads, 4)
@@ -1069,12 +1167,17 @@ def analyze_gaps(request: Optional[SelectedDocsRequest] = None,
     candidate_ids = {gap["id"] for gap in gaps}
     saved = {gap.id: gap.model_dump() for gap in store.list_gaps() if gap.id in candidate_ids}
     ordered = [saved[gap_id] for gap_id in candidate_ids if gap_id in saved]
+    scope = eligibility.scope_payload(docs, excluded, requested_ids, limited=bool(selected_ids))
+    if not selected_ids:
+        # 全库范围沿用原约定：doc_ids 为空表示未限定勾选；合格文献见 used_doc_ids
+        scope["doc_ids"] = []
+        scope["used_doc_ids"] = [doc.id for doc in docs]
     return {
         "count": len(ordered),
         "new_count": fresh,
         "gaps": ordered,
         "clusters": topics,
-        "scope": {"doc_ids": selected_ids, "limited": bool(selected_ids)},
+        "scope": scope,
     }
 
 
@@ -1094,7 +1197,8 @@ def verify_gap(gap_id: str, request: VerifyRequest,
 
 @app.get("/api/graph")
 def graph() -> Dict[str, Any]:
-    docs = [doc.model_dump() for doc in store.list_documents()]
+    eligible_docs, _excluded = eligibility.eligible_documents(store.list_documents())
+    docs = [doc.model_dump() for doc in eligible_docs]
     topics = [topic.model_dump() for topic in store.list_topics()]
     nodes, links = algorithms.build_graph(docs, topics)
     return {"nodes": nodes, "links": links}

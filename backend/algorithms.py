@@ -30,6 +30,220 @@ GAP_PATTERNS = {
     "future work": r"未来|后续|下一步|建议|需要进一步",
     "research gap": r"研究空白|研究缺口|尚无人|未见报道",
 }
+GAP_TYPE_LABELS = {
+    "limitation": "研究局限",
+    "challenge": "技术挑战",
+    "future work": "后续方向",
+    "research gap": "研究空白",
+}
+GAP_FIELD_LABELS = {
+    "limitations": "精读·研究局限",
+    "future_work": "精读·未来方向",
+    "results": "精读·结果",
+    "conclusion": "精读·结论",
+}
+# 只有价值判断、没有具体问题的套话，不能当作研究空白候选。
+GAP_BOILERPLATE_PATTERNS = (
+    r"提供了?(理论|方法|思路|技术|实践)?(参考|借鉴|依据|支撑|基础|方向|视角)",
+    r"(奠定|打下)了?.{0,16}(基础|根基)",
+    r"(具有|有)(重要|一定)?(的)?(参考|指导|借鉴|理论)(价值|意义)",
+    r"(开辟|提供)了?.{0,12}(新)?(思路|视角|视野|方向)",
+    r"(启发|助力|推动|促进)了?.{0,16}(研发|研究|发展|创新)",
+    r"旨在.{0,24}(梳理|提供|探讨|讨论)",
+)
+# “未提及未来计划”只是资料缺失，不能据此推断研究空白。
+GAP_MISSING_PLAN_PATTERNS = (
+    r"(未|没有|尚未|并未)(提及|说明|涉及|给出|报道|明确).{0,12}(未来|后续|下一步|研究计划|实验计划|计划)",
+    r"(未来|后续)(的)?(研究|工作|实验)?(计划|安排|方向)?.{0,8}(未提及|未说明|未明确|不明确|尚不清楚|未给出|缺失)",
+    r"(作者|本文|文中|本研究|该研究|文献).{0,8}(未|没有|尚未)(提及|说明|提出|给出).{0,12}(未来|后续|下一步|计划)",
+    r"未提及.{0,4}(具体)?(的)?(未来|后续|下一步|研究|实验)?(研究|工作|实验)?计划",
+)
+# 只有“未来工作”类命中时，必须给出具体待办动作，泛泛而谈不算问题。
+GAP_CONCRETE_NEED_PATTERN = (
+    r"需(要)?|有待|尚需|亟需|急需|亟待|必须|应(当)?(进一步|加强|开展|采用|建立|关注)|建议(进一步|后续|开展|加强|采用|建立)"
+)
+_GAP_CUE_RE = re.compile(
+    r"局限|不足|缺乏|缺少|尚未|未解决|未明确|未进行|未开展|未验证|未考虑|难以|无法|不能|"
+    r"问题在于|问题|挑战|瓶颈|制约|困难|有待|尚需|亟需|急需|需要进一步|仍需|受限于|限制了|矛盾|不平衡|空白|缺口|不清楚|不明确"
+)
+_GAP_TITLE_PREFIX_RE = re.compile(
+    r"^(然而|但是|但|此外|同时|另外|因此|所以|其中|目前|当前|近年来|现阶段|总体上|总的来说|"
+    r"本文|文中|本研究|该研究|该项研究|作者|研究(表明|发现|指出|认为)?|文献|有研究|现有研究|"
+    r"而且|并且|综上|可见|值得注意的是)[，,：:\s]*"
+)
+_GAP_ACTION_VERBS = (
+    "解决|明确|厘清|揭示|阐明|验证|开展|进行|建立|实现|关注|考虑|满足|兼顾|达到|形成|构建|制备|获得|突破|改善|提升|提高|降低"
+)
+
+
+def _clean_text(value: Any) -> str:
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    # PDF 抽取常在汉字之间留空格，展示前收紧
+    text = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", "", text)
+    return text.strip("“”\"'‘’ ")
+
+
+def _strip_title_prefix(text: str) -> str:
+    value = text.strip(" ，,：:")
+    while True:
+        updated = _GAP_TITLE_PREFIX_RE.sub("", value).strip(" ，,：:")
+        if updated == value or not updated:
+            return value
+        value = updated
+
+
+def _is_noise_gap(sentence: str, matched: List[str]) -> bool:
+    """排除价值性套话、仅凭“未提及未来计划”的推断，以及没有具体动作的空泛方向。"""
+    if any(re.search(pattern, sentence) for pattern in GAP_BOILERPLATE_PATTERNS):
+        return True
+    if any(re.search(pattern, sentence) for pattern in GAP_MISSING_PLAN_PATTERNS):
+        return True
+    if matched == ["future work"] and not re.search(GAP_CONCRETE_NEED_PATTERN, sentence):
+        return True
+    return False
+
+
+def _core_clause(sentence: str) -> str:
+    parts = [part.strip(" ，,：:") for part in re.split(r"[，,；;。！？!?\n]", sentence)]
+    parts = [part for part in parts if part]
+    if not parts:
+        return sentence.strip()
+    for part in parts:
+        candidate = _strip_title_prefix(part)
+        if _GAP_CUE_RE.search(candidate):
+            return candidate
+    return _strip_title_prefix(parts[0])
+
+
+def _finish_question(core: str) -> str:
+    core = re.sub(r"[？?]+$", "", core.strip(" ，,：:；;。？?\"“”"))
+    if not core:
+        return ""
+    if len(core) > 30:
+        core = core[:29].rstrip("，,；;、的") + "…"
+    if re.match(r"^(如何|怎样|为什么|为何)", core):
+        return f"{core}？"
+    return f"如何{core}？"
+
+
+def _gap_question(sentence: str, matched_type: str) -> str:
+    """把摘录句子提炼成简短、具体的问题标题（规则化，可离线复现）。"""
+    clause = _core_clause(sentence)
+    clause = re.sub(r"^(由于|因为|鉴于|随着)[^，,]{0,30}$", "", clause).strip(" ，,：:")
+    clause = re.sub(r"(等(问题|挑战|瓶颈|局限|不足)?|的现象|现象|等方面)+$", "", clause).strip(" ，,：: ")
+    if not clause:
+        clause = _strip_title_prefix(sentence)
+    # 1) “X 难以/无法/不能 Y” → “如何（让 X）Y？”
+    hits = list(re.finditer(r"难以|无法|不能|未能", clause))
+    if hits:
+        hit = hits[-1]
+        link = hit.group(0)
+        prefix = clause[:hit.start()].strip(" ，,：:、的")
+        tail = clause[hit.end():].strip(" ，,：:、的")
+        if prefix:
+            local = re.split(r"[、，,；;]", prefix)[-1].strip(" ，,：:、的")
+            if not local:
+                local = prefix
+            local = re.sub(r"(?:仍然|仍|依然|还|也|却)+$", "", local).strip(" ，,：:、的")
+            split = re.split(r"(?:仍存在|存在|仍面临|面临|仍是|依然是|成为|是)", local)
+            if len(split) > 1:
+                subject = split[0].strip(" ，,：:、的")
+                focus = split[-1].strip(" ，,：:、的")
+                if focus and len(focus + tail) <= 24:
+                    return _finish_question(f"如何{tail}{focus}")
+                if subject and len(subject) + len(tail) <= 22:
+                    return _finish_question(f"如何让{subject}{tail}")
+                return _finish_question(f"如何{tail}")
+            if re.search(r"(难以|无法|不能|未能)", local):
+                return _finish_question(f"如何{tail}")
+            if local.endswith(("后", "时", "中", "下", "内", "期间")) and len(local) <= 10:
+                return _finish_question(f"如何解决{local}{link}{tail}的问题")
+            if len(local) + len(tail) <= 22:
+                return _finish_question(f"如何让{local}{tail}")
+        return _finish_question(f"如何{tail}")
+    # 2) “缺乏 X” → “如何弥补 X 的不足？”
+    match = re.search(r"(?:缺乏|缺少|匮乏)(.+)$", clause)
+    if match:
+        tail = match.group(1).strip(" ，,：:、的")
+        if tail and len(tail) <= 20:
+            return _finish_question(f"如何弥补{tail}的不足")
+    # 3) “尚未/未 + 动作” → “如何 + 动作？”
+    match = re.search(rf"(?:尚未|并未|还未|没有|暂无|未)(?:能|可|进一步)?({_GAP_ACTION_VERBS})(.+)$", clause)
+    if match:
+        verb = match.group(1)
+        tail = match.group(2).strip(" ，,：:、的")
+        if tail:
+            if verb in ("开展", "进行"):
+                return _finish_question(f"如何开展{tail}")
+            return _finish_question(f"如何{verb}{tail}")
+    # 4) “有待/尚需/亟需/需要 X” → “如何 X？”
+    match = re.search(
+        r"(?:有待|尚需|亟需|急需|亟待|仍需|需要进一步|需要|需(?=[提高开发建立实现解决加强降低减少拓展构建关注开展采用]))(.+)$",
+        clause,
+    )
+    if match:
+        tail = re.sub(r"^(进一步|继续|加强)", "", match.group(1).strip(" ，,：:、的"))
+        if tail:
+            return _finish_question(f"如何{tail}")
+    # 5) “X 存在/面临/仍是（局限/挑战/瓶颈…）” → “如何改善/突破 X？”
+    match = re.search(
+        r"^(.+?)(?:还)?(?:仍存在|存在|仍面临|面临|仍是|依然是|成为|构成)(?:着|了)?"
+        r"(?:不少|许多|诸多|一些|一定|明显|严重|较大)?(?:的)?"
+        r"(局限|不足|挑战|瓶颈|制约|问题|难题|难点|矛盾|风险|空白|缺口)",
+        clause,
+    )
+    if match:
+        subject = match.group(1).strip(" ，,：:的")
+        kind = match.group(2)
+        if subject and len(subject) <= 24:
+            if kind in ("挑战", "瓶颈", "制约", "难题", "难点"):
+                return _finish_question(f"如何突破{subject}")
+            if kind in ("问题", "矛盾", "风险"):
+                return _finish_question(f"如何解决{subject}存在的{kind}")
+            if kind in ("空白", "缺口"):
+                return _finish_question(f"如何填补{subject}的{kind}")
+            return _finish_question(f"如何改善{subject}")
+    # 6) “受限于 X” / “限制了 Y”
+    match = re.search(r"受限(?:于|于)?(.+)$", clause)
+    if match:
+        return _finish_question(f"如何突破{match.group(1).strip(' ，,：:的')}的限制")
+    match = re.search(r"(?:限制了|制约了|影响了)(.+)$", clause)
+    if match:
+        return _finish_question(f"如何解决{match.group(1).strip(' ，,：:的')}受限的问题")
+    # 7) 兜底：保留具体问题短语
+    fallback = re.sub(r"^(问题|关键|难点|瓶颈|挑战|矛盾)在于", "", clause)
+    fallback = re.sub(r"^(仍|依然|还|也|都|存在|面临|有)+", "", fallback).strip(" ，,：:的")
+    return _finish_question(f"如何解决{fallback}")
+
+
+def _gap_summary(sentence: str, matched_type: str) -> str:
+    """紧凑卡片的一句话说明：去套话后的浓缩陈述，不复述整段原文。"""
+    text = _strip_title_prefix(_clean_text(sentence))
+    text = re.sub(r"^(由于|因为)[^，,]{1,30}[，,]", "", text)
+    label = GAP_TYPE_LABELS.get(matched_type, "研究线索")
+    body = text.rstrip("。；;，, ")
+    if len(body) > 52:
+        body = body[:50].rstrip("，,；;、 ") + "…"
+    return f"{label}：{body}。" if not body.endswith("…") else f"{label}：{body}"
+
+
+def _norm_quote(value: Any) -> str:
+    return re.sub(r"[\s，,。；;：:、（）()“”\"'‘’·\-—]+", "", str(value or ""))
+
+
+def _append_evidence(items: List[Dict[str, Any]], seen: List[str], item: Dict[str, Any]) -> bool:
+    """同一段原文只保留一次：去空白标点后相同或互相包含的摘录视为重复。"""
+    quote = _clean_text(item.get("quote"))
+    key = _norm_quote(quote)
+    if len(key) < 6:
+        return False
+    if any(key in existing or existing in key for existing in seen):
+        return False
+    seen.append(key)
+    record = dict(item)
+    record["quote"] = quote
+    items.append(record)
+    return True
 
 
 def _make_id(value: str) -> str:
@@ -183,7 +397,7 @@ def build_package(documents: List[Dict[str, Any]], topics: List[Dict[str, Any]],
             "source_url": "",
         })() for doc in documents
     ])
-    lines = ["# 文献综述素材包", "", "> 由真实导入数据生成；所有结论需人工核验。", ""]
+    lines = ["# 文献综述素材包", "", "> 由真实导入数据生成；AI 结果仅供科研参考，正式引用时请以原始文献为准。", ""]
     for topic in topics:
         lines.extend([f"## {topic['label']}（{topic['count']} 篇）", ""])
         lines.extend(f"- {doc['title']}" for doc in documents
@@ -201,12 +415,13 @@ def build_package(documents: List[Dict[str, Any]], topics: List[Dict[str, Any]],
 
 def find_gaps(documents: List[Dict[str, Any]], topics: List[Dict[str, Any]],
               reports: Optional[Dict[str, Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
-    """融合摘要、聚类主题与 AI 精读结果，输出至多 5 条可核验候选。"""
+    """融合摘要、聚类主题与 AI 精读结果，输出至多 5 条候选研究方向；证据不足时返回 0 条。"""
     if len(documents) < 2:
         return []
     reports = reports or {}
     candidates: List[Dict[str, Any]] = []
     seen: set[str] = set()
+    seen_titles: set[str] = set()
     topic_of = {doc["id"]: topic["id"] for topic in topics for doc in documents
                 if doc["id"] in topic["representative_docs"] or topic["id"] == doc.get("topic_id")}
     topic_labels = {topic["id"]: topic.get("label", "") for topic in topics}
@@ -221,48 +436,65 @@ def find_gaps(documents: List[Dict[str, Any]], topics: List[Dict[str, Any]],
         report = reports.get(doc["id"]) or {}
         fields = report.get("fields") or {}
         materials: List[tuple] = [
-            (sentence.strip(), "摘要") for sentence in re.split(r"[。；;！？\n]", doc.get("abstract", ""))
+            (_clean_text(sentence), "摘要")
+            for sentence in re.split(r"[。；;！？\n]", doc.get("abstract", "") or "")
         ]
         for key in ("limitations", "future_work"):
-            value = str(fields.get(key) or "").strip()
+            value = _clean_text(fields.get(key))
             if value and value != "未提及":
-                materials.append((value, f"AI精读·{key}"))
+                label = GAP_FIELD_LABELS.get(key, f"AI精读·{key}")
+                for sentence in re.split(r"[。；;！？\n]", value):
+                    sentence = sentence.strip()
+                    if sentence:
+                        materials.append((sentence, label))
 
         for sentence, origin in materials:
             if len(sentence) < 8:
                 continue
             matched = [name for name, pattern in GAP_PATTERNS.items() if re.search(pattern, sentence)]
-            if not matched:
+            if not matched or _is_noise_gap(sentence, matched):
                 continue
             key = sentence[:40]
             if key in seen:
                 continue
+            title = _gap_question(sentence, matched[0])
+            if not title or title in seen_titles:
+                continue
             seen.add(key)
+            seen_titles.add(title)
             patterns = [GAP_PATTERNS[name] for name in matched]
             match_count = sum(
                 1 for other in documents
-                if any(re.search(pattern, other.get("abstract", "")) for pattern in patterns)
+                if any(re.search(pattern, other.get("abstract", "") or "") for pattern in patterns)
             )
-            support = [{
+            support: List[Dict[str, Any]] = []
+            seen_quotes: List[str] = []
+            _append_evidence(support, seen_quotes, {
                 "doc_id": doc["id"],
                 "paper_id": doc.get("paper_id") or doc["id"],
                 "title": doc["title"],
                 "quote": sentence,
                 "locator": origin,
                 "page": 0,
-            }]
+            })
             for evidence in report.get("evidence") or []:
-                if evidence.get("field") in ("limitations", "future_work", "results"):
-                    page = int(evidence.get("page") or 0)
-                    support.append({
-                        "doc_id": doc["id"],
-                        "paper_id": doc.get("paper_id") or doc["id"],
-                        "title": doc["title"],
-                        "quote": str(evidence.get("quote") or ""),
-                        "locator": f"第{page}页" if page else "AI精读证据",
-                        "page": page,
-                    })
-            counter = []
+                if evidence.get("field") not in ("limitations", "future_work"):
+                    continue
+                page = int(evidence.get("page") or 0)
+                label = GAP_FIELD_LABELS.get(str(evidence.get("field")), "AI精读证据")
+                locator = f"第{page}页 · {label}" if page else label
+                _append_evidence(support, seen_quotes, {
+                    "doc_id": doc["id"],
+                    "paper_id": doc.get("paper_id") or doc["id"],
+                    "title": doc["title"],
+                    "quote": evidence.get("quote"),
+                    "locator": locator,
+                    "page": page,
+                })
+                if len(support) >= 6:
+                    break
+            counter: List[Dict[str, Any]] = []
+            counter_quotes: List[str] = []
             for other in documents:
                 if other["id"] == doc["id"]:
                     continue
@@ -270,19 +502,23 @@ def find_gaps(documents: List[Dict[str, Any]], topics: List[Dict[str, Any]],
                 for evidence in other_report.get("evidence") or []:
                     if evidence.get("field") in ("results", "conclusion") and evidence.get("quote"):
                         page = int(evidence.get("page") or 0)
-                        counter.append({
+                        label = GAP_FIELD_LABELS.get(str(evidence.get("field")), "AI精读证据")
+                        locator = f"第{page}页 · {label}" if page else label
+                        _append_evidence(counter, counter_quotes, {
                             "doc_id": other["id"],
                             "paper_id": other.get("paper_id") or other["id"],
                             "title": other["title"],
-                            "quote": str(evidence["quote"]),
-                            "locator": f"第{page}页" if page else "AI精读证据",
+                            "quote": evidence.get("quote"),
+                            "locator": locator,
                             "page": page,
                         })
                         break
                 if len(counter) >= 2:
                     break
             topic_id = doc.get("topic_id") or topic_of.get(doc["id"])
-            level = "高" if match_count >= 3 or len(support) >= 3 else "中" if match_count == 2 or len(support) == 2 else "低"
+            support_docs = {item.get("doc_id") for item in support if item.get("doc_id")}
+            signals = max(len(support_docs), match_count)
+            level = "高" if signals >= 3 else "中" if signals == 2 else "低"
             candidates.append({
                 "id": "gap-" + _make_id(doc["id"] + sentence)[:10],
                 "question": sentence + "？",
@@ -295,8 +531,9 @@ def find_gaps(documents: List[Dict[str, Any]], topics: List[Dict[str, Any]],
                 "doi": doc.get("doi", ""),
                 "match_count": match_count,
                 "verification_note": "",
-                "name": sentence[:24] + ("…" if len(sentence) > 24 else ""),
-                "progress": str(fields.get("overview") or doc.get("abstract", ""))[:200],
+                "name": title,
+                "summary": _gap_summary(sentence, matched[0]),
+                "progress": _clean_text(fields.get("overview") or doc.get("abstract", ""))[:200],
                 "unresolved": sentence,
                 "support_evidence": support[:6],
                 "counter_evidence": counter,
@@ -306,7 +543,10 @@ def find_gaps(documents: List[Dict[str, Any]], topics: List[Dict[str, Any]],
                 "search_scope": f"{len(documents)} 篇文献" + (
                     f" · {topic_labels.get(topic_id, '')}" if topic_id else ""),
             })
-    candidates.sort(key=lambda item: (len(item["support_evidence"]), item["match_count"]), reverse=True)
+    candidates.sort(
+        key=lambda item: (len({e.get("doc_id") for e in item["support_evidence"]}), item["match_count"]),
+        reverse=True,
+    )
     return candidates[:5]
 
 

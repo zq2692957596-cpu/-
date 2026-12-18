@@ -92,7 +92,7 @@ export default function Knowledge() {
   return <div>
     <div className="eyebrow">Research / Knowledge</div>
     <div className="row"><h1>科研知识库</h1>{mode === '演示模式' && <span className="badge demo">演示数据</span>}</div>
-    <p className="muted small">把文献库中的题录、解析字段、主题与候选线索整理成可复用的研究素材；所有 AI 生成内容只走已配置的 DeepSeek，引用仍需人工核验。</p>
+    <p className="muted small">把文献库中的题录、解析字段、主题与候选线索整理成可复用的研究素材；所有 AI 生成内容只走已配置的 DeepSeek，正式引用请以原始文献为准。</p>
     <div className="row" style={{ marginBottom: 16, flexWrap: 'wrap' }}>
       {TABS.map(item => <button key={item.id}
         className={tab === item.id ? 'primary' : ''}
@@ -145,7 +145,7 @@ export default function Knowledge() {
             <button disabled={!markdown} onClick={() => download('K04_综述素材.md')}>下载 Markdown</button>
           </div>
           {error && <p className="small" style={{ color: 'var(--danger)' }}>{error}</p>}
-          {source && <p className="chart-note">生成来源：{source}，内容未经核实。</p>}
+          {source && <p className="chart-note">生成来源：{source}。AI 分析结果仅供科研参考，正式引用时请以原始文献为准。</p>}
           <textarea style={{ minHeight: 460, fontFamily: 'monospace' }} value={markdown}
             onChange={e => setMarkdown(e.target.value)} placeholder="尚未生成素材包。" />
         </div>
@@ -198,11 +198,11 @@ export default function Knowledge() {
           </div>
           <p className="muted small">
             {aiStatus?.configured
-              ? `已接入 DeepSeek（${aiStatus.model_high || aiStatus.model}）。初稿中的 [n] 对应下方文献，需人工核验后才能使用。`
+              ? `已接入 DeepSeek（${aiStatus.model_high || aiStatus.model}）。初稿中的 [n] 对应下方文献，AI 结果仅供科研参考，正式引用请以原始文献为准。`
               : `请先配置 DeepSeek：缺少 ${aiStatus?.missing.join('、') || 'DEEPSEEK_API_KEY'}。本地素材导出仍可使用。`}
           </p>
           {error && <p className="small" style={{ color: 'var(--danger)' }}>{error}</p>}
-          {source && <p className="chart-note">生成来源：{source}，内容未经核实。</p>}
+          {source && <p className="chart-note">生成来源：{source}。AI 分析结果仅供科研参考，正式引用时请以原始文献为准。</p>}
           <textarea style={{ minHeight: 460, fontFamily: 'monospace' }} value={markdown}
             onChange={e => setMarkdown(e.target.value)} placeholder="尚未生成阶段性素材包。" />
         </div>

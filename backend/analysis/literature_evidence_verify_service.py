@@ -1,4 +1,8 @@
-"""原文证据核验：逐条比对解析文本、定位 PDF 页码与坐标，并保留人工复核。"""
+"""原文证据自动定位：报告生成后本地比对解析文本、标注 PDF 页码与坐标。
+
+只做文本定位与状态提示，不判定科研结论是否成立；报告展示不依赖本模块，
+定位失败时降级为「原文不可用」而不抛错。保留旧的人工复核字段与接口以兼容历史数据。
+"""
 from __future__ import annotations
 
 import re
@@ -16,6 +20,22 @@ from .database import pdf_db
 ALGORITHM = "quote-match-v1"
 MANUAL_STATUSES = ("pending", "confirmed", "rejected", "uncertain")
 MIN_SIMILARITY = 0.86
+
+# 面向用户的定位状态：只表示文本匹配情况，不表示科研结论已被验证。
+DISPLAY_LABELS = {
+    "exact": "已定位原文",
+    "normalized": "已定位原文",
+    "similar": "可能匹配",
+    "not_found": "未定位原文",
+    "unavailable": "原文不可用",
+}
+
+
+def display_label(item: Dict[str, Any]) -> str:
+    """把自动匹配状态翻译成中文提示；缺失或未知一律落到「未定位原文」。"""
+    if item.get("source_available") is False:
+        return DISPLAY_LABELS["unavailable"]
+    return DISPLAY_LABELS.get(str(item.get("auto_status") or ""), DISPLAY_LABELS["not_found"])
 GLYPHS = {
     "\u00b5": "μ", "\u2010": "-", "\u2011": "-", "\u2212": "-",
     "\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl",
@@ -81,45 +101,93 @@ def _load_parsed_pages(doc_id: str, file_hash: str) -> Dict[int, Dict[str, Any]]
     return {int(page.get("page_number") or 0): page for page in parsed.get("pages") or []}
 
 
-def verify_report(report_id: str) -> Dict[str, Any]:
-    report = literature_report_service.get_report(report_id)
-    if not report:
-        raise ValueError("报告不存在")
+def _locate(report: Dict[str, Any], *, allow_raise: bool) -> Dict[str, Any]:
+    """对报告的每条证据做本地文本定位。
+
+    allow_raise=False（报告生成后自动调用）：缺 PDF/解析结果时降级为「原文不可用」，
+    不抛错、不阻塞报告展示；allow_raise=True（显式接口）沿用旧的报错语义。
+    """
     doc_id = str(report.get("doc_id") or report.get("document_id") or "")
     document = store.get_document(doc_id)
-    if not document:
-        raise ValueError("报告对应的文献不可用")
-    parsed_record = pdf_db.get_parsed(doc_id)
-    if not parsed_record:
-        raise ValueError("请先解析该文献的 PDF 后再核验证据")
-    pages = _load_parsed_pages(doc_id, str(parsed_record["file_hash"]))
+    parsed_record = pdf_db.get_parsed(doc_id) if document else None
+    pages: Dict[int, Dict[str, Any]] = {}
+    source_available = bool(document and parsed_record)
+    if source_available:
+        try:
+            pages = _load_parsed_pages(doc_id, str(parsed_record["file_hash"]))
+        except (ValueError, OSError, KeyError):
+            source_available = False
+            if allow_raise:
+                raise
+
     checked: List[Dict[str, Any]] = []
     for item in report.get("evidence") or []:
         page_number = int(item.get("page") or 0)
         quote = str(item.get("quote") or "")
-        page = pages.get(page_number, {})
-        source = f"{page.get('raw_text') or ''}\n{page.get('markdown_text') or ''}"
-        if page_number not in pages:
-            status, score = "not_found", 0.0
+        if not source_available:
+            status, score = "unavailable", 0.0
+            boxes: List[List[float]] = []
         else:
-            status, score = _similarity(quote, source)
+            page = pages.get(page_number, {})
+            source = f"{page.get('raw_text') or ''}\n{page.get('markdown_text') or ''}"
+            if page_number not in pages:
+                status, score = "not_found", 0.0
+            else:
+                status, score = _similarity(quote, source)
+            boxes = _page_boxes(doc_id, page_number, quote)
         checked.append({
             **item,
             "auto_status": status,
+            "display_status": display_label({"auto_status": status}),
+            "source_available": source_available,
             "score": score,
-            "locator": f"p.{page_number}",
-            "boxes": _page_boxes(doc_id, page_number, quote),
-            "manual_status": "pending",
-            "manual_note": "",
+            "locator": f"p.{page_number}" if page_number else "—",
+            "boxes": boxes,
+            # 旧字段保留：历史数据与接口兼容，前端不再据此展示人工复核状态
+            "manual_status": item.get("manual_status", "pending"),
+            "manual_note": item.get("manual_note", ""),
         })
     report["verification"] = {
         "algorithm": ALGORITHM,
         "checked_at": _now(),
+        "automatic": True,
+        "source_available": source_available,
         "items": checked,
     }
+    return report
+
+
+def verify_report(report_id: str) -> Dict[str, Any]:
+    """显式证据定位接口（兼容旧调用）：缺 PDF/解析结果时报错。"""
+    report = literature_report_service.get_report(report_id)
+    if not report:
+        raise ValueError("报告不存在")
+    doc_id = str(report.get("doc_id") or report.get("document_id") or "")
+    parsed_record = pdf_db.get_parsed(doc_id)
+    if not parsed_record:
+        raise ValueError("请先解析该文献的 PDF 后再核验证据")
+    _locate(report, allow_raise=True)
     return literature_report_service.save_report(
         doc_id, str(parsed_record["file_hash"]), str(report.get("model") or ""), report
     )
+
+
+def autolocate_report(report: Dict[str, Any]) -> Dict[str, Any]:
+    """报告生成后自动定位：任何时候都不抛错，不阻塞报告展示。
+
+    直接作用于报告字典（尚未落库），由调用方随报告一起保存；已有有效定位结果时复用。
+    """
+    existing = report.get("verification") or {}
+    if existing.get("items") and existing.get("algorithm") == ALGORITHM:
+        return report
+    try:
+        _locate(report, allow_raise=False)
+    except Exception:  # 兜底：任何异常都降级，不影响报告
+        report["verification"] = {
+            "algorithm": ALGORITHM, "checked_at": _now(), "automatic": True,
+            "source_available": False, "items": [],
+        }
+    return report
 
 
 def get_verification_summary(report_id: str) -> Optional[Dict[str, Any]]:

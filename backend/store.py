@@ -88,6 +88,7 @@ EXTRA_COLUMNS: Dict[str, str] = {
     "results": "TEXT DEFAULT ''",
     "created_at": "TEXT DEFAULT ''",
     "updated_at": "TEXT DEFAULT ''",
+    "last_read_at": "TEXT DEFAULT ''",
     "deleted_at": "TEXT DEFAULT ''",
     "source_url": "TEXT DEFAULT ''",
     "analysis_basis": "TEXT DEFAULT ''",
@@ -101,11 +102,17 @@ EXTRA_COLUMNS: Dict[str, str] = {
 
 JSON_COLUMNS = ("authors", "keywords", "missing_fields")
 
-# 项目扩展列：置顶标记与项目简介，增量加列不影响历史数据
+# 项目扩展列：置顶标记、项目简介与图标/颜色，增量加列不影响历史数据
 PROJECT_EXTRA_COLUMNS: Dict[str, str] = {
     "pinned": "INTEGER DEFAULT 0",
     "description": "TEXT DEFAULT ''",
+    "icon": "TEXT DEFAULT 'folder'",
+    "color": "TEXT DEFAULT ''",
 }
+
+# 项目可用的线性图标与颜色白名单：旧项目缺少配置时回落到默认值
+PROJECT_ICONS = ("folder", "book", "graduation", "flask", "brush", "beaker", "sparkles", "leaf")
+PROJECT_COLORS = ("", "#6366f1", "#8b5cf6", "#ec4899", "#ef4444", "#f59e0b", "#10b981", "#0ea5e9")
 
 
 def now_iso() -> str:
@@ -250,7 +257,7 @@ def save_paper(document: Document) -> None:
         document.parse_message, document.ai_status, _dump(document.ai_result),
         document.ai_analyzed_at, document.published_at, document.methods,
         document.materials, document.results, document.created_at,
-        document.updated_at, document.deleted_at, document.source_url,
+        document.updated_at, document.last_read_at, document.deleted_at, document.source_url,
         document.analysis_basis, int(bool(document.starred)),
         document.paper_id, document.file_hash, document.document_id,
         document.report_id, document.evidence_id,
@@ -379,6 +386,13 @@ def update_paper(doc_id: str, fields: Dict[str, Any]) -> Optional[Document]:
     return updated
 
 
+def touch_last_read(doc_id: str) -> None:
+    """打开论文正文或精读报告时更新最近阅读时间；只写该列，不影响导入/解析/编辑状态。"""
+    with connect() as connection:
+        connection.execute(
+            "UPDATE documents SET last_read_at=? WHERE id=?", (now_iso(), doc_id))
+
+
 def set_starred(ids: Iterable[str], starred: bool) -> int:
     """批量设置收藏星标，返回实际更新的文献数（不含回收站中的记录）。"""
     ids = [doc_id for doc_id in ids if doc_id]
@@ -473,6 +487,7 @@ def list_topics() -> List[Topic]:
 
 GAP_EXTRA_COLUMNS: Dict[str, str] = {
     "name": "TEXT DEFAULT ''",
+    "summary": "TEXT DEFAULT ''",
     "progress": "TEXT DEFAULT ''",
     "unresolved": "TEXT DEFAULT ''",
     "support_evidence": "TEXT DEFAULT '[]'",
@@ -515,7 +530,7 @@ def save_gaps(gaps: List[GapCandidate]) -> None:
                 (gap.id, gap.question, gap.type, gap.topic_id, gap.status,
                  gap.evidence_sentence, gap.source_doc_id, gap.source_title, gap.doi,
                  gap.match_count, gap.verification_note, gap.created_at,
-                 gap.name, gap.progress, gap.unresolved,
+                 gap.name, gap.summary, gap.progress, gap.unresolved,
                  _dump(gap.support_evidence), _dump(gap.counter_evidence),
                  gap.potential_direction, gap.evidence_level, gap.human_status,
                  gap.search_scope),
@@ -960,11 +975,21 @@ def membership_map() -> Dict[str, Dict[str, List[Dict[str, str]]]]:
 PROJECT_MEMORY_MODES = ("default", "project_only")
 
 
+def _normalize_project_icon(value: Any) -> str:
+    icon = (value or "").strip()
+    return icon if icon in PROJECT_ICONS else "folder"
+
+
+def _normalize_project_color(value: Any) -> str:
+    color = (value or "").strip()
+    return color if color in PROJECT_COLORS else ""
+
+
 def list_projects() -> List[Dict[str, Any]]:
     """项目列表：置顶优先，其余按创建时间倒序。"""
     with connect() as connection:
         rows = connection.execute(
-            "SELECT id, name, memory_mode, created_at, pinned, description "
+            "SELECT id, name, memory_mode, created_at, pinned, description, icon, color "
             "FROM projects ORDER BY pinned DESC, created_at DESC, id DESC"
         ).fetchall()
     return [
@@ -975,13 +1000,16 @@ def list_projects() -> List[Dict[str, Any]]:
             "created_at": row["created_at"] or "",
             "pinned": bool(row["pinned"]),
             "description": row["description"] or "",
+            "icon": _normalize_project_icon(row["icon"] if "icon" in row.keys() else ""),
+            "color": _normalize_project_color(row["color"] if "color" in row.keys() else ""),
         }
         for row in rows
     ]
 
 
 def create_project(name: str, memory_mode: str = "default",
-                   description: str = "") -> Dict[str, Any]:
+                   description: str = "", icon: str = "folder",
+                   color: str = "") -> Dict[str, Any]:
     """新建项目；记忆模式只接受 default（默认记忆）与 project_only（仅限项目的记忆）。"""
     name = (name or "").strip()
     if not name:
@@ -992,20 +1020,25 @@ def create_project(name: str, memory_mode: str = "default",
     project_id = f"p_{uuid4().hex[:10]}"
     stamp = now_iso()
     intro = (description or "").strip()
+    project_icon = _normalize_project_icon(icon)
+    project_color = _normalize_project_color(color)
     with connect() as connection:
         connection.execute(
-            "INSERT INTO projects (id, name, memory_mode, created_at, description) "
-            "VALUES (?,?,?,?,?)",
-            (project_id, name, mode, stamp, intro),
+            "INSERT INTO projects (id, name, memory_mode, created_at, description, icon, color) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (project_id, name, mode, stamp, intro, project_icon, project_color),
         )
     return {"id": project_id, "name": name, "memory_mode": mode,
-            "created_at": stamp, "pinned": False, "description": intro}
+            "created_at": stamp, "pinned": False, "description": intro,
+            "icon": project_icon, "color": project_color}
 
 
 def update_project(project_id: str, *, name: Optional[str] = None,
                    description: Optional[str] = None,
-                   pinned: Optional[bool] = None) -> Optional[Dict[str, Any]]:
-    """更新项目名称、简介或置顶状态；未提供的字段保持原值。"""
+                   pinned: Optional[bool] = None,
+                   icon: Optional[str] = None,
+                   color: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """更新项目名称、简介、置顶状态或图标/颜色；未提供的字段保持原值。"""
     fields: Dict[str, Any] = {}
     if name is not None:
         trimmed = name.strip()
@@ -1016,6 +1049,10 @@ def update_project(project_id: str, *, name: Optional[str] = None,
         fields["description"] = description.strip()
     if pinned is not None:
         fields["pinned"] = 1 if pinned else 0
+    if icon is not None:
+        fields["icon"] = _normalize_project_icon(icon)
+    if color is not None:
+        fields["color"] = _normalize_project_color(color)
     if not fields:
         return get_project(project_id)
     assignments = ", ".join(f"{key}=?" for key in fields)
@@ -1033,7 +1070,7 @@ def get_project(project_id: str) -> Optional[Dict[str, Any]]:
     """读取单个项目；不存在时返回 None。"""
     with connect() as connection:
         row = connection.execute(
-            "SELECT id, name, memory_mode, created_at, pinned, description "
+            "SELECT id, name, memory_mode, created_at, pinned, description, icon, color "
             "FROM projects WHERE id=?", (project_id,)
         ).fetchone()
     if not row:
@@ -1045,6 +1082,8 @@ def get_project(project_id: str) -> Optional[Dict[str, Any]]:
         "created_at": row["created_at"] or "",
         "pinned": bool(row["pinned"]),
         "description": row["description"] or "",
+        "icon": _normalize_project_icon(row["icon"] if "icon" in row.keys() else ""),
+        "color": _normalize_project_color(row["color"] if "color" in row.keys() else ""),
     }
 
 
