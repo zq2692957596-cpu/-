@@ -1,8 +1,11 @@
 import type { AnalysisAction, Entry, EntryInput, EntryKind, Finding, MaterialExcerpt, PdfPage } from '../types/workspace'
-import type { AiChatResult, AiInterpretResult, AiModel, AiReviewResult, AiStatus, AnalyticsSummary, Document, FeedRefreshResult, FeedResponse, FeedTakeawayResult, FolderListResponse, Gap, GraphLink, GraphNode, LibraryFolder, Paper, PaperList, PaperSearchResponse, PaperSearchResult, Project, SmartRuleFields, Topic, TrashResponse, TrendSeries } from '../types'
+import type { AiChatResult, AiInterpretResult, AiModel, AiReviewResult, AiStatus, AnalyticsSummary, Document, FeedRefreshResult, FeedResponse, FeedTakeawayResult, FolderListResponse, Gap, GraphLink, GraphNode, LibraryFolder, Paper, PaperList, PaperSearchResponse, PaperSearchResult, Project, SmartRuleFields, Topic, TrashResponse, TrendSeries, BackfillCandidate, BackfillStartResult, BackfillJobStatus } from '../types'
 
 // 开发模式仍请求独立的 5174 后端；单端口打包后走同源 5187，避免写死端口
 const BASE = import.meta.env.VITE_API_BASE || (import.meta.env.DEV ? 'http://localhost:5174' : '')
+
+/** SSE 需要在 fetch 之外拼接同一 API 基址，暴露给页面使用。 */
+export const apiBase = () => BASE
 
 const TOKEN_KEY = 'k04-token'
 
@@ -173,6 +176,23 @@ export const api = {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ papers, download_pdf: downloadPdf }),
   }),
+
+  // ---- 合法开放源批量补全文 ----
+  backfillCandidates: () => request<BackfillCandidate[]>('/api/fulltext/backfill/candidates'),
+  startBackfill: (ids: string[], cooldownHours?: number, useInstitutionalProxy = false) =>
+    request<BackfillStartResult>('/api/fulltext/backfill/start', write('POST', {
+      ids, cooldown_hours: cooldownHours, use_institutional_proxy: useInstitutionalProxy,
+    })),
+  backfillStatus: (jobId: string) =>
+    request<BackfillJobStatus>(`/api/fulltext/backfill/${encodeURIComponent(jobId)}`),
+  backfillReportText: async (jobId: string) => {
+    const token = tokenStore.get()
+    const response = await fetch(
+      `${BASE}/api/fulltext/backfill/${encodeURIComponent(jobId)}/report`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    if (!response.ok) throw new Error(`请求失败 ${response.status}`)
+    return response.text()
+  },
   updatePaper: (id: string, body: Record<string, unknown>) => request<{ document: Paper; warnings: string[] }>(`/api/papers/${id}`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

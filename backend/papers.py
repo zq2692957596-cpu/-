@@ -18,6 +18,7 @@ from . import ai, algorithms, literature, store
 from .schemas import Document
 
 PDF_DIR = store.DATA_DIR / "pdfs"
+TEXTILE_PDF_DIR = store.DATA_DIR / "textile_pdfs"
 MAX_PDF_MB = int(os.environ.get("PDF_MAX_SIZE_MB", "50"))
 MAX_PDF_BYTES = MAX_PDF_MB * 1024 * 1024
 
@@ -101,16 +102,18 @@ def store_pdf(data: bytes, filename: str) -> Dict[str, Any]:
 
 
 def pdf_abs_path(document: Document) -> Optional[Path]:
-    """把数据库中的相对路径解析成绝对路径，并确认它仍在 pdfs 目录内。"""
+    """把数据库中的相对路径解析为绝对路径，允许 pdfs 与 textile_pdfs 两个目录。"""
     if not document.pdf_path:
         return None
     candidate = (store.DATA_DIR / document.pdf_path).resolve()
-    root = PDF_DIR.resolve()
-    try:
-        candidate.relative_to(root)
-    except ValueError:
-        raise PaperError("PDF 路径非法，已拒绝访问")
-    return candidate if candidate.is_file() else None
+    # 调用时读取目录，便于测试与部署切换 DATA_DIR
+    for directory in (PDF_DIR, TEXTILE_PDF_DIR):
+        try:
+            candidate.relative_to(directory.resolve())
+        except ValueError:
+            continue
+        return candidate if candidate.is_file() else None
+    raise PaperError("PDF 路径非法，已拒绝访问")
 
 
 def _pdf_metadata(path: Path) -> Dict[str, Any]:

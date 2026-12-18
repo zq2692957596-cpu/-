@@ -98,6 +98,12 @@ EXTRA_COLUMNS: Dict[str, str] = {
     "document_id": "TEXT DEFAULT ''",
     "report_id": "TEXT DEFAULT ''",
     "evidence_id": "TEXT DEFAULT ''",
+    "fulltext_status": "TEXT DEFAULT ''",
+    "fulltext_reason": "TEXT DEFAULT ''",
+    "fulltext_cooldown_until": "TEXT DEFAULT ''",
+    "fulltext_source": "TEXT DEFAULT ''",
+    "fulltext_url": "TEXT DEFAULT ''",
+    "fulltext_attempts": "INTEGER DEFAULT 0",
 }
 
 JSON_COLUMNS = ("authors", "keywords", "missing_fields")
@@ -261,6 +267,9 @@ def save_paper(document: Document) -> None:
         document.analysis_basis, int(bool(document.starred)),
         document.paper_id, document.file_hash, document.document_id,
         document.report_id, document.evidence_id,
+        document.fulltext_status, document.fulltext_reason,
+        document.fulltext_cooldown_until, document.fulltext_source,
+        document.fulltext_url, document.fulltext_attempts,
     ]
     placeholders = ",".join("?" * len(columns))
     updates = ",".join(f"{column}=excluded.{column}" for column in columns if column != "id")

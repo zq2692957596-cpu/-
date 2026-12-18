@@ -62,6 +62,12 @@ export interface Document {
   pdf_path?: string
   parse_status?: string
   ai_status?: string
+  fulltext_status?: string
+  fulltext_reason?: string
+  fulltext_cooldown_until?: string
+  fulltext_source?: string
+  fulltext_url?: string
+  fulltext_attempts?: number
   eligibility?: Eligibility
 }
 
@@ -363,4 +369,60 @@ export interface FeedTakeawayResult {
   takeaway: string
   state: 'cached' | 'generated' | 'no_abstract' | 'ai_unconfigured' | 'ai_error' | 'not_found'
   message?: string
+}
+
+/** 批量补全文：候选文献、任务状态和实时事件。 */
+export interface BackfillCandidate {
+  id: string
+  title: string
+  doi: string
+  year: number | null
+  parse_status: string
+  fulltext_status: string
+  fulltext_reason: string
+  fulltext_cooldown_until: string
+  candidate: boolean
+  reason: string
+}
+
+export interface BackfillStartResult {
+  job_id: string
+  total: number
+  candidates: { id: string; title: string }[]
+  skipped: { id: string; title: string; reason: string }[]
+}
+
+export interface BackfillJobEvent {
+  type: 'start' | 'progress' | 'done'
+  id?: string
+  title?: string
+  status?: 'success' | 'failed' | 'skipped'
+  reason?: string
+  source?: string
+  url?: string
+  pages?: number
+  similarity?: number
+  attempts?: number
+  done?: number
+  total?: number
+  report?: string
+  summary?: {
+    total: number
+    done: number
+    succeeded: number
+    failed: number
+    skipped: number
+  }
+}
+
+export interface BackfillJobStatus {
+  job_id: string
+  status: string
+  total: number
+  done: number
+  succeeded: number
+  failed: number
+  skipped: number
+  report: string
+  events: BackfillJobEvent[]
 }

@@ -1,5 +1,5 @@
 import {
-  BookOpen, ChartNoAxesColumn, FileInput, Files, FlaskConical, House,
+  BookOpen, ChartNoAxesColumn, FileDown, FileInput, Files, FlaskConical, House,
   MessageCircleQuestion, Sparkles, UserRound,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
@@ -30,6 +30,7 @@ export const groups: Group[] = [
     { path: '/analysis/interpret', label: '文献解读', section: 'interpret' },
     { path: '/analysis/compare', label: '文献对比', section: 'compare' },
     { path: '/gaps', label: '研究空白分析', section: 'gaps' },
+    { path: '/fulltext/backfill', label: '批量补全文', icon: FileDown },
   ] },
   // 科研知识库独立于主工作流：按「研究素材 → 专题汇编 → 知识卡片」排列，只通过侧栏进入
   { label: '科研知识库', icon: BookOpen, pages: [

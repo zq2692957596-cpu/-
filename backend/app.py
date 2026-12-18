@@ -13,10 +13,10 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import ai, algorithms, auth, compare, eligibility, feed, knowledge, literature, papers, store
+from . import ai, algorithms, auth, compare, eligibility, feed, fulltext_backfill, knowledge, literature, papers, store
 from .analysis import literature_comparison_service as analysis_comparison
 from .analysis import literature_report_service as analysis_reports
 from .analysis.router import router as analysis_router
@@ -122,6 +122,12 @@ class ReviewRequest(BaseModel):
 
 class InterpretRequest(BaseModel):
     doc_id: str
+
+
+class BackfillStartRequest(BaseModel):
+    ids: List[str] = Field(default_factory=list)
+    cooldown_hours: Optional[float] = None
+    use_institutional_proxy: bool = False
 
 
 class PaperSearchRequest(BaseModel):
@@ -1209,6 +1215,55 @@ def trends() -> List[Dict[str, Any]]:
     docs = [doc.model_dump() for doc in store.list_documents()]
     topics = [topic.model_dump() for topic in store.list_topics()]
     return algorithms.trend_series(docs, topics)
+
+
+# ---- 合法开放源批量补全文 ----
+@app.get("/api/fulltext/backfill/candidates")
+def fulltext_backfill_candidates() -> List[Dict[str, Any]]:
+    """列出可补全文的仅题录文献，以及被跳过的文献和原因。"""
+    return fulltext_backfill.candidate_payload()
+
+
+@app.post("/api/fulltext/backfill/start")
+def fulltext_backfill_start(request: BackfillStartRequest,
+                            _user: Optional[Dict[str, Any]] = Depends(require_login_if_enforced)) -> Dict[str, Any]:
+    """启动后台补全文任务，返回任务号；实时状态通过 SSE 接口订阅。"""
+    try:
+        return fulltext_backfill.start_job(
+            request.ids, request.cooldown_hours, request.use_institutional_proxy)
+    except fulltext_backfill.BackfillError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/api/fulltext/backfill/{job_id}/events")
+def fulltext_backfill_events(job_id: str) -> StreamingResponse:
+    """SSE：逐篇推送补全文进度，完成后发送 done 事件并关闭。"""
+    try:
+        fulltext_backfill.get_job(job_id)
+    except fulltext_backfill.BackfillError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return StreamingResponse(
+        fulltext_backfill.event_stream(job_id), media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/api/fulltext/backfill/{job_id}")
+def fulltext_backfill_status(job_id: str) -> Dict[str, Any]:
+    try:
+        return fulltext_backfill.get_job(job_id).snapshot()
+    except fulltext_backfill.BackfillError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/fulltext/backfill/{job_id}/report")
+def fulltext_backfill_report(job_id: str) -> Response:
+    try:
+        job = fulltext_backfill.get_job(job_id)
+    except fulltext_backfill.BackfillError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    report = job.report or fulltext_backfill.build_markdown_report(job)
+    return Response(content=report, media_type="text/markdown; charset=utf-8")
 
 
 @app.exception_handler(Exception)

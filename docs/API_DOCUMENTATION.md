@@ -42,6 +42,18 @@ Base URL：`http://localhost:5174`。所有响应为 JSON，错误响应统一 `
 | DELETE | `/api/papers/{id}/pdf` | 删除附件（保留元数据） | `{document}` |
 | POST | `/api/papers/query-hints` | 用 DeepSeek 把自然语言需求整理成检索词 | `{query}` → `{keywords[], explanation, model}`；只生成关键词，不生成文献 |
 
+### 合法开放源批量补全文
+
+仅处理「仅题录」、无 PDF、未在补全失败冷却期内的文献；行业访谈与新闻类默认跳过。标识符优先用 DOI，无 DOI 时按标题、第一作者与年份核对题录（标题相似度 < 0.8 不采信）。默认只访问 Unpaywall → arXiv → Europe PMC → OpenAIRE，请求间隔 ≥ 1 秒、并发 ≤ 2；下载后用 pypdf 校验并比对标题，成功写入 `textile_pdfs`，失败记录原因并设置冷却期。机构代理仅作为可选扩展，默认不启用。
+
+| 方法 | 路径 | 说明 | 请求/响应 |
+|---|---|---|---|
+| GET | `/api/fulltext/backfill/candidates` | 列出可补全文献与被跳过原因 | `BackfillCandidate[]` |
+| POST | `/api/fulltext/backfill/start` | 启动后台补全文任务 | `{ids?, cooldown_hours?, use_institutional_proxy?}` → `{job_id, total, candidates[], skipped[]}` |
+| GET | `/api/fulltext/backfill/{job_id}/events` | SSE 实时进度 | `text/event-stream`；`start` / `progress` / `done` 事件 |
+| GET | `/api/fulltext/backfill/{job_id}` | 任务快照 | `{job_id, status, total, done, succeeded, failed, skipped, report, events[]}` |
+| GET | `/api/fulltext/backfill/{job_id}/report` | Markdown 报告 | `text/markdown`；含成功数、失败清单与原因 |
+
 ### 分组、收藏夹与回收站
 
 | 方法 | 路径 | 说明 | 请求/响应 |
@@ -66,7 +78,7 @@ Base URL：`http://localhost:5174`。所有响应为 JSON，错误响应统一 `
 | POST | `/api/analytics/events` | 前端埋点 | `{kind: import｜upload｜ai_chat｜ai_analysis｜gap_saved｜page_active, doc_id?, amount?}` → `{ok}`；未知类型 400，`page_active` 上限 3600 秒 |
 | POST | `/api/ai/chat` | 文献库 AI 对话，只依据所选/库内文献回答 | `{message, history[{role, content}]?, doc_ids[]?}` → `{reply, model, documents[{id, label, title}]}`；空问题 400，未配置模型 503 |
 
-PDF 存储在 `backend/data/pdfs/<sha1>.pdf`，数据库只保存相对路径 `pdfs/xxx.pdf` 与哈希、大小、上传时间。删除 = 移入回收站：期间附件保留、分组/收藏关系保留、PDF 仍可预览；恢复即可继续使用。到期或清空回收站时才删除附件、剔除主题引用、给关联线索追加“来源文献已从回收站清除”备注，且只清理应用管理的记录与附件副本。
+PDF 存储在 `backend/data/pdfs/<sha1>.pdf`；合法开放源批量补全文的附件另存 `backend/data/textile_pdfs/<sha1>.pdf`，两者都通过相对路径与哈希、大小、上传时间关联到文献。删除 = 移入回收站：期间附件保留、分组/收藏关系保留、PDF 仍可预览；恢复即可继续使用。到期或清空回收站时才删除附件、剔除主题引用、给关联线索追加“来源文献已从回收站清除”备注，且只清理应用管理的记录与附件副本。
 
 ## 统一数据模型
 

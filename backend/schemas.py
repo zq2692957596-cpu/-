@@ -50,6 +50,14 @@ class Document(BaseModel):
     report_id: str = ""
     evidence_id: str = ""
 
+    # 合法开放源批量补全文状态：默认空，兼容旧数据
+    fulltext_status: str = ""
+    fulltext_reason: str = ""
+    fulltext_cooldown_until: str = ""
+    fulltext_source: str = ""
+    fulltext_url: str = ""
+    fulltext_attempts: int = 0
+
     def model_post_init(self, __context: Any) -> None:
         if not self.paper_id:
             self.paper_id = self.id

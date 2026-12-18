@@ -16,6 +16,7 @@ import Settings from './pages/Settings'
 import Profile from './pages/Profile'
 import Login from './pages/Login'
 import Help from './pages/Help'
+import FulltextBackfill from './pages/FulltextBackfill'
 
 export default function App() {
   return <Routes>
@@ -49,6 +50,7 @@ export default function App() {
       <Route path="/profile" element={<Profile />} />
       <Route path="/login" element={<Login />} />
       <Route path="/help" element={<Help />} />
+      <Route path="/fulltext/backfill" element={<FulltextBackfill />} />
     </Route>
   </Routes>
 }
