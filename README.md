@@ -59,6 +59,17 @@ py k04_local_app.py                             # 自动打开 http://127.0.0.1:
 - **需要 `.env` 的功能**：AI 精读、文献对比、研究空白分析、综述生成（DeepSeek Key 只在服务端读取，不进前端）。
 - **数据只在本机**：全部落在 `backend/data/`（SQLite 数据库 + PDF 附件），删除该目录即回到初始空库。
 - **换机不用重装前端**：启动包已含构建产物；只有要改前端代码时才需要完整源码包与 Node.js。
+- **不想改文件时用环境变量传密钥**（后端先读环境变量、再读 `.env`，两种方式二选一即可）：
+
+  ```bash
+  # Windows CMD
+  set DEEPSEEK_API_KEY=sk-你的密钥
+  py k04_local_app.py
+  # macOS / Linux
+  DEEPSEEK_API_KEY=sk-你的密钥 py k04_local_app.py
+  ```
+
+- **不要把 `.env` 分享给第三方**：它是本机密钥文件，不在启动包内，也不得提交到仓库。
 
 **单端口启动**（需 Python 3.10+ 与后端依赖）：
 
