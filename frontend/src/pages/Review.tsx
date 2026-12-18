@@ -56,7 +56,7 @@ export default function Review() {
       <div className="row"><h1>文献综述生成</h1>{mode === '演示模式' && <span className="badge demo">演示数据</span>}</div>
       <div className="row" style={{ marginBottom: 10 }}>
         <button className="primary" disabled={busy || !aiReady} onClick={generateReview}
-          title={aiReady ? '由大模型依据已导入文献生成初稿' : '请先配置 DeepSeek（DEEPSEEK_API_KEY）'}>
+          title={aiReady ? '由大模型依据已导入文献生成初稿' : '请先配置 DeepSeek'}>
           {busy ? '生成中…' : '生成综述初稿'}
         </button>
         <button disabled={busy} onClick={generatePackage}>生成素材包</button>
@@ -65,11 +65,11 @@ export default function Review() {
       </div>
       <p className="muted small">
         {aiReady
-          ? `已接入 ${aiStatus?.provider}（模型 ${aiStatus?.model_high ? `${aiStatus.model_high}，默认 ${aiStatus.model}` : aiStatus?.model}）。初稿中的每条论断都带 [n] 编号，AI 结果仅供科研参考，正式引用请以原始文献为准。`
-          : `请先配置 DeepSeek：缺少 ${aiStatus?.missing.join('、') || 'DEEPSEEK_API_KEY'}。请在仓库根目录 .env 填写后重启后端；文献聚类、素材包等本地功能不受影响。`}
+          ? `已接入 ${aiStatus?.provider}（模型 ${aiStatus?.model_high ? `${aiStatus.model_high}，默认 ${aiStatus.model}` : aiStatus?.model}）。初稿中的论断带 [n] 编号，可回查来源。`
+          : `请先配置 DeepSeek 后再生成初稿。`}
       </p>
       {error && <div className="panel notice">{error}</div>}
-      {source && <p className="chart-note">生成来源：{source}。AI 分析结果仅供科研参考，正式引用时请以原始文献为准。</p>}
+      {source && <p className="chart-note">生成来源：{source}。</p>}
       <textarea style={{ minHeight: 520, fontFamily: 'monospace' }} value={markdown} onChange={e => setMarkdown(e.target.value)}
         placeholder="尚未生成。请先导入文献并运行主题聚类，再生成综述。" />
     </div>

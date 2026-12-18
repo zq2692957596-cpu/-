@@ -10,7 +10,7 @@ export default function GraphPage() {
   return <div>
     <div className="eyebrow">Analysis / Knowledge Graph</div>
     <div className="row"><h1>知识图谱</h1>{mode === '演示模式' && <span className="badge demo">演示图谱</span>}</div>
-    <p className="muted small">节点位置由关键词共现矩阵计算并保持静态；只允许整体拖动、按钮缩放、点击节点与悬停高亮。</p>
+    <p className="muted small">方形为文献、圆点为关键词，连线表示共现关系；可拖动、缩放并点击查看详情。</p>
     <KnowledgeGraph nodes={nodes} links={links} topics={topics} onSelect={setSelected} />
     <div className="panel" style={{ marginTop: 16 }}>
       <h3>关键词详情</h3>

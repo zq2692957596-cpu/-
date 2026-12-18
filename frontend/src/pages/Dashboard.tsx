@@ -159,7 +159,7 @@ export default function Dashboard() {
       return
     }
     if (aiConfigured === false) {
-      setChatError('请先配置 DeepSeek（DEEPSEEK_API_KEY）后再使用 AI 对话')
+      setChatError('请先配置 DeepSeek 后再使用 AI 对话')
       return
     }
     const historySource = historyOverride ?? chatMessages
@@ -554,7 +554,7 @@ export default function Dashboard() {
           composerExtra={attachmentMenu}
         />}
       {!chatReady && <p className="home-chat-note">
-        请先配置 DeepSeek（DEEPSEEK_API_KEY）后使用对话；文献检索与文献库功能不受影响。
+        配置 DeepSeek 后可开始对话。
       </p>}
     </section>
   )

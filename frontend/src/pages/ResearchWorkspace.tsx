@@ -329,7 +329,7 @@ export function PdfAnalysis() {
   return <section className="research-page">
     <div>
       <h1>文献解读</h1>
-      <p className="muted">科研报告 · 性能数据 · 原文证据 · AI 分析结果仅供科研参考</p>
+      <p className="muted">科研报告 · 性能数据 · 原文证据</p>
     </div>
 
     <div className="panel research-stack">
@@ -550,7 +550,7 @@ export function PdfAnalysis() {
       <h2>关键词知识图谱</h2>
       <p className="muted small">
         统计本篇文献 PDF 原文与精读条目中的高频术语，并列出在同一句或同一段中共现的关键词对。
-        只读本地文本，不调用大模型；词频与共现只反映文本出现情况，不代表因果或已验证结论。
+        词频与共现只反映文本出现情况，不代表因果或已验证结论。
       </p>
       <LiteratureGraph docIds={selected ? [selected] : []} title="单篇关键词图谱" />
     </div>}
@@ -871,7 +871,7 @@ export function LiteratureAnalysis() {
     <div className="compare-head">
       <div>
         <h1>文献对比</h1>
-        <p className="muted">行是比较维度，列是论文；只依据已完成的精读与解析结果，请以原始文献为准。</p>
+        <p className="muted">行是比较维度，列是论文。</p>
       </div>
       <button type="button" className="icon-btn" data-tip="返回来源页" aria-label="返回来源页"
         title="返回来源页" onClick={() => {
@@ -916,7 +916,7 @@ export function LiteratureAnalysis() {
         原文引用 {allEvidence.length} 条 · 质量提示 {conditionWarnings.length} 条
       </p>
       {!sameScope && <p className="small muted">
-        当前选择的可分析文献为 {usableIds.length} 篇，与结果来源不同，点「更新对比」按现在的选择重新生成；下方仍是上次结果的 {visiblePapers.length} 篇。
+        下方是上次对比结果（{visiblePapers.length} 篇），当前已选 {usableIds.length} 篇；点「更新对比」按当前选择重新生成。
       </p>}
 
       <section className="compare-section" aria-labelledby="compare-graph-title">
@@ -926,7 +926,7 @@ export function LiteratureAnalysis() {
             与下方对比矩阵使用同一批已确认的 {visibleIds.length} 篇文献：统计各篇 PDF 原文、精读条目与题录摘要中的高频概念，
             默认显示中文概念名并合并中英文同义词，过滤无主题意义的泛词，保留化学式与规范缩写，原文术语列在节点详情中。
             颜色区分主题簇，方形为文献、圆点为概念；共现或共享文献越多，布局越近、连线越粗；圆点大小表示概念覆盖的本批文献数。
-            只读本地文本，不调用大模型；词频与共现只反映文本出现情况，不代表因果或已验证结论。
+            词频与共现只反映文本出现情况，不代表因果或已验证结论。
           </p>
         </div>
         <LiteratureGraph docIds={visibleIds} title="主题关系图谱" />

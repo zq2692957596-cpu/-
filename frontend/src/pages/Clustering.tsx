@@ -18,7 +18,7 @@ export default function Clustering() {
         <button className="primary" disabled={loading} onClick={() => void runCluster(n)}>运行主题聚类</button>
         {mode === '演示模式' && <span className="badge demo">演示数据</span>}
       </div>
-      <p className="muted small">当前使用本地可复现的 TF-IDF + KMeans 聚类；BERTopic 算法接入后替换实现，主题数量不强求固定。</p>
+      <p className="muted small">目标主题数可调整，实际主题数可能不同；摘要不足时会提示。</p>
       <TopicChart topics={topics} selected={selected} onSelect={setSelected} />
     </div>
     <aside>

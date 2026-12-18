@@ -387,7 +387,7 @@ export default function InterpretWorkspace() {
       <div>
         <h1>文献解读</h1>
         <p className="muted">
-          一批多篇逐篇解读，每篇结果独立。AI 分析结果仅供科研参考，正式引用请以原始文献为准。
+          逐篇解读，每篇结果独立；如需引用，请核对原文。
         </p>
       </div>
       <button type="button" className="icon-btn" data-tip="返回来源页" aria-label="返回来源页"
@@ -490,7 +490,7 @@ export default function InterpretWorkspace() {
             onClick={startCompare}>
             对比所选
           </button>
-          <p className="small muted">已选 {comparePicked.length} 篇，需 2 至 10 篇；对比不会自动开始，由你确认后再发起。</p>
+          <p className="small muted">已选 {comparePicked.length} 篇（2–10 篇）。</p>
         </div>
       </aside>
 
@@ -562,7 +562,7 @@ export default function InterpretWorkspace() {
                 : <p className="muted">这次解读没有提取到原文证据。</p>}
             {active.status === 'summary'
               ? <p className="small muted">摘要解读只能依据摘要文本，未提供全文证据定位。</p>
-              : <p className="small muted">以上归纳与摘录由 AI 生成，正式引用时请以原始文献为准。</p>}
+              : <p className="small muted">以上归纳与摘录由 AI 生成，请核对原文后引用。</p>}
           </>}
 
           {active.status === 'idle' && <p className="muted">这篇还没有开始解读。</p>}

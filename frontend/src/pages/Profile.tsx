@@ -65,7 +65,7 @@ export default function Profile() {
       {/* 个人附属功能：数据看板从侧栏迁到这里，作为账号下的个人视角入口 */}
       <div className="panel">
         <h3>个人数据</h3>
-        <p className="small muted">数据看板统计你自己的检索、导入与 AI 对话使用情况，属于个人附属功能，不占用主导航位置。</p>
+        <p className="small muted">统计你的检索、导入与 AI 对话使用情况。</p>
         <Link className="btn-light" to={dashboard.path}>
           <dashboard.icon size={15} /> {dashboard.label}
         </Link>

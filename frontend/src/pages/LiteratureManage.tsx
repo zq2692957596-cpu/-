@@ -787,7 +787,7 @@ export default function LiteratureManage() {
     {message && <div className="panel" style={{ marginBottom: 10 }}>{message}</div>}
     {error && <div className="panel notice" style={{ marginBottom: 10 }}>{error}</div>}
     {aiConfigured === false && <div className="panel" style={{ marginBottom: 10 }}>
-      <p className="small" style={{ margin: 0 }}>请先在仓库根目录 .env 配置 DeepSeek（DEEPSEEK_API_KEY）并重启后端，再进行文献解读、对比所选或研究空白分析；导入、检索与管理不受影响。</p>
+      <p className="small" style={{ margin: 0 }}>配置 DeepSeek 后可进行文献解读、对比与空白分析。</p>
     </div>}
 
     <nav className="module-tabs" aria-label="文献模块">

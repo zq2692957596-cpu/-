@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import {
   ArrowUpDown, BookOpenText, Download, FilePlus2, FileText, FileUp, FolderOpen, FolderPlus,
-  Image as ImageIcon, LayoutGrid, LayoutList, Mic, Plus, RefreshCw, RotateCcw, Search, Sparkles,
+  LayoutGrid, LayoutList, Mic, Plus, RefreshCw, RotateCcw, Search, Sparkles,
   Star, StarOff, Trash2, Wand2, WandSparkles, X,
 } from 'lucide-react'
 import { api } from '../services/api'
@@ -181,7 +181,6 @@ export default function LiteratureImport() {
   const [importBatch, setImportBatch] = useState<BatchEntry[]>([])
   const autoRan = useRef('')
   const inputRef = useRef<HTMLInputElement>(null)
-  const imageRef = useRef<HTMLInputElement>(null)
   const recognition = useRef<any>(null)
   const plusRef = useRef<HTMLDivElement>(null)
   // 合并窗口：窗口内新导入累加数量并重置计时器，窗口结束才弹出提示
@@ -432,9 +431,6 @@ export default function LiteratureImport() {
       setToolNote('语音输入启动失败，请检查麦克风权限')
     }
   }
-
-  // 图片：选择 JPG / JPEG / PNG；当前接入的模型只有文字能力，未接通识别
-  const pickImage = () => imageRef.current?.click()
 
   const results = response?.results || []
 
@@ -894,16 +890,12 @@ export default function LiteratureImport() {
         </div>
         <button type="button" className="btn-light" onClick={openAskAi}
           disabled={ai?.configured === false}
-          title={ai?.configured === false ? '请先配置 DeepSeek（DEEPSEEK_API_KEY）' : '把当前输入交给 Light，确认后发送'}>
+          title={ai?.configured === false ? '请先配置 DeepSeek' : '把当前输入交给 Light，确认后发送'}>
           <Sparkles size={14} /> 问 AI
         </button>
         <button type="button" className="btn-light" onClick={startVoice}
           title="语音输入（需要浏览器支持与麦克风权限）">
           <Mic size={14} /> {speaking ? '停止听写' : '语音'}
-        </button>
-        <button type="button" className="btn-light" onClick={pickImage}
-          title="图片识别未接通：当前只接入 DeepSeek 文字模型">
-          <ImageIcon size={14} /> 图片
         </button>
         <button type="button" className="icon-btn" data-tip="智能扩词" aria-label="智能扩词"
           title={ai?.configured === false ? '智能扩词（需先配置 DeepSeek）' : '智能扩词'}
@@ -911,12 +903,6 @@ export default function LiteratureImport() {
           onClick={() => void suggest()}>
           {busy === 'hint' ? <RefreshCw size={15} className="spin" /> : <WandSparkles size={15} />}
         </button>
-        <input ref={imageRef} type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" style={{ display: 'none' }}
-          onChange={event => {
-            const file = event.target.files?.[0]
-            event.target.value = ''
-            if (file) setToolNote(`已选择图片「${file.name}」：图片识别未接通，当前接入的 DeepSeek 只有文字能力，尚未提供图像识别接口。`)
-          }} />
         <span className="spacer" />
         <button type="button" className="primary search-submit" disabled={busy === 'search' || !text.trim()}
           aria-label="检索文献" title="检索文献" onClick={() => void runSearch()}>

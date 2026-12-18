@@ -284,7 +284,7 @@ export default function Gaps() {
   return <div className="workbench gaps-page">
     <div>
       <div className="row"><h1>研究空白线索</h1>{mode === '演示模式' && <span className="badge demo">演示数据</span>}</div>
-      <p className="muted small">以下是候选研究方向与待验证线索，并非已证实的研究空白；正式引用请以原始文献为准。</p>
+      <p className="muted small">以下是候选研究方向与待验证线索，需结合原文进一步确认。</p>
 
       <SourceScope docs={docs} ids={scoped} setIds={setScoped} limit={10}
         open={sourceOpen} title="来源文献" minimum={2}

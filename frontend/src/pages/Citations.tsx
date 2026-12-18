@@ -12,8 +12,7 @@ export default function Citations() {
     <div className="eyebrow">Writing / References</div>
     <h1>引用管理</h1>
     <p className="muted small">
-      下表只列出题录中已有的来源信息。系统未接入 DOI / Crossref 外部核验服务，
-      有 DOI 不等于引用正确；正式引用时请以原始文献为准。
+      下表为题录中已有的来源信息，有 DOI 不等于引用正确；正式引用请以原始文献为准。
     </p>
     {documents.length ? <table>
       <thead><tr><th>引用</th><th>作者</th><th>年份</th><th>期刊</th><th>DOI</th><th>来源信息</th></tr></thead>
@@ -33,10 +32,9 @@ export default function Citations() {
     <div className="panel" style={{ marginTop: 16 }}>
       <h3>来源信息说明</h3>
       <p className="small">
-        DOI 有效性、作者一致性、标题一致性、发表年份、期刊信息与引用格式需人工对照原文确认。
-        本系统当前仅提供题录比对与原文证据定位，不显示虚构的「来源已验证」状态。
+        DOI、作者、标题、年份、期刊与引用格式需对照原文确认；本页提供题录比对与原文证据定位。
       </p>
-      <p className="small muted">AI 分析结果仅供科研参考，正式引用时请以原始文献为准。</p>
+      <p className="small muted">以上为题录与证据定位信息，引用请以原始文献为准。</p>
     </div>
   </div>
 }

@@ -245,7 +245,7 @@ export function MaterialLibrary() {
     <div className="kn-head">
       <div>
         <h1>研究素材</h1>
-        <p className="muted small">把手动整理的要点与 AI 精读报告中的具体摘录收进素材库；同一条摘录重复加入会自动去重。AI 分析结果仅供科研参考，正式引用时请以原始文献为准。</p>
+        <p className="muted small">把整理的要点与精读报告中的摘录收进素材库；重复加入同一条会自动去重。</p>
       </div>
       <KnowledgeStats revision={revision} />
     </div>
@@ -791,7 +791,7 @@ export function CardLibrary() {
     <div className="kn-head">
       <div>
         <h1>知识卡片</h1>
-        <p className="muted small">知识卡片是最后一步可选学习入口：一卡讲清一个知识点，按「基础概念 → 工作原理 → 文献实例」的路径由浅入深阅读。AI 分析结果仅供科研参考，正式引用时请以原始文献为准。</p>
+        <p className="muted small">一卡讲清一个知识点，按「基础概念 → 工作原理 → 文献实例」由浅入深阅读。</p>
       </div>
       <KnowledgeStats revision={revision} />
     </div>

@@ -92,7 +92,7 @@ export default function Knowledge() {
   return <div>
     <div className="eyebrow">Research / Knowledge</div>
     <div className="row"><h1>科研知识库</h1>{mode === '演示模式' && <span className="badge demo">演示数据</span>}</div>
-    <p className="muted small">把文献库中的题录、解析字段、主题与候选线索整理成可复用的研究素材；所有 AI 生成内容只走已配置的 DeepSeek，正式引用请以原始文献为准。</p>
+    <p className="muted small">把文献库中的题录、解析字段、主题与候选线索整理成可复用的研究素材。</p>
     <div className="row" style={{ marginBottom: 16, flexWrap: 'wrap' }}>
       {TABS.map(item => <button key={item.id}
         className={tab === item.id ? 'primary' : ''}
@@ -125,7 +125,7 @@ export default function Knowledge() {
       <aside>
         <div className="panel">
           <h3>主题与线索</h3>
-          <p className="small muted">当前共 {topics.length} 个主题、{gaps.length} 条候选线索。整理内容只来自已入库文献，不会补造结论。</p>
+          <p className="small muted">当前共 {topics.length} 个主题、{gaps.length} 条候选线索，均来自已入库文献。</p>
           {topics.map(topic => <p key={topic.id} className="small"><strong>{topic.label}</strong> · {topic.count} 篇</p>)}
           <Link className="small" to="/review">前往文献综述生成</Link>
         </div>
@@ -136,7 +136,7 @@ export default function Knowledge() {
       <div>
         <div className="panel">
           <h3>素材导出</h3>
-          <p className="small muted">按本地规则把题录、主题与候选线索整理为 Markdown 素材包，不调用大模型、不生成结论。</p>
+          <p className="small muted">把题录、主题与候选线索整理为 Markdown 素材包。</p>
           <div className="row" style={{ marginBottom: 10 }}>
             <button className="primary" disabled={busy || papers.length === 0} onClick={() => void localPackage()}>
               {busy ? '整理中…' : '生成素材包'}
@@ -145,7 +145,7 @@ export default function Knowledge() {
             <button disabled={!markdown} onClick={() => download('K04_综述素材.md')}>下载 Markdown</button>
           </div>
           {error && <p className="small" style={{ color: 'var(--danger)' }}>{error}</p>}
-          {source && <p className="chart-note">生成来源：{source}。AI 分析结果仅供科研参考，正式引用时请以原始文献为准。</p>}
+          {source && <p className="chart-note">生成来源：{source}。</p>}
           <textarea style={{ minHeight: 460, fontFamily: 'monospace' }} value={markdown}
             onChange={e => setMarkdown(e.target.value)} placeholder="尚未生成素材包。" />
         </div>
@@ -191,18 +191,18 @@ export default function Knowledge() {
           <div className="row" style={{ flexWrap: 'wrap' }}>
             <input value={question} onChange={e => setQuestion(e.target.value)} placeholder="填写本阶段研究问题" style={{ maxWidth: 420 }} />
             <button className="primary" disabled={busy || papers.length === 0 || aiStatus?.configured !== true}
-              title={aiStatus?.configured ? '由 DeepSeek 依据已导入文献生成阶段性初稿' : '请先配置 DeepSeek（DEEPSEEK_API_KEY）'}
+              title={aiStatus?.configured ? '由 DeepSeek 依据已导入文献生成阶段性初稿' : '请先配置 DeepSeek'}
               onClick={() => void stagePackage()}>{busy ? '生成中…' : '生成阶段性素材包'}</button>
             <button disabled={!markdown} onClick={() => void navigator.clipboard.writeText(markdown)}>复制</button>
             <button disabled={!markdown} onClick={() => download('K04_阶段性素材包.md')}>下载 Markdown</button>
           </div>
           <p className="muted small">
             {aiStatus?.configured
-              ? `已接入 DeepSeek（${aiStatus.model_high || aiStatus.model}）。初稿中的 [n] 对应下方文献，AI 结果仅供科研参考，正式引用请以原始文献为准。`
-              : `请先配置 DeepSeek：缺少 ${aiStatus?.missing.join('、') || 'DEEPSEEK_API_KEY'}。本地素材导出仍可使用。`}
+              ? `已接入 DeepSeek（${aiStatus.model_high || aiStatus.model}）。初稿中的 [n] 对应下方文献。`
+              : `请先配置 DeepSeek 后再生成阶段性初稿。`}
           </p>
           {error && <p className="small" style={{ color: 'var(--danger)' }}>{error}</p>}
-          {source && <p className="chart-note">生成来源：{source}。AI 分析结果仅供科研参考，正式引用时请以原始文献为准。</p>}
+          {source && <p className="chart-note">生成来源：{source}。</p>}
           <textarea style={{ minHeight: 460, fontFamily: 'monospace' }} value={markdown}
             onChange={e => setMarkdown(e.target.value)} placeholder="尚未生成阶段性素材包。" />
         </div>
