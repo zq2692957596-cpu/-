@@ -541,6 +541,11 @@ export default function LiteratureImport() {
     const docs = await fetchLibrary()
     // 新入库的文献计入本次导入，与其他入口选入的去重合并
     mergeBatch(docs.filter(doc => created.includes(doc.id)), 'upload')
+    // 单篇上传成功后直接打开详情，导入即可见 PDF 原文；批量上传不打断连续导入
+    if (rows.length === 1 && created.length === 1) {
+      const uploaded = docs.find(doc => doc.id === created[0])
+      if (uploaded) setDetail({ kind: 'doc', paper: uploaded })
+    }
     setBusy('')
   }
 
@@ -1205,16 +1210,20 @@ export default function LiteratureImport() {
               <Star size={15} strokeWidth={2} fill={detail.paper.starred ? 'var(--rose)' : 'none'} />,
               () => void setStars([detail.paper.id], !detail.paper.starred),
               detail.paper.starred ? 'starred' : '', busy === 'star')}
+            {detail.paper.pdf_path && iconButton('预览 PDF', <FileText size={15} />,
+              () => window.open(api.paperPdfUrl(detail.paper.id), '_blank'))}
             {detail.paper.pdf_path && <a className="icon-btn" data-tip="下载" aria-label="下载" title="下载"
               href={api.paperPdfUrl(detail.paper.id, true)}><Download size={15} /></a>}
             {detail.paper.pdf_path && <AnalysisActionButton action="interpret" docIds={[detail.paper.id]} />}
-            <Link className="btn-light" to={`/papers/manage?doc=${detail.paper.id}`}>在「我的文献」中打开</Link>
+            <Link className="btn-light" to={`/papers/manage?doc=${detail.paper.id}`}
+              onClick={() => setDetail(null)}>在「我的文献」中打开</Link>
           </div>
           <p className="small muted">
             附件：{detail.paper.pdf_name || (detail.paper.parse_status === '仅题录' ? '仅题录（未获取全文）' : '未上传')}
             {detail.paper.pdf_size ? `（${(detail.paper.pdf_size / 1024).toFixed(0)} KB）` : ''}
           </p>
           <p className="small muted">解析状态：{detail.paper.parse_status} · 分析状态：{aiLabel(detail.paper)}</p>
+          {detail.paper.pdf_path && <iframe className="paper-pdf" title="PDF 预览" src={api.paperPdfUrl(detail.paper.id)} />}
           {detail.paper.abstract && <p className="small" style={{ marginTop: 10 }}>{detail.paper.abstract}</p>}
         </>}
       </div>
